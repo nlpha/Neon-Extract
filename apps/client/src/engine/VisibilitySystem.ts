@@ -45,8 +45,8 @@ export class VisibilitySystem {
 
   constructor(map: MapDefinition) {
     this.canvas = document.createElement('canvas');
-    this.canvas.width = 256;
-    this.canvas.height = 256;
+    this.canvas.width = 384;
+    this.canvas.height = 384;
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('Failed to acquire 2D context for FOV mask');
     this.ctx = ctx;
@@ -197,7 +197,7 @@ export class VisibilitySystem {
     grad.addColorStop(1, '#202020');
 
     ctx.save();
-    ctx.filter = 'blur(2px)';
+    ctx.filter = 'blur(1.5px)';
     ctx.fillStyle = grad;
     ctx.beginPath();
     for (let i = 0; i < polyPoints.length; i++) {

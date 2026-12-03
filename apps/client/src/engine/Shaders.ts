@@ -6,6 +6,7 @@ export interface SharedShaderUniforms {
   uFovHalfSize: { value: number };
   uCameraPos: { value: THREE.Vector3 };
   uPlayerPos: { value: THREE.Vector3 };
+  uShadowTint: { value: THREE.Color };
 }
 
 export function createSharedShaderUniforms(fovMaskTex: THREE.Texture): SharedShaderUniforms {
@@ -15,6 +16,7 @@ export function createSharedShaderUniforms(fovMaskTex: THREE.Texture): SharedSha
     uFovHalfSize: { value: 38.0 },
     uCameraPos: { value: new THREE.Vector3(0, 20.5, 14) },
     uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
+    uShadowTint: { value: new THREE.Color(0x141a22) },
   };
 }
 
@@ -25,206 +27,299 @@ export interface CyberpunkMaterialOptions {
   emissive?: number;
   emissiveIntensity?: number;
   map?: THREE.Texture;
-  cutaway?: boolean;
-  useInstanceCutaway?: boolean;
+  bumpMap?: THREE.Texture;
+  bumpScale?: number;
+  roughnessMap?: THREE.Texture;
+  topSideContrast?: boolean;
+  groundVariation?: boolean;
+  contactAO?: boolean;
+  transparent?: boolean;
+  opacity?: number;
+  depthWrite?: boolean;
+  side?: THREE.Side;
+  shadowSide?: THREE.Side;
   fovDimFactor?: number;
   sharedUniforms: SharedShaderUniforms;
 }
 
-const BAYER_GLSL = `
-float bayer4x4(vec2 p) {
-  int x = int(mod(p.x, 4.0));
-  int y = int(mod(p.y, 4.0));
-  int idx = y * 4 + x;
-  float cell = 0.0;
-  if (idx == 0) cell = 0.0;
-  else if (idx == 1) cell = 8.0;
-  else if (idx == 2) cell = 2.0;
-  else if (idx == 3) cell = 10.0;
-  else if (idx == 4) cell = 12.0;
-  else if (idx == 5) cell = 4.0;
-  else if (idx == 6) cell = 14.0;
-  else if (idx == 7) cell = 6.0;
-  else if (idx == 8) cell = 3.0;
-  else if (idx == 9) cell = 11.0;
-  else if (idx == 10) cell = 1.0;
-  else if (idx == 11) cell = 9.0;
-  else if (idx == 12) cell = 15.0;
-  else if (idx == 13) cell = 7.0;
-  else if (idx == 14) cell = 13.0;
-  else cell = 5.0;
-  return (cell + 0.5) / 16.0;
+export type NoirWorldMaterialOptions = CyberpunkMaterialOptions;
+
+const GROUND_NOISE_GLSL = `
+float neHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float neValueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = neHash21(i);
+  float b = neHash21(i + vec2(1.0, 0.0));
+  float c = neHash21(i + vec2(0.0, 1.0));
+  float d = neHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 `;
 
-function buildCutawayFragmentGlsl(useInstanceCutaway: boolean): string {
-  if (useInstanceCutaway) {
-    return `
-    if (vCutFactor > 0.005 && vNeWorldPos.y > 1.1) {
-      float heightMask = smoothstep(1.1, 1.8, vNeWorldPos.y);
-      float keepAlpha = 1.0 - clamp(vCutFactor, 0.0, 1.0) * heightMask;
-      if (keepAlpha < 0.99 && keepAlpha < bayer4x4(gl_FragCoord.xy)) {
-        discard;
-      }
-    }
-    `;
-  }
-
-  // Outer perimeter containment walls: soft dither only when strictly between camera and player
-  return `
-  if (vNeWorldPos.y > 1.1) {
-    vec3 camToPlayer = uPlayerPos - uCameraPos;
-    float segLenSq = max(dot(camToPlayer, camToPlayer), 0.001);
-    float tProj = dot(vNeWorldPos - uCameraPos, camToPlayer) / segLenSq;
-    if (tProj > 0.05 && tProj < 0.78) {
-      vec3 closest = uCameraPos + camToPlayer * tProj;
-      float distToRay = length(vNeWorldPos - closest);
-      if (distToRay < 4.5) {
-        float heightMask = smoothstep(1.1, 1.8, vNeWorldPos.y);
-        float keepAlpha = mix(1.0, smoothstep(1.5, 4.5, distToRay), heightMask);
-        if (keepAlpha < 0.99 && keepAlpha < bayer4x4(gl_FragCoord.xy)) {
-          discard;
-        }
-      }
-    }
-  }
-  `;
+const FOV_SAMPLING_GLSL = `
+// Clean Solid Noir World-Space FOV Mask Sampling
+vec2 fovUv = (vNeWorldPos.xz - uFovCenter) / (2.0 * uFovHalfSize) + 0.5;
+float fovVis = 0.0;
+if (fovUv.x >= 0.0 && fovUv.x <= 1.0 && fovUv.y >= 0.0 && fovUv.y <= 1.0) {
+  fovVis = texture2D(uFovMaskTex, vec2(fovUv.x, 1.0 - fovUv.y)).r;
 }
+float luma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+vec3 coolDesat = mix(vec3(luma), gl_FragColor.rgb, 0.28) * vec3(0.84, 0.92, 1.04);
+vec3 outsideColor = max(uShadowTint * 0.85, coolDesat * uDimFactor + uShadowTint * 0.45);
+gl_FragColor.rgb = mix(outsideColor, gl_FragColor.rgb, fovVis);
+`;
 
-function patchVertexForCutaway(vertexShader: string, useInstanceCutaway: boolean): string {
+function patchVertexWorldData(vertexShader: string): string {
   return vertexShader
     .replace(
       '#include <common>',
       `#include <common>
       varying vec3 vNeWorldPos;
-      ${useInstanceCutaway ? 'attribute float aCutFactor;\nvarying float vCutFactor;' : ''}`
+      varying vec3 vNeWorldNormal;`
     )
     .replace(
       '#include <project_vertex>',
       `#include <project_vertex>
       vec4 neWorldPos = vec4(transformed, 1.0);
+      vec3 neWorldNormal = objectNormal;
       #ifdef USE_INSTANCING
         neWorldPos = instanceMatrix * neWorldPos;
+        neWorldNormal = mat3(instanceMatrix) * neWorldNormal;
       #endif
       neWorldPos = modelMatrix * neWorldPos;
+      neWorldNormal = normalize(mat3(modelMatrix) * neWorldNormal);
       vNeWorldPos = neWorldPos.xyz;
-      ${useInstanceCutaway ? 'vCutFactor = aCutFactor;' : ''}`
+      vNeWorldNormal = neWorldNormal;`
     );
 }
 
 /**
  * Patches MeshStandardMaterial with:
- * 1. World-space FOV mask sampling (dims & desaturates outside CPU visibility polygon)
- * 2. Calm, matte per-building Bayer 4x4 dither cutaway (no side-wall punch or bright scanlines)
+ * 1. Clean solid dark-slate FOV shadow mask outside the CPU visibility polygon (zero Bayer/dots)
+ * 2. Optional world-space slab/grime ground variation & vertical contact AO
+ * 3. Optional top-vs-vertical concrete contrast (#5a6676 top / #424d5c vertical)
+ * 4. Optional matte translucency for occluded whole-building ghost fades
  */
 export function createCyberpunkWorldMaterial(
   opts: CyberpunkMaterialOptions
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: opts.color,
-    roughness: opts.roughness ?? 0.78,
-    metalness: opts.metalness ?? 0.25,
+    roughness: opts.roughness ?? 0.88,
+    metalness: opts.metalness ?? 0.12,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 1.0,
     map: opts.map ?? null,
+    bumpMap: opts.bumpMap ?? null,
+    bumpScale: opts.bumpScale ?? 0.035,
+    roughnessMap: opts.roughnessMap ?? null,
+    transparent: opts.transparent ?? false,
+    opacity: opts.opacity ?? 1.0,
+    depthWrite: opts.depthWrite ?? true,
+    side: opts.side ?? THREE.FrontSide,
   });
 
-  const enableCutaway = opts.cutaway ?? false;
-  const useInstanceCutaway = enableCutaway && (opts.useInstanceCutaway ?? false);
-  const dimFactor = opts.fovDimFactor ?? 0.34;
+  if (opts.shadowSide !== undefined) {
+    mat.shadowSide = opts.shadowSide;
+  }
+
+  const topSideContrast = opts.topSideContrast ?? false;
+  const groundVariation = opts.groundVariation ?? false;
+  const contactAO = opts.contactAO ?? false;
+  const dimFactor = opts.fovDimFactor ?? 0.36;
   const u = opts.sharedUniforms;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFovMaskTex = u.uFovMaskTex;
     shader.uniforms.uFovCenter = u.uFovCenter;
     shader.uniforms.uFovHalfSize = u.uFovHalfSize;
-    shader.uniforms.uCameraPos = u.uCameraPos;
-    shader.uniforms.uPlayerPos = u.uPlayerPos;
+    shader.uniforms.uShadowTint = u.uShadowTint;
     shader.uniforms.uDimFactor = { value: dimFactor };
 
-    shader.vertexShader = patchVertexForCutaway(shader.vertexShader, useInstanceCutaway);
+    shader.vertexShader = patchVertexWorldData(shader.vertexShader);
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vNeWorldPos;
-        ${useInstanceCutaway ? 'varying float vCutFactor;' : ''}
+        varying vec3 vNeWorldNormal;
         uniform sampler2D uFovMaskTex;
         uniform vec2 uFovCenter;
         uniform float uFovHalfSize;
-        uniform vec3 uCameraPos;
-        uniform vec3 uPlayerPos;
+        uniform vec3 uShadowTint;
         uniform float uDimFactor;
-        ${BAYER_GLSL}`
+        ${groundVariation ? GROUND_NOISE_GLSL : ''}`
       )
       .replace(
         '#include <dithering_fragment>',
         `
-        ${enableCutaway ? buildCutawayFragmentGlsl(useInstanceCutaway) : ''}
-
-        // World-Space FOV Mask Sampling
-        vec2 fovUv = (vNeWorldPos.xz - uFovCenter) / (2.0 * uFovHalfSize) + 0.5;
-        float fovVis = 0.0;
-        if (fovUv.x >= 0.0 && fovUv.x <= 1.0 && fovUv.y >= 0.0 && fovUv.y <= 1.0) {
-          fovVis = texture2D(uFovMaskTex, vec2(fovUv.x, 1.0 - fovUv.y)).r;
+        ${
+          groundVariation
+            ? `
+        vec2 slabIdx = floor(vNeWorldPos.xz / 4.0);
+        float slabShift = (neHash21(slabIdx) - 0.5) * 0.16;
+        vec2 slabUv = fract(vNeWorldPos.xz / 4.0);
+        float slabEdge = min(min(slabUv.x, 1.0 - slabUv.x), min(slabUv.y, 1.0 - slabUv.y));
+        float slabSeam = smoothstep(0.0, 0.022, slabEdge);
+        float macroGrime = neValueNoise(vNeWorldPos.xz / 20.0) * 0.65 + neValueNoise(vNeWorldPos.xz / 10.5 + 17.3) * 0.35;
+        float grimeShade = mix(0.84, 1.10, macroGrime);
+        vec3 dustTint = mix(vec3(0.95, 0.97, 1.02), vec3(1.04, 1.00, 0.95), macroGrime);
+        gl_FragColor.rgb *= (1.0 + slabShift) * grimeShade * mix(0.76, 1.0, slabSeam) * dustTint;
+        `
+            : ''
         }
-        float luma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-        vec3 desat = mix(vec3(luma), gl_FragColor.rgb, 0.32);
-        vec3 outsideColor = desat * uDimFactor;
-        gl_FragColor.rgb = mix(outsideColor, gl_FragColor.rgb, fovVis);
+
+        ${
+          topSideContrast
+            ? `
+        float isVertical = 1.0 - smoothstep(0.45, 0.65, abs(normalize(vNeWorldNormal).y));
+        gl_FragColor.rgb *= mix(1.0, 0.56, isVertical);
+        `
+            : ''
+        }
+
+        ${
+          contactAO
+            ? `
+        float ao = mix(0.52, 1.0, smoothstep(0.0, 1.3, vNeWorldPos.y));
+        gl_FragColor.rgb *= ao;
+        `
+            : ''
+        }
+
+        ${FOV_SAMPLING_GLSL}
 
         #include <dithering_fragment>`
       );
   };
 
   mat.customProgramCacheKey = () =>
-    `ne-world-bayer-${enableCutaway ? 'cut' : 'nocut'}-${useInstanceCutaway ? 'inst' : 'noinst'}-${dimFactor}`;
+    `ne-noir-v5-${topSideContrast ? 'tsc' : 'notsc'}-${groundVariation ? 'gv' : 'nogv'}-${contactAO ? 'ao' : 'noao'}-${dimFactor}`;
   return mat;
 }
 
+export const createNoirWorldMaterial = createCyberpunkWorldMaterial;
+
 /**
- * Unlit neon trim material participating in calm per-building Bayer dither cutaway.
+ * Lit transparent floor decal/pad material that sits flush on asphalt, receives
+ * shadows and sodium/teal light pools, and respects the clean solid-slate FOV mask.
  */
-export function createCutawayTrimMaterial(
-  color: number,
-  sharedUniforms: SharedShaderUniforms
-): THREE.MeshBasicMaterial {
-  const mat = new THREE.MeshBasicMaterial({ color });
+export function createNoirDecalMaterial(
+  map: THREE.Texture,
+  sharedUniforms: SharedShaderUniforms,
+  opts?: { opacity?: number; emissive?: number; emissiveIntensity?: number; fovDimFactor?: number }
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map,
+    transparent: true,
+    opacity: opts?.opacity ?? 1.0,
+    emissive: opts?.emissive ?? 0x000000,
+    emissiveIntensity: opts?.emissiveIntensity ?? 1.0,
+    roughness: 0.92,
+    metalness: 0.05,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const dimFactor = opts?.fovDimFactor ?? 0.36;
 
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uCameraPos = sharedUniforms.uCameraPos;
-    shader.uniforms.uPlayerPos = sharedUniforms.uPlayerPos;
+    shader.uniforms.uFovMaskTex = sharedUniforms.uFovMaskTex;
+    shader.uniforms.uFovCenter = sharedUniforms.uFovCenter;
+    shader.uniforms.uFovHalfSize = sharedUniforms.uFovHalfSize;
+    shader.uniforms.uShadowTint = sharedUniforms.uShadowTint;
+    shader.uniforms.uDimFactor = { value: dimFactor };
 
-    shader.vertexShader = patchVertexForCutaway(shader.vertexShader, true);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vNeWorldPos;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vec4 neDecalWorldPos = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          neDecalWorldPos = instanceMatrix * neDecalWorldPos;
+        #endif
+        neDecalWorldPos = modelMatrix * neDecalWorldPos;
+        vNeWorldPos = neDecalWorldPos.xyz;`
+      );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vNeWorldPos;
-        varying float vCutFactor;
-        uniform vec3 uCameraPos;
-        uniform vec3 uPlayerPos;
-        ${BAYER_GLSL}`
+        uniform sampler2D uFovMaskTex;
+        uniform vec2 uFovCenter;
+        uniform float uFovHalfSize;
+        uniform vec3 uShadowTint;
+        uniform float uDimFactor;`
       )
       .replace(
         '#include <dithering_fragment>',
         `
-        ${buildCutawayFragmentGlsl(true)}
+        ${FOV_SAMPLING_GLSL}
         #include <dithering_fragment>`
       );
   };
 
-  mat.customProgramCacheKey = () => `ne-trim-bayer-${color}`;
+  mat.customProgramCacheKey = () => `ne-noir-decal-v1-${dimFactor}`;
   return mat;
 }
 
+export const NoirGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 color = texel.rgb;
+
+      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      float shadowMask = 1.0 - smoothstep(0.02, 0.35, luma);
+      vec3 splitTone = color * vec3(0.91, 0.96, 1.06);
+      color = mix(color, splitTone, shadowMask * 0.65);
+
+      color *= mix(0.96, 1.05, smoothstep(0.05, 0.65, luma));
+
+      vec2 centered = vUv - 0.5;
+      float vig = 1.0 - smoothstep(0.16, 0.68, dot(centered, centered)) * 0.34;
+      color *= vig;
+
+      gl_FragColor = vec4(color, texel.a);
+    }
+  `,
+};
+
 export function createSilhouetteMaterial(): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
-    color: 0x00f0ff,
+    color: 0xd2dae2,
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.35,
     depthFunc: THREE.GreaterDepth,
     depthWrite: false,
     wireframe: false,

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   DEFAULT_FOV_DEG,
@@ -14,10 +15,11 @@ import {
 } from '@neon-extract/shared';
 import { SpatialAudio } from './audio/SpatialAudio.js';
 import { AimIndicator } from './engine/AimIndicator.js';
+import { AssetLoader } from './engine/AssetLoader.js';
 import { AIM_PLANE_Y, CameraController } from './engine/CameraController.js';
 import { EntityRenderer } from './engine/EntityRenderer.js';
 import { MapRenderer } from './engine/MapRenderer.js';
-import { createSharedShaderUniforms } from './engine/Shaders.js';
+import { createSharedShaderUniforms, NoirGradeShader } from './engine/Shaders.js';
 import { VfxManager } from './engine/VfxManager.js';
 import { VisibilitySystem } from './engine/VisibilitySystem.js';
 import { ApiClient } from './net/ApiClient.js';
@@ -26,28 +28,92 @@ import { PredictionEngine } from './net/Prediction.js';
 import { HUD } from './ui/HUD.js';
 import { LobbyUI } from './ui/LobbyUI.js';
 
+export const LOFI_RENDER_SCALE = 0.65;
+
+const SHADOW_FRUSTUM_HALF = 28;
+const SHADOW_MAP_SIZE = 2048;
+const SHADOW_TEXEL_SIZE = (SHADOW_FRUSTUM_HALF * 2) / SHADOW_MAP_SIZE;
+const LIGHT_OFFSET = new THREE.Vector3(26, 44, 20);
+
+function computeLoFiSize(w: number, h: number): { loW: number; loH: number } {
+  return {
+    loW: Math.max(1, Math.round(w * LOFI_RENDER_SCALE)),
+    loH: Math.max(1, Math.round(h * LOFI_RENDER_SCALE)),
+  };
+}
+
+function enforceNearestComposerTargets(composer: EffectComposer): void {
+  for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+    rt.texture.minFilter = THREE.NearestFilter;
+    rt.texture.magFilter = THREE.NearestFilter;
+    rt.texture.generateMipmaps = false;
+    rt.texture.needsUpdate = true;
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const appEl = document.getElementById('app')!;
   const mapRes = await fetch('/api/map');
   const mapDef = (await mapRes.json()) as MapDefinition;
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  const assetLoader = new AssetLoader();
+  await assetLoader.preloadManifest([]);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.3;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   appEl.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x060911);
-  scene.fog = new THREE.FogExp2(0x060911, 0.013);
+  scene.background = new THREE.Color(0x141a22);
+  scene.fog = new THREE.Fog(0x141a22, 34, 90);
 
-  const ambient = new THREE.AmbientLight(0x4a6490, 1.35);
-  const dirLight = new THREE.DirectionalLight(0xc2e7ff, 1.55);
-  dirLight.position.set(22, 42, 18);
-  const rimLight = new THREE.DirectionalLight(0xff2a85, 0.6);
-  rimLight.position.set(-25, 16, -22);
-  scene.add(ambient, dirLight, rimLight);
+  const hemiLight = new THREE.HemisphereLight(0xa8bbd0, 0x222b36, 1.25);
+  const dirLight = new THREE.DirectionalLight(0xe4edf7, 2.35);
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+  dirLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF;
+  dirLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
+  dirLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
+  dirLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
+  dirLight.shadow.camera.near = 10;
+  dirLight.shadow.camera.far = 115;
+  dirLight.shadow.bias = -0.0008;
+  dirLight.shadow.normalBias = 0.04;
+  dirLight.shadow.radius = 2;
+
+  const fillLight = new THREE.DirectionalLight(0x637890, 0.72);
+  fillLight.position.set(-24, 18, -22);
+  scene.add(hemiLight, dirLight, dirLight.target, fillLight);
+
+  const lightDir = LIGHT_OFFSET.clone().normalize();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const lightRight = new THREE.Vector3().crossVectors(worldUp, lightDir).normalize();
+  const lightUp = new THREE.Vector3().crossVectors(lightDir, lightRight).normalize();
+  const shadowFocusVec = new THREE.Vector3();
+  const snappedTarget = new THREE.Vector3();
+
+  const updateShadowFocus = (focusX: number, focusZ: number): void => {
+    shadowFocusVec.set(focusX, 0, focusZ);
+    const rightCoord = Math.round(shadowFocusVec.dot(lightRight) / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+    const upCoord = Math.round(shadowFocusVec.dot(lightUp) / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+    const depthCoord = shadowFocusVec.dot(lightDir);
+
+    snappedTarget
+      .set(0, 0, 0)
+      .addScaledVector(lightRight, rightCoord)
+      .addScaledVector(lightUp, upCoord)
+      .addScaledVector(lightDir, depthCoord);
+
+    dirLight.target.position.copy(snappedTarget);
+    dirLight.position.copy(snappedTarget).add(LIGHT_OFFSET);
+    dirLight.target.updateMatrixWorld();
+  };
+  updateShadowFocus(0, -4);
 
   const camCtrl = new CameraController(window.innerWidth / window.innerHeight);
   const visibility = new VisibilitySystem(mapDef);
@@ -60,16 +126,28 @@ async function bootstrap(): Promise<void> {
   const aimIndicator = new AimIndicator(mapDef);
   scene.add(mapRenderer.group, entityRenderer.group, vfx.group, aimIndicator.group);
 
-  const composer = new EffectComposer(renderer);
+  const { loW: initLoW, loH: initLoH } = computeLoFiSize(window.innerWidth, window.innerHeight);
+  const loFiTarget = new THREE.WebGLRenderTarget(initLoW, initLoH, {
+    type: THREE.HalfFloatType,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    generateMipmaps: false,
+  });
+
+  const composer = new EffectComposer(renderer, loFiTarget);
+  composer.setPixelRatio(1);
   composer.addPass(new RenderPass(scene, camCtrl.camera));
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.45,
-    0.4,
-    0.82
+    new THREE.Vector2(initLoW, initLoH),
+    0.28,
+    0.22,
+    0.9
   );
   composer.addPass(bloomPass);
+  composer.addPass(new ShaderPass(NoirGradeShader));
   composer.addPass(new OutputPass());
+  composer.setSize(initLoW, initLoH);
+  enforceNearestComposerTargets(composer);
 
   const audio = new SpatialAudio();
   const api = new ApiClient();
@@ -282,10 +360,13 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const { loW, loH } = computeLoFiSize(w, h);
     camCtrl.resize(w / h);
     renderer.setSize(w, h);
-    composer.setSize(w, h);
-    bloomPass.setSize(w, h);
+    composer.setPixelRatio(1);
+    composer.setSize(loW, loH);
+    bloomPass.setSize(loW, loH);
+    enforceNearestComposerTargets(composer);
   });
 
   let lastTime = performance.now();
@@ -324,6 +405,7 @@ async function bootstrap(): Promise<void> {
       const spawnProtect = latestSnap.self.statusEffects.includes('SPAWN_PROTECT');
 
       camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
+      updateShadowFocus(updatedPos.x, updatedPos.z);
       const renderCursor = camCtrl.screenToAimPlane(mouseX, mouseY, window.innerWidth, window.innerHeight);
       lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
       audio.updateListener(updatedPos.x, updatedPos.z, camCtrl.yaw);
@@ -371,6 +453,7 @@ async function bootstrap(): Promise<void> {
           : null;
 
       mapRenderer.updateExtractionZones(latestSnap.extractionZones, now * 0.001);
+      mapRenderer.updateAtmosphere(dtSec, updatedPos.x, updatedPos.z);
       cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
       mapRenderer.updateCutaway(
         dtSec,
@@ -387,12 +470,14 @@ async function bootstrap(): Promise<void> {
     } else {
       camCtrl.rotateYaw(0.18 * dtSec);
       camCtrl.update(dtSec, 0, -4, 0, -4);
+      updateShadowFocus(0, -4);
       visibility.update(0, -4, now * 0.0004, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
       sharedUniforms.uFovCenter.value.set(0, -4);
       sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
       sharedUniforms.uPlayerPos.value.set(0, 1.0, -4);
       mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, sharedUniforms.uPlayerPos.value);
       mapRenderer.updateExtractionZones([], now * 0.001);
+      mapRenderer.updateAtmosphere(dtSec, 0, -4);
     }
 
     vfx.update(dtSec);

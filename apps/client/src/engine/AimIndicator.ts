@@ -9,15 +9,16 @@ import {
 import { AIM_PLANE_Y } from './CameraController.js';
 
 /**
- * Renders subtle laser aim line from muzzle to cursor and displays a crisp
- * red obstruction 'X' whenever LOW_COVER or FULL_WALL blocks the shot line.
+ * Renders crisp ribbon laser aim line from muzzle to cursor and displays a crimson
+ * obstruction 'X' whenever LOW_COVER or FULL_WALL blocks the shot line.
+ * Uses flat horizontal ribbon meshes so lines remain unbroken at lo-fi render scales.
  */
 export class AimIndicator {
   public readonly group = new THREE.Group();
   private readonly solidAABBs: AABB2D[] = [];
 
-  private readonly clearLine: THREE.Line;
-  private readonly blockedLine: THREE.Line;
+  private readonly clearLine: THREE.Mesh;
+  private readonly blockedLine: THREE.Mesh;
   private readonly cursorRing: THREE.Mesh;
   private readonly obstructX: THREE.Group;
 
@@ -28,27 +29,30 @@ export class AimIndicator {
       }
     }
 
-    const clearGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(1, 0, 0),
-    ]);
-    this.clearLine = new THREE.Line(
+    const clearGeo = new THREE.PlaneGeometry(1, 0.04);
+    clearGeo.rotateX(-Math.PI / 2);
+    this.clearLine = new THREE.Mesh(
       clearGeo,
-      new THREE.LineBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.45 })
+      new THREE.MeshBasicMaterial({
+        color: 0xff2e4c,
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+      })
     );
     this.clearLine.frustumCulled = false;
+    this.clearLine.renderOrder = 18;
 
-    const blockedGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(1, 0, 0),
-    ]);
-    this.blockedLine = new THREE.Line(
+    const blockedGeo = new THREE.PlaneGeometry(1, 0.032);
+    blockedGeo.rotateX(-Math.PI / 2);
+    this.blockedLine = new THREE.Mesh(
       blockedGeo,
-      new THREE.LineBasicMaterial({
-        color: 0xff3355,
+      new THREE.MeshBasicMaterial({
+        color: 0xff2e4c,
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.28,
         depthTest: false,
+        side: THREE.DoubleSide,
       })
     );
     this.blockedLine.frustumCulled = false;
@@ -59,7 +63,7 @@ export class AimIndicator {
     this.cursorRing = new THREE.Mesh(
       ringGeo,
       new THREE.MeshBasicMaterial({
-        color: 0x00f0ff,
+        color: 0xd2dae2,
         side: THREE.DoubleSide,
         depthTest: false,
       })
@@ -67,25 +71,25 @@ export class AimIndicator {
     this.cursorRing.renderOrder = 20;
 
     this.obstructX = new THREE.Group();
-    const xMat = new THREE.LineBasicMaterial({ color: 0xff2244, depthTest: false });
-    const l1 = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-0.32, 0, -0.32),
-        new THREE.Vector3(0.32, 0, 0.32),
-      ]),
-      xMat
-    );
+    const xMat = new THREE.MeshBasicMaterial({
+      color: 0xff2e4c,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+    const barGeo1 = new THREE.PlaneGeometry(0.68, 0.055);
+    barGeo1.rotateX(-Math.PI / 2);
+    const l1 = new THREE.Mesh(barGeo1, xMat);
+    l1.rotation.y = Math.PI / 4;
     l1.frustumCulled = false;
     l1.renderOrder = 20;
-    const l2 = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-0.32, 0, 0.32),
-        new THREE.Vector3(0.32, 0, -0.32),
-      ]),
-      xMat
-    );
+
+    const barGeo2 = new THREE.PlaneGeometry(0.68, 0.055);
+    barGeo2.rotateX(-Math.PI / 2);
+    const l2 = new THREE.Mesh(barGeo2, xMat);
+    l2.rotation.y = -Math.PI / 4;
     l2.frustumCulled = false;
     l2.renderOrder = 20;
+
     this.obstructX.add(l1, l2);
     this.obstructX.renderOrder = 20;
     this.obstructX.visible = false;
@@ -127,37 +131,38 @@ export class AimIndicator {
 
     if (hit) {
       this.clearLine.visible = true;
-      this.setLineEndpoints(this.clearLine, muzzleX, y, muzzleZ, hit.x, y, hit.z);
-      this.setLineEndpoints(this.blockedLine, hit.x, y, hit.z, cursorX, y, cursorZ);
+      this.positionRibbon(this.clearLine, muzzleX, y, muzzleZ, hit.x, hit.z);
+      this.positionRibbon(this.blockedLine, hit.x, y, hit.z, cursorX, cursorZ);
       this.blockedLine.visible = true;
       this.obstructX.visible = true;
       this.obstructX.position.set(hit.x, y, hit.z);
-      (this.cursorRing.material as THREE.MeshBasicMaterial).color.setHex(0xff3355);
+      (this.cursorRing.material as THREE.MeshBasicMaterial).color.setHex(0xff2e4c);
     } else {
       if (playerToCursorDist <= WEAPON_MUZZLE_OFFSET_M) {
         this.clearLine.visible = false;
       } else {
         this.clearLine.visible = true;
-        this.setLineEndpoints(this.clearLine, muzzleX, y, muzzleZ, cursorX, y, cursorZ);
+        this.positionRibbon(this.clearLine, muzzleX, y, muzzleZ, cursorX, cursorZ);
       }
       this.blockedLine.visible = false;
       this.obstructX.visible = false;
-      (this.cursorRing.material as THREE.MeshBasicMaterial).color.setHex(0x00f0ff);
+      (this.cursorRing.material as THREE.MeshBasicMaterial).color.setHex(0xd2dae2);
     }
   }
 
-  private setLineEndpoints(
-    line: THREE.Line,
+  private positionRibbon(
+    mesh: THREE.Mesh,
     x1: number,
-    y1: number,
+    y: number,
     z1: number,
     x2: number,
-    y2: number,
     z2: number
   ): void {
-    const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute;
-    pos.setXYZ(0, x1, y1, z1);
-    pos.setXYZ(1, x2, y2, z2);
-    pos.needsUpdate = true;
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    mesh.position.set((x1 + x2) * 0.5, y, (z1 + z2) * 0.5);
+    mesh.rotation.y = -Math.atan2(dz, dx);
+    mesh.scale.set(Math.max(len, 1e-4), 1, 1);
   }
 }

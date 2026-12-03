@@ -3,8 +3,8 @@ import type { CombatEventPacket, IntelPingPacket } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
 
 interface ActiveTracer {
-  line: THREE.Line;
-  mat: THREE.LineBasicMaterial;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   lifeSec: number;
   maxLifeSec: number;
 }
@@ -22,6 +22,9 @@ interface ActivePing {
   expiresAtMs: number;
 }
 
+const TRACER_RIBBON_GEO = new THREE.PlaneGeometry(1, 0.045);
+TRACER_RIBBON_GEO.rotateX(-Math.PI / 2);
+
 export class VfxManager {
   public readonly group = new THREE.Group();
   private tracers: ActiveTracer[] = [];
@@ -31,21 +34,29 @@ export class VfxManager {
 
   public spawnCombatEvent(ev: CombatEventPacket): void {
     if (ev.kind === 'TRACER' && ev.toX !== undefined && ev.toZ !== undefined) {
-      const geo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(ev.fromX, AIM_PLANE_Y, ev.fromZ),
-        new THREE.Vector3(ev.toX, AIM_PLANE_Y, ev.toZ),
-      ]);
-      const color = ev.weaponId === 'drone_pulse' ? 0xff3355 : 0x00f0ff;
-      const mat = new THREE.LineBasicMaterial({
+      const dx = ev.toX - ev.fromX;
+      const dz = ev.toZ - ev.fromZ;
+      const len = Math.max(Math.hypot(dx, dz), 1e-4);
+      const color = ev.weaponId === 'drone_pulse' ? 0xff2e4c : 0xff9633;
+      const mat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
         opacity: 0.95,
+        side: THREE.DoubleSide,
       });
-      const line = new THREE.Line(geo, mat);
-      this.group.add(line);
-      this.tracers.push({ line, mat, lifeSec: 0.11, maxLifeSec: 0.11 });
+      const mesh = new THREE.Mesh(TRACER_RIBBON_GEO, mat);
+      mesh.position.set((ev.fromX + ev.toX) * 0.5, AIM_PLANE_Y, (ev.fromZ + ev.toZ) * 0.5);
+      mesh.rotation.y = -Math.atan2(dz, dx);
+      mesh.scale.set(len, 1, 1);
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.tracers.push({ mesh, mat, lifeSec: 0.11, maxLifeSec: 0.11 });
     } else if (ev.kind === 'HIT_CONFIRM' || ev.kind === 'DAMAGE_TAKEN') {
-      const color = ev.isShieldHit ? 0x00d9ff : 0xff4422;
+      const color = ev.isShieldHit
+        ? 0x38bdf8
+        : ev.kind === 'HIT_CONFIRM'
+          ? 0xff9633
+          : 0xff2e4c;
       const mat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -56,7 +67,7 @@ export class VfxManager {
       this.group.add(mesh);
       this.bursts.push({ mesh, mat, lifeSec: 0.16, maxLifeSec: 0.16, expandRate: 3.5 });
     } else if (ev.kind === 'OS_VFX') {
-      const color = ev.weaponId === 'sandevistan_os' ? 0x00f0ff : 0x00ffaa;
+      const color = 0x38bdf8;
       const geo = new THREE.RingGeometry(0.4, 0.65, 24);
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
@@ -75,7 +86,7 @@ export class VfxManager {
   public syncIntelPings(pings: IntelPingPacket[], nowServerTime: number): void {
     for (const p of pings) {
       const mat = new THREE.MeshBasicMaterial({
-        color: 0xff2a85,
+        color: 0xff2e4c,
         wireframe: true,
         transparent: true,
         opacity: 0.9,
@@ -102,7 +113,7 @@ export class VfxManager {
     this.ghostTimerSec = 0.08;
 
     const mat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
+      color: 0x38bdf8,
       transparent: true,
       opacity: 0.4,
       wireframe: true,
@@ -119,8 +130,7 @@ export class VfxManager {
       const t = this.tracers[i];
       t.lifeSec -= dtSec;
       if (t.lifeSec <= 0) {
-        this.group.remove(t.line);
-        t.line.geometry.dispose();
+        this.group.remove(t.mesh);
         t.mat.dispose();
         this.tracers.splice(i, 1);
       } else {

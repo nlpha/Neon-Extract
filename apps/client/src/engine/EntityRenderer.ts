@@ -3,53 +3,79 @@ import type { EntitySnapshot } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
 import { createSilhouetteMaterial } from './Shaders.js';
 
-function createProxyMesh(accentHex: number, includeSilhouette: boolean): THREE.Group {
+function createProxyMesh(
+  bodyHex: number,
+  visorHex: number,
+  emissiveIntensity: number,
+  includeSilhouette: boolean
+): THREE.Group {
   const root = new THREE.Group();
 
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x162235,
-    roughness: 0.45,
-    metalness: 0.5,
+    color: bodyHex,
+    roughness: 0.68,
+    metalness: 0.35,
+  });
+  const highlightMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.55,
+    metalness: 0.35,
   });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: accentHex,
-    emissive: accentHex,
-    emissiveIntensity: 0.9,
+    color: visorHex,
+    emissive: visorHex,
+    emissiveIntensity,
     roughness: 0.3,
   });
 
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 1.0, 8), bodyMat);
   torso.position.y = 0.65;
+  torso.castShadow = true;
+  torso.receiveShadow = true;
+
+  const shoulderCap = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.28), highlightMat);
+  shoulderCap.position.set(0, 1.04, -0.32);
+  shoulderCap.castShadow = true;
+  shoulderCap.receiveShadow = true;
 
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.42), bodyMat);
   head.position.y = 1.32;
+  head.castShadow = true;
+  head.receiveShadow = true;
 
-  // Visor facing +X
+  const headCap = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.38), highlightMat);
+  headCap.position.y = 1.52;
+  headCap.castShadow = true;
+  headCap.receiveShadow = true;
+
+  // Crimson optic visor slit facing +X
   const visor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.36), accentMat);
   visor.position.set(0.2, 1.34, 0);
 
-  // Weapon barrel pointing +X
+  // Weathered titanium weapon barrel pointing +X
   const barrel = new THREE.Mesh(
     new THREE.BoxGeometry(0.65, 0.12, 0.14),
-    new THREE.MeshStandardMaterial({ color: 0x3a4860, metalness: 0.8, roughness: 0.2 })
+    new THREE.MeshStandardMaterial({ color: 0x8c9baa, metalness: 0.6, roughness: 0.42 })
   );
   barrel.position.set(0.42, AIM_PLANE_Y, 0.22);
+  barrel.castShadow = true;
+  barrel.receiveShadow = true;
 
-  // Spawn protect shield aura
+  // Ice-Teal Subdermal / OS shield aura
   const aura = new THREE.Mesh(
     new THREE.SphereGeometry(0.68, 12, 10),
     new THREE.MeshBasicMaterial({
-      color: 0x00ffaa,
+      color: 0x38bdf8,
       wireframe: true,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.35,
     })
   );
   aura.position.y = 0.85;
   aura.name = 'spawn_aura';
   aura.visible = false;
 
-  root.add(torso, head, visor, barrel, aura);
+  root.add(torso, shoulderCap, head, headCap, visor, barrel, aura);
 
   if (includeSilhouette) {
     const silMat = createSilhouetteMaterial();
@@ -68,22 +94,26 @@ function createProxyMesh(accentHex: number, includeSilhouette: boolean): THREE.G
 function createDroneMesh(): THREE.Group {
   const root = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({
-    color: 0x202534,
-    metalness: 0.7,
-    roughness: 0.3,
+    color: 0x4a5566,
+    metalness: 0.52,
+    roughness: 0.55,
   });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2a55 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2e4c });
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa9b8,
+    metalness: 0.6,
+    roughness: 0.45,
+  });
 
   const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 1), hullMat);
   core.position.y = 1.05;
+  core.castShadow = true;
+  core.receiveShadow = true;
 
   const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), eyeMat);
   eye.position.set(0.32, 1.05, 0);
 
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.46, 0.05, 6, 16),
-    new THREE.MeshBasicMaterial({ color: 0xff5500 })
-  );
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.05, 6, 16), ringMat);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 1.05;
 
@@ -95,16 +125,16 @@ function createLootMesh(): THREE.Group {
   const root = new THREE.Group();
   const gem = new THREE.Mesh(
     new THREE.OctahedronGeometry(0.28, 0),
-    new THREE.MeshBasicMaterial({ color: 0xffd000 })
+    new THREE.MeshBasicMaterial({ color: 0xff9633 })
   );
   gem.position.y = 0.55;
 
   const beam = new THREE.Mesh(
     new THREE.CylinderGeometry(0.06, 0.24, 2.2, 8, 1, true),
     new THREE.MeshBasicMaterial({
-      color: 0xffd000,
+      color: 0xff9633,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.16,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
@@ -117,15 +147,17 @@ function createLootMesh(): THREE.Group {
 function createContainerMesh(isVault: boolean): THREE.Group {
   const root = new THREE.Group();
   const baseMat = new THREE.MeshStandardMaterial({
-    color: 0x1b2436,
-    metalness: 0.65,
-    roughness: 0.35,
+    color: 0x4a5566,
+    metalness: 0.42,
+    roughness: 0.65,
   });
-  const holoHex = isVault ? 0x00f0ff : 0xff2a85;
+  const holoHex = isVault ? 0x38bdf8 : 0xff9633;
   const lidMat = new THREE.MeshBasicMaterial({ color: holoHex });
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.72, 0.85), baseMat);
   body.position.y = 0.36;
+  body.castShadow = true;
+  body.receiveShadow = true;
 
   const lidTrim = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.1, 0.9), lidMat);
   lidTrim.position.y = 0.74;
@@ -135,7 +167,7 @@ function createContainerMesh(isVault: boolean): THREE.Group {
     new THREE.MeshBasicMaterial({
       color: holoHex,
       transparent: true,
-      opacity: 0.25,
+      opacity: isVault ? 0.16 : 0.14,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
@@ -155,7 +187,7 @@ export class EntityRenderer {
   >();
 
   constructor() {
-    this.localMesh = createProxyMesh(0x00f0ff, true);
+    this.localMesh = createProxyMesh(0x4a5566, 0xff2e4c, 1.15, true);
     this.group.add(this.localMesh);
   }
 
@@ -172,9 +204,7 @@ export class EntityRenderer {
     if (aura) {
       aura.visible = spawnProtected || sandevistanActive;
       if (aura instanceof THREE.Mesh) {
-        (aura.material as THREE.MeshBasicMaterial).color.setHex(
-          sandevistanActive ? 0x00f0ff : 0x00ffaa
-        );
+        (aura.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
       }
     }
   }
@@ -195,7 +225,7 @@ export class EntityRenderer {
         if (e.kind === 'AI_DRONE') mesh = createDroneMesh();
         else if (e.kind === 'LOOT') mesh = createLootMesh();
         else if (e.kind === 'LOOT_CONTAINER') mesh = createContainerMesh(e.itemId === 'VAULT');
-        else mesh = createProxyMesh(0xff2a85, false);
+        else mesh = createProxyMesh(0x3d4756, 0xff2e4c, 1.25, false);
         this.group.add(mesh);
         entry = { kind: e.kind, mesh, lastVisibleAtSec: -1 };
         this.remoteMeshes.set(e.id, entry);

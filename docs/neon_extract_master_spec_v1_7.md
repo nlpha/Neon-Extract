@@ -43,6 +43,7 @@ Players are **Proxies**—independent runners cycling through perimeter airlocks
   * **Poured Concrete Walls & Slabs:** `#2b323b` (top faces) / `#1a2027` (shaded vertical faces)
   * **Weathered Titanium / Alloy Trim:** `#636f7d` (pipes, I-beams, bollards, vents)
   * **Bone-Steel Armor & Markings:** `#d2dae2` (Proxy shoulder plate, stenciled road/building IDs)
+  * **PBR Albedo Calibration (Phase 3 Locked):** Under `ACESFilmicToneMapping` (`toneMappingExposure = 1.3`) and lit monochrome PBR, mapped world surfaces set `material.color = 0xffffff` (never double-darkening) with calibrated sRGB albedos (`#3a4350` asphalt, `#5a6676` / `#424d5c` concrete, `#5c6a7a` cover, `#8c9baa` / `#9aa9b8` trims, `#4a5566` / `#e2e8f0` Proxy/Drone chassis) so rendered tones match the dark charcoal/concrete aesthetic without crushing shadows.
 * **10% Functional Signal Accents ONLY:**
   * **Threat / Laser Crimson (`#ff2e4c`):** Aim laser sight, cover-obstruction `×`, Proxy visor slit, hostile AI optics, hostile tracers.
   * **Sparse Sodium-Amber (`#ff9633`):** Isolated industrial streetlamp cones, R&D Vault & Extraction beacon pulses, kinetic bullet sparks on cover/concrete.
@@ -54,7 +55,7 @@ Agents executing Phases 3–7 **must obey all of the following visual rules**:
    * Use crisp `THREE.NearestFilter` (no blurry trilinear mush, `generateMipmaps = false` where texel crispness is desired) on procedural or painted environment/entity textures, plus an optional crisp lo-fi 3D WebGL render target (`0.55×–0.70×` viewport resolution upscaled with `NearestFilter`) while keeping all DOM/SVG HUD text razor-sharp at native `devicePixelRatio`.
    * **DO NOT apply full-screen Bayer dot matrices, halftone dot patterns, or dotted checkerboard overlays over FOV shadows or camera views.** FOV shadow regions and transitions must render as clean, solid, deep noir slate darkness (`#0c0f14` / `#131820`) so vision reads effortlessly without visual static.
 2. **Dry Quarantined Atmosphere (NO Rain / NO Wet Puddles):**
-   * Sector 09 is **dry industrial concrete under smog and dust**, **not rainy**. Do **not** add falling rain streak particles, puddle reflections, or water ripple shaders. Use dry concrete grain, asphalt expansion seams, subtle dry `FogExp2` depth haze, and crisp directional shadows.
+   * Sector 09 is **dry industrial concrete under smog and dust**, **not rainy**. Do **not** add falling rain streak particles, puddle reflections, or water ripple shaders. Use dry concrete grain + `NearestFilter` bump/roughness maps, dark recessed expansion seams, linear `THREE.Fog(0x141a22, 34, 90)` (keeping the 25m camera-to-player view crisp while fading distant edges), `2048×2048` texel-snapped `PCFSoftShadowMap` directional shadows (`±28m`), `NoirGradeShader` cold-gunmetal split-tone/vignette grading, and subtle drifting dry ash motes + low-hugging dust wisps.
 3. **Zero Cyan/Magenta Neon Bloom Spam:**
    * Keep `UnrealBloomPass` strictly restrained (`threshold >= 0.88`, `strength <= 0.35`, `radius <= 0.25`) so **only** muzzle flashes, thin lasers, and small amber/crimson optics glow slightly. Walls, floor grids, and cover must never neon-bloom.
 4. **No Untextured Smooth Plastic Primitives:**
@@ -106,9 +107,9 @@ Designed to thrive even with low initial concurrent players (CCU), avoiding dead
 | System | Design Specification | Locked Technical Implementation (v1.7) |
 | :--- | :--- | :--- |
 | **3D Camera (`Q`/`E` + Mouse Drag)** | Angled top-down 3D perspective (~55.7° pitch; height `20.5m`, dist `14.0m`). `Q`/`E` or **Middle-Mouse drag** rotates yaw around the player. `WASD` movement is always camera-relative. | Follow camera anchored to `(x, 0, z)` + `0.14×` cursor look-ahead clamped to `1.8m`, damped spring follow (`1 - exp(-12 * dt)`). Cursor raycasts onto `aimPlane` (`Plane(Y, -0.9)`). |
-| **Camera Cutaway Shader & Silhouette** | Tall buildings between camera and player never block gameplay, keeping nearby side walls clean and calm. | Per-building `aCutFactor` (`1 - exp(-6.5 * dtSec)`) driven by segment-AABB hits from camera to player/cursor (`MapRenderer.updateCutaway`). Smooth opacity/fade cutaway above `y > 1.1` (no flashy cyan height-slice rim, no `5.5m` non-occluding wall punch holes, no distracting full-screen dot noise). Rim silhouette (`renderOrder: 10`) highlights local Proxy behind occluded walls. |
-| **Aim Indicator (`AimIndicator.ts`)** | Crisp crimson laser sightline from muzzle to cursor with red `×` obstruction marker when blocked by cover. | `clearLine`, `blockedLine`, and `obstructX` lines set `frustumCulled = false` so camera rotation away from world origin never culls lines. Second cover cast aligns strictly along `(dx, dz)` at `y = 0.9`; `blockedLine`, `obstructX`, and `cursorRing` use `depthTest: false` (`renderOrder` 19/20). |
-| **Client Cursor FOV Cone** | Character faces cursor yaw. Default vision cone: **`115°` arc, `30m` range** (`Optics` expands). | Static world geometry stays visible in **clean, solid dark-slate shadow** (`#0c0f14` tint — **no dot/checkerboard overlays**) outside cone. Exact CPU 2D visibility polygon (`VisibilitySystem.ts`) rasterized into an offscreen mask sampled in world space (`worldPos.xz`). Dynamic entities toggle visibility via `isPointInVisualFov` with **`0.14s` exit hysteresis**. |
+| **Whole-Building Matte Ghost Fade & Silhouette** | Tall buildings between camera and player never block gameplay, keeping nearby side walls clean and calm without awkward box slicing. | Strict `cameraPos -> playerPos` true-occlusion in `MapRenderer.updateCutaway` (`0.6m` lateral pad + `0.35m` hysteresis, `tmin < 0.95`, `0.25s` hold timer, **no** cursor look-point trigger). Non-occluding buildings stay 100% opaque `FrontSide` `InstancedMesh`; actively occluding buildings/perimeter walls seamlessly swap to dedicated matte ghost meshes (`opacity 1.0 → 0.18`, `depthWrite: false`, `renderOrder: 5`), paired with a bone-steel (`#d2dae2`, `renderOrder: 10`) occluded Proxy silhouette. |
+| **Aim Indicator (`AimIndicator.ts`)** | Crisp crimson laser sightline from muzzle to cursor with red `×` obstruction marker when blocked by cover. | `clearLine`, `blockedLine`, `obstructX`, and `VfxManager` tracers use flat horizontal `PlaneGeometry` ribbon quads on `y = 0.9` with `frustumCulled = false` so lines stay unbroken under `LOFI_RENDER_SCALE = 0.65` `NearestFilter` upscaling; `#ff2e4c` crimson laser + `#d2dae2` clear cursor ring (`#ff2e4c` when obstructed). Second cover cast aligns strictly along `(dx, dz)` at `y = 0.9`; `blockedLine`, `obstructX`, and `cursorRing` use `depthTest: false` (`renderOrder` 19/20). |
+| **Client Cursor FOV Cone** | Character faces cursor yaw. Default vision cone: **`115°` arc, `30m` range** (`Optics` expands). | Static world geometry stays visible in **clean, readable cool dark-slate shadow** (`#141a22` `uShadowTint`, `fovDimFactor 0.34–0.38` — **no dot/checkerboard overlays**) outside cone. Exact CPU 2D visibility polygon (`VisibilitySystem.ts`, `384×384` mask, `blur(1.5px)`) rasterized into an offscreen texture sampled in world space (`worldPos.xz`). Dynamic entities toggle visibility via `isPointInVisualFov` with **`0.14s` exit hysteresis**. |
 | **Server Visibility Culling** | Prevents map-wide wallhacks without corner pop-in or wall-edge blinking. | **Padded Volume + Footprint LOS:** Broadcasts entities inside **`155°` arc, `36m` range** (+ Optics bonus) plus **`8m` 360° proximity bubble**, checked via multi-point `NavLOSGrid.hasEntityLOS` and `Aegis Mist` smoke segments. |
 | **Spatial Audio** | Players hear footsteps, reloads, gunfire, and drones directionally outside their FOV. | Web Audio API / Three.js `AudioListener` bound to player position & `cameraYaw` (`SpatialAudio.updateListener`) so L/R panning matches current camera view. |
 | **Out-of-FOV Intel** | Disabled by default. Visual cues outside cone require **Optics** or **Neural (OS)** implants. | Server emits `SoundEventPacket` pulses `(x, z, soundType)` and implant-gated `IntelPingPacket` entries (`ORACLE_OUTLINE`, `ACOUSTIC_RIPPLE`, `VAULT_HIGHLIGHT`). |
@@ -234,8 +235,8 @@ neon-extract/
 │   │   ├── public/assets/        # Phase 4-6 curated GLB packs & 2D Tarkov PNG/SVG icons
 │   │   └── src/
 │   │       ├── audio/            # SpatialAudio (camera-bound listener)
-│   │       ├── engine/           # AimIndicator, CameraController (AIM_PLANE_Y), EntityRenderer,
-│   │       │                     # MapRenderer, Shaders, VfxManager, VisibilitySystem
+│   │       ├── engine/           # AimIndicator, AssetLoader, CameraController (AIM_PLANE_Y), EntityRenderer,
+│   │       │                     # MapRenderer, ProceduralTextures, Shaders, VfxManager, VisibilitySystem
 │   │       ├── net/              # ApiClient, NetClient (MessagePack + latching), PredictionEngine
 │   │       └── ui/               # EquipmentDollWidget, GridBackpackWidget, HUD, LobbyUI
 │   └── server/                   # Node.js authoritative simulation & DB (@neon-extract/server)
@@ -317,19 +318,19 @@ export const WEAPON_MUZZLE_OFFSET_M = 0.55;
 
 ---
 
-### Phase 3: Art Bible, Lo-Fi Rendering & Lighting Overhaul — `[NEXT STAGE]`
+### Phase 3: Art Bible, Lo-Fi Rendering & Lighting Overhaul — `[COMPLETED & VERIFIED]`
 **Goal:** Establish the unmistakable **"Noir Heavy Metal Lo-Fi"** mood on the existing map and entities *without* changing gameplay or adding new items.
-* **Palette & Lighting Reset:** Remove generic cyan/magenta glow; set dry noir asphalt/concrete palette (`#0c0f14`, `#161b22`, `#2b323b`, `#d2dae2`), hemisphere ambient + directional industrial key light + dry depth fog (`FogExp2`, **NO rain, NO puddles**).
-* **Isolated Sodium & Restrained Bloom:** Place localized `#ff9633` point/spot pools around extraction zones and street corners; retune `UnrealBloomPass` strictly (`threshold >= 0.88`, `strength <= 0.35`).
-* **Clean Lo-Fi Pipeline (NO Dot Filters):** Implement crisp `THREE.NearestFilter` texel surfaces (dry concrete/asphalt seam maps) + optional offscreen lo-fi 3D render scale pass (`0.55×–0.70×` upscaled with `NearestFilter`) while keeping HUD crisp; ensure FOV shadow mask is **clean solid noir darkness (zero dot/checkerboard overlays)**.
-* **Asset Loader Infrastructure:** Wire `GLTFLoader` + `MeshoptDecoder`/`DRACOLoader` with startup budget verification so Phases 4–5 drop straight in.
-* **Exit Gate:** Screenshots of Lobby + Sector 09 courtyard look cohesive, dry, and atmospheric at `60+ FPS`; build & tests pass; commit Git checkpoint.
+* **Palette & Lighting Reset:** Removed generic cyan/magenta glow and Bayer dither overlays; set calibrated PBR dry asphalt/concrete albedos (`material.color = 0xffffff`), `HemisphereLight` + `2048×2048` texel-snapped `PCFSoftShadowMap` key light (`±28m`) + fill light + linear `THREE.Fog(0x141a22, 34, 90)` (**NO rain, NO puddles**).
+* **Isolated Sodium & Restrained Post-Processing:** Placed localized steady `#ff9633` sodium `PointLight` pools (Extraction Pad + 4 intersections) and `#38bdf8` R&D Vault pools; retuned `UnrealBloomPass` strictly (`strength = 0.28`, `radius = 0.22`, `threshold = 0.90`) and added `NoirGradeShader` (cold-gunmetal split-tone & soft vignette) before `OutputPass`.
+* **Clean Lo-Fi Pipeline & Tactile Surfaces (NO Dot Filters):** Implemented `LOFI_RENDER_SCALE = 0.65` `NearestFilter` `EffectComposer` scaling (`main.ts`) with crisp flat-ribbon `AimIndicator` lasers & `VfxManager` tracers; generated `THREE.NearestFilter` albedo, bump, and roughness maps (`ProceduralTextures.ts`), world-space 4m slab + 20m macro grime ground variation, vertical contact AO, bolted industrial pad decks, `SEC-09` street decals, drifting ash motes, and subtle low-hugging dry dust wisps.
+* **Strict True-Occlusion Matte Ghost Fade:** Replaced box slicing with whole-building matte ghost fade (`opacity 1.0 → 0.18`, `0.25s` hold timer, `cameraPos -> playerPos` raycast only) + bone-steel (`#d2dae2`) Proxy silhouette.
+* **Asset Loader Infrastructure:** Wired `AssetLoader.ts` (`GLTFLoader` + `MeshoptDecoder` + `DRACOLoader`, `NearestFilter` enforcement, and `10MB` startup budget check).
 
-### Phase 4: Hybrid Environment Kit & Sector 09 Architectural Dressing
+### Phase 4: Hybrid Environment Kit & Sector 09 Architectural Dressing — `[NEXT STAGE]`
 **Goal:** Replace bare `BoxGeometry` buildings/covers with believable brutalist industrial architecture keeping 1:1 collider parity.
 * Curated low-poly **Building Kit (4–5 archetypes):** Brutalist poured-concrete towers with roof parapets, HVAC units, wall buttresses, steel I-beam columns, overhead pipe conduits, and `"09"` industrial stencils (`InstancedMesh`).
 * **Cover & Street Kit:** 3 distinct `LOW_COVER` barricades (armored blast barrier, industrial server rack, cargo container), streetlamp poles aligned with Phase 3 sodium pools, perimeter bollards, detailed R&D Vault & Extraction Pad geometry.
-* **Shader Check:** Refine calm building cutaway so tall modular buildings fade cleanly without visual popping or z-fighting.
+* **Visibility Check:** Extend Phase 3's strict true-occlusion whole-building matte ghost fade cleanly to modular Phase 4 building assemblies without visual popping or z-fighting.
 * **Exit Gate:** 100% collider match verified in-game + `validateMap`; `60+ FPS`; commit Git checkpoint.
 
 ### Phase 5: Character, Enemy & Weapon Silhouettes + Combat Juice
