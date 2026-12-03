@@ -1,0 +1,71 @@
+{
+  "id": "sector09_v1",
+  "version": 1,
+  "bounds": { "width": 100, "depth": 100 },
+  "navGridCellSize": 1.0,
+  "blocks": [
+    { "id": "b_pad_n", "meshId": "corp_block", "x": 0, "z": -18, "width": 14, "depth": 6, "visualHeight": 12, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_pad_w", "meshId": "brutalist_tower_a", "x": -14, "z": -4, "width": 6, "depth": 14, "visualHeight": 14, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_pad_e", "meshId": "brutalist_tower_a", "x": 14, "z": -4, "width": 6, "depth": 14, "visualHeight": 14, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_pad_s", "meshId": "server_monolith", "x": 0, "z": 14, "width": 10, "depth": 6, "visualHeight": 10, "rotationY": 0, "coverType": "FULL_WALL" },
+
+    { "id": "b_nw_1", "meshId": "brutalist_tower_b", "x": -28, "z": -28, "width": 10, "depth": 10, "visualHeight": 18, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_nw_2", "meshId": "neon_hub", "x": -14, "z": -34, "width": 8, "depth": 10, "visualHeight": 13, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_nw_3", "meshId": "server_monolith", "x": -34, "z": -12, "width": 10, "depth": 8, "visualHeight": 11, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_nw_4", "meshId": "corp_block", "x": -28, "z": -42, "width": 10, "depth": 6, "visualHeight": 9, "rotationY": 0, "coverType": "FULL_WALL" },
+
+    { "id": "b_ne_1", "meshId": "brutalist_tower_b", "x": 28, "z": -28, "width": 10, "depth": 10, "visualHeight": 19, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_ne_2", "meshId": "neon_hub", "x": 14, "z": -34, "width": 8, "depth": 10, "visualHeight": 12, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_ne_3", "meshId": "server_monolith", "x": 34, "z": -12, "width": 10, "depth": 8, "visualHeight": 15, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_ne_4", "meshId": "corp_block", "x": 28, "z": -42, "width": 10, "depth": 6, "visualHeight": 8, "rotationY": 0, "coverType": "FULL_WALL" },
+
+    { "id": "b_sw_1", "meshId": "brutalist_tower_b", "x": -28, "z": 28, "width": 10, "depth": 10, "visualHeight": 16, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_sw_2", "meshId": "neon_hub", "x": -14, "z": 34, "width": 8, "depth": 10, "visualHeight": 11, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_sw_3", "meshId": "server_monolith", "x": -34, "z": 10, "width": 10, "depth": 8, "visualHeight": 13, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_sw_4", "meshId": "corp_block", "x": -28, "z": 42, "width": 10, "depth": 6, "visualHeight": 9, "rotationY": 0, "coverType": "FULL_WALL" },
+
+    { "id": "b_se_1", "meshId": "brutalist_tower_b", "x": 28, "z": 28, "width": 10, "depth": 10, "visualHeight": 17, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_se_2", "meshId": "neon_hub", "x": 14, "z": 34, "width": 8, "depth": 10, "visualHeight": 12, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_se_3", "meshId": "server_monolith", "x": 34, "z": 10, "width": 10, "depth": 8, "visualHeight": 14, "rotationY": 0, "coverType": "FULL_WALL" },
+    { "id": "b_se_4", "meshId": "corp_block", "x": 28, "z": 42, "width": 10, "depth": 6, "visualHeight": 10, "rotationY": 0, "coverType": "FULL_WALL" },
+
+    { "id": "low_pad_n", "meshId": "barricade_low", "x": 0, "z": -9.5, "width": 4.0, "depth": 1.0, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_pad_w", "meshId": "barricade_low", "x": -5.5, "z": -4, "width": 1.0, "depth": 3.6, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_pad_e", "meshId": "barricade_low", "x": 5.5, "z": -4, "width": 1.0, "depth": 3.6, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_pad_s", "meshId": "barricade_low", "x": 0, "z": 1.5, "width": 3.6, "depth": 1.0, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" },
+
+    { "id": "low_cross_w", "meshId": "server_rack_low", "x": -22, "z": 0, "width": 1.4, "depth": 4.2, "visualHeight": 1.55, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_cross_e", "meshId": "server_rack_low", "x": 22, "z": 0, "width": 1.4, "depth": 4.2, "visualHeight": 1.55, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_north_gate", "meshId": "cargo_crate_low", "x": 0, "z": -32, "width": 4.5, "depth": 1.6, "visualHeight": 1.45, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_south_gate", "meshId": "cargo_crate_low", "x": 0, "z": 30, "width": 4.5, "depth": 1.6, "visualHeight": 1.45, "rotationY": 0, "coverType": "LOW_COVER" },
+
+    { "id": "low_nw_1", "meshId": "cargo_crate_low", "x": -22, "z": -18, "width": 3.0, "depth": 1.5, "visualHeight": 1.45, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_nw_2", "meshId": "barricade_low", "x": -40, "z": -24, "width": 1.2, "depth": 3.5, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_ne_1", "meshId": "cargo_crate_low", "x": 22, "z": -18, "width": 3.0, "depth": 1.5, "visualHeight": 1.45, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_ne_2", "meshId": "barricade_low", "x": 40, "z": -24, "width": 1.2, "depth": 3.5, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" },
+
+    { "id": "low_sw_1", "meshId": "server_rack_low", "x": -16, "z": 19, "width": 3.5, "depth": 1.4, "visualHeight": 1.55, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_sw_2", "meshId": "barricade_low", "x": -40, "z": 24, "width": 1.2, "depth": 3.5, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_se_1", "meshId": "server_rack_low", "x": 16, "z": 19, "width": 3.5, "depth": 1.4, "visualHeight": 1.55, "rotationY": 0, "coverType": "LOW_COVER" },
+    { "id": "low_se_2", "meshId": "barricade_low", "x": 40, "z": 24, "width": 1.2, "depth": 3.5, "visualHeight": 1.5, "rotationY": 0, "coverType": "LOW_COVER" }
+  ],
+  "zones": [
+    { "id": "airlock_nw", "type": "SPAWN_AIRLOCK", "x": -42, "z": -42, "radius": 2.5 },
+    { "id": "airlock_ne", "type": "SPAWN_AIRLOCK", "x": 42, "z": -42, "radius": 2.5 },
+    { "id": "airlock_sw", "type": "SPAWN_AIRLOCK", "x": -42, "z": 42, "radius": 2.5 },
+    { "id": "airlock_se", "type": "SPAWN_AIRLOCK", "x": 42, "z": 42, "radius": 2.5 },
+    { "id": "extract_central_north", "type": "EXTRACTION_PAD", "x": 0, "z": -4, "radius": 4.5 },
+    { "id": "vault_north", "type": "RD_VAULT", "x": 0, "z": -38, "radius": 3.0 },
+    { "id": "vault_south", "type": "RD_VAULT", "x": 0, "z": 24, "radius": 3.0 }
+  ],
+  "lootSpawns": [
+    { "x": 0, "z": -38, "tier": 3 },
+    { "x": 0, "z": 24, "tier": 3 },
+    { "x": -22, "z": -12, "tier": 2 },
+    { "x": 22, "z": -12, "tier": 2 },
+    { "x": -22, "z": 14, "tier": 2 },
+    { "x": 22, "z": 14, "tier": 2 },
+    { "x": -38, "z": 0, "tier": 1 },
+    { "x": 38, "z": 0, "tier": 1 }
+  ]
+}

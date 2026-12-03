@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { decode, encode } from '@msgpack/msgpack';
+import type {
+  ClientInputPacket,
+  MapDefinition,
+  PlayerProfileDTO,
+  RaidLifecyclePacket,
+  ServerJoinAckPacket,
+  ServerPacket,
+  ServerSnapshotPacket,
+} from '@neon-extract/shared';
+import { WebSocket } from 'ws';
+import { GameServer } from '../net/GameServer.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const mapPath = path.resolve(__dirname, '../../../../assets/maps/sector09_v1.json');
+
+interface TestClient {
+  id: string;
+  guestToken: string;
+  guestId: string;
+  ws: WebSocket;
+  latestSnap: ServerSnapshotPacket | null;
+  combatEvents: ServerSnapshotPacket['combatEvents'];
+  raidEvents: RaidLifecyclePacket[];
+  pingsReceived: number;
+  seq: number;
+}
+
+async function deployTestClient(
+  server: GameServer,
+  baseUrl: string,
+  osId: 'stock_os' | 'sandevistan_os',
+  callsign: string
+): Promise<TestClient> {
+  const authRes = await fetch(`${baseUrl}/api/auth/guest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(authRes.status, 200);
+  const auth = (await authRes.json()) as { guestToken: string; profile: PlayerProfileDTO };
+
+  if (osId === 'sandevistan_os') {
+    // Give credits via extract commit, buy Kestrel AR + Sandevistan OS + Subdermal T2, equip all
+    await server.db.commitExtract(
+      auth.profile.guestId,
+      4000,
+      auth.profile.loadout,
+      [],
+      null
+    );
+    for (const offerId of ['mkt_kestrel_t1', 'mkt_sandevistan_t1', 'mkt_subdermal_t2']) {
+      const buyRes = await fetch(`${baseUrl}/api/market/buy`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${auth.guestToken}`,
+        },
+        body: JSON.stringify({ offerId, quantity: 1 }),
+      });
+      assert.equal(buyRes.status, 200);
+    }
+    const profRes = await fetch(`${baseUrl}/api/profile`, {
+      headers: { Authorization: `Bearer ${auth.guestToken}` },
+    });
+    const updatedProfile = (await profRes.json()) as PlayerProfileDTO;
+    const gun = updatedProfile.stash.find((x) => x?.itemId === 'kestrel_ar')!;
+    const sande = updatedProfile.stash.find((x) => x?.itemId === 'sandevistan_os')!;
+    const sub = updatedProfile.stash.find((x) => x?.itemId === 'subdermal_plating')!;
+
+    for (const [instanceId, targetSlot] of [
+      [gun.instanceId, 'weapon0'],
+      [sande.instanceId, 'neural'],
+      [sub.instanceId, 'subdermal'],
+    ] as const) {
+      const eqRes = await fetch(`${baseUrl}/api/stash/equip`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${auth.guestToken}`,
+        },
+        body: JSON.stringify({ instanceId, targetSlot }),
+      });
+      assert.equal(eqRes.status, 200);
+    }
+  }
+
+  const res = await fetch(`${baseUrl}/api/deploy`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${auth.guestToken}`,
+    },
+    body: JSON.stringify({ callsign }),
+  });
+  assert.equal(res.status, 200);
+  const { wsUrl, raidTicket } = (await res.json()) as { wsUrl: string; raidTicket: string };
+
+  const ws = new WebSocket(wsUrl);
+  ws.binaryType = 'arraybuffer';
+
+  const client: TestClient = {
+    id: '',
+    guestToken: auth.guestToken,
+    guestId: auth.profile.guestId,
+    ws,
+    latestSnap: null,
+    combatEvents: [],
+    raidEvents: [],
+    pingsReceived: 0,
+    seq: 0,
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    ws.on('error', reject);
+    ws.on('open', () => {
+      ws.send(encode({ type: 'JOIN', raidTicket }));
+    });
+    ws.on('message', (data: Buffer | ArrayBuffer) => {
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      const pkt = decode(buf) as ServerPacket;
+      if (pkt.type === 'JOIN_ACK') {
+        const ack = pkt as ServerJoinAckPacket;
+        client.id = ack.selfEntityId;
+        resolve();
+      } else if (pkt.type === 'PING') {
+        client.pingsReceived++;
+        ws.send(encode({ type: 'PONG', pingId: pkt.pingId }));
+      } else if (pkt.type === 'SNAPSHOT') {
+        client.latestSnap = pkt;
+        if (pkt.combatEvents.length > 0) {
+          client.combatEvents.push(...pkt.combatEvents);
+        }
+      } else if (pkt.type === 'RAID_EVENT') {
+        client.raidEvents.push(pkt);
+      }
+    });
+  });
+
+  return client;
+}
+
+function sendClientInput(
+  c: TestClient,
+  overrides: Partial<Omit<ClientInputPacket, 'type' | 'seq'>> = {}
+): void {
+  c.seq++;
+  const pkt: ClientInputPacket = {
+    type: 'INPUT',
+    seq: c.seq,
+    renderedSnapshotTick: c.latestSnap?.tick ?? 1,
+    moveX: 0,
+    moveZ: 0,
+    aimYaw: 0,
+    firing: false,
+    reloading: false,
+    useOS: false,
+    useLegs: false,
+    cancelChannel: false,
+    activeWeaponSlot: 0,
+    ...overrides,
+  };
+  c.ws.send(encode(pkt));
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & tick budget', async () => {
+  const map = JSON.parse(fs.readFileSync(mapPath, 'utf-8')) as MapDefinition;
+  const server = await GameServer.create(map, ':memory:');
+  let clientA: TestClient | null = null;
+  let clientB: TestClient | null = null;
+
+  try {
+    const port = await server.listen(0);
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    clientA = await deployTestClient(server, baseUrl, 'sandevistan_os', 'Alpha');
+    clientB = await deployTestClient(server, baseUrl, 'stock_os', 'Bravo');
+
+    await sleep(250);
+    assert.ok(clientA.latestSnap, 'Client A should receive snapshots');
+    assert.ok(clientB.latestSnap, 'Client B should receive snapshots');
+    const sim = server.instances.getInstances()[0];
+    assert.ok(sim.getDroneCount() >= 3, 'AI Drones should be active');
+
+    // 1. Movement
+    const startX = clientA.latestSnap.self.x;
+    for (let i = 0; i < 6; i++) {
+      sendClientInput(clientA, { moveX: 1, moveZ: 0 });
+      await sleep(50);
+    }
+    await sleep(100);
+    assert.notEqual(clientA.latestSnap.self.x, startX, 'Client A should move on input');
+
+    // 2. Sandevistan OS activation
+    sendClientInput(clientA, { useOS: true });
+    await sleep(450);
+    assert.ok(
+      clientA.latestSnap.self.statusEffects.includes('SANDEVISTAN'),
+      'Sandevistan status should activate after windup'
+    );
+    assert.ok(
+      clientA.latestSnap.self.moveSpeedMultiplier >= 1.28,
+      `Expected >=1.28 speed multiplier (0.95 Kestrel * 1.35 Sandevistan), got ${clientA.latestSnap.self.moveSpeedMultiplier}`
+    );
+
+    // 3. LOW_COVER blocks bullets while open lane hitscan hits
+    const pA = sim.getPlayer(clientA.id)!;
+    const pB = sim.getPlayer(clientB.id)!;
+    pA.spawnProtectMs = 0;
+    pB.spawnProtectMs = 0;
+
+    pA.body.setTranslation({ x: 0, y: -35 }, true);
+    pA.x = 0;
+    pA.z = -35;
+    pB.body.setTranslation({ x: 0, y: -29 }, true);
+    pB.x = 0;
+    pB.z = -29;
+    await sleep(120);
+
+    const hpBeforeCover = pB.hp;
+    const shieldBeforeCover = pB.shield;
+    sendClientInput(clientA, { aimYaw: Math.PI / 2, firing: true });
+    await sleep(200);
+    assert.equal(pB.hp, hpBeforeCover, 'LOW_COVER should block bullets');
+    assert.equal(pB.shield, shieldBeforeCover, 'LOW_COVER should block shield damage');
+
+    // Open lane
+    pA.body.setTranslation({ x: -4, y: -25 }, true);
+    pA.x = -4;
+    pA.z = -25;
+    pB.body.setTranslation({ x: 4, y: -25 }, true);
+    pB.x = 4;
+    pB.z = -25;
+    clientA.combatEvents.length = 0;
+    clientB.combatEvents.length = 0;
+    await sleep(160);
+
+    for (let i = 0; i < 8; i++) {
+      sendClientInput(clientA, { aimYaw: 0, firing: true });
+      await sleep(55);
+    }
+    await sleep(120);
+
+    assert.ok(
+      clientA.combatEvents.some((e) => e.kind === 'HIT_CONFIRM'),
+      'Client A should receive HIT_CONFIRM events'
+    );
+    assert.ok(
+      clientB.combatEvents.some((e) => e.kind === 'DAMAGE_TAKEN'),
+      'Client B should receive DAMAGE_TAKEN events'
+    );
+    assert.ok(pB.shield < 50 || pB.hp < 100, 'Client B should take shield/HP damage');
+
+    // 4. Extraction Pad
+    pA.body.setTranslation({ x: 0, y: -4 }, true);
+    pA.x = 0;
+    pA.z = -4;
+    pB.body.setTranslation({ x: 1, y: -4 }, true);
+    pB.x = 1;
+    pB.z = -4;
+    await sleep(250);
+
+    assert.equal(clientA.latestSnap.self.extractContested, true);
+    assert.ok(clientA.latestSnap.self.extractThreatAngles.length >= 1);
+
+    pB.extractProgress = 0.5;
+    pB.body.setTranslation({ x: 0, y: 6 }, true);
+    pB.x = 0;
+    pB.z = 6;
+    await sleep(1100);
+
+    assert.ok(pB.extractProgress > 0.25 && pB.extractProgress < 0.5);
+    assert.equal(clientA.latestSnap.self.extractContested, false);
+    assert.ok(clientB.latestSnap.extractionZones.some((z) => z.beaconActive));
+
+    pA.extractProgress = 0.96;
+    await sleep(900);
+
+    assert.ok(
+      clientA.raidEvents.some((e) => e.event === 'EXTRACT_SUCCESS'),
+      'Client A should receive EXTRACT_SUCCESS raid event'
+    );
+
+    const healthRes = await fetch(`${baseUrl}/health`);
+    const health = (await healthRes.json()) as {
+      ok: boolean;
+      avgTickMs: number;
+      maxTickMs: number;
+    };
+    assert.equal(health.ok, true);
+    assert.ok(health.avgTickMs < 20, `avgTickMs=${health.avgTickMs} exceeded 20ms`);
+    assert.ok(health.maxTickMs < 20, `maxTickMs=${health.maxTickMs} exceeded 20ms`);
+    assert.ok(clientB.pingsReceived >= 1);
+  } finally {
+    clientA?.ws.terminate();
+    clientB?.ws.terminate();
+    await server.close();
+  }
+});

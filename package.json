@@ -1,0 +1,16 @@
+{
+  "name": "neon-extract",
+  "private": true,
+  "workspaces": [
+    "packages/shared",
+    "apps/server",
+    "apps/client"
+  ],
+  "scripts": {
+    "build:shared": "npm --workspace=@neon-extract/shared run build",
+    "build": "npm run build:shared && npm --workspace=@neon-extract/server run build && npm --workspace=@neon-extract/client run build",
+    "dev:server": "npm --workspace=@neon-extract/server run dev",
+    "dev:client": "npm --workspace=@neon-extract/client run dev",
+    "test": "npm run build:shared && npm --workspace=@neon-extract/shared run test && npm --workspace=@neon-extract/server run test"
+  }
+}
