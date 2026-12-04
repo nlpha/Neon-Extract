@@ -13,6 +13,7 @@ export class CameraController {
   private readonly aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -AIM_PLANE_Y);
   private readonly ndcVec = new THREE.Vector2();
   private readonly hitVec = new THREE.Vector3();
+  private readonly projVec = new THREE.Vector3();
 
   private readonly height = 20.5;
   private readonly horizontalDist = 14.0; // ~55.7 deg pitch, above tallest 19m rooftops
@@ -106,7 +107,7 @@ export class CameraController {
     width: number,
     height: number
   ): { x: number; y: number; inFront: boolean } {
-    const v = new THREE.Vector3(wx, wy, wz);
+    const v = this.projVec.set(wx, wy, wz);
     v.project(this.camera);
     return {
       x: (v.x * 0.5 + 0.5) * width,

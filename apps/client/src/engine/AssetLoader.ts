@@ -77,22 +77,26 @@ export class AssetLoader {
     const pending = this.inflight.get(id);
     if (pending) return pending;
 
-    const promise = this.gltfLoader.loadAsync(url).then((gltf) => {
-      gltf.scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-          if (Array.isArray(obj.material)) {
-            for (const m of obj.material) enforceNearestOnMaterial(m);
-          } else if (obj.material) {
-            enforceNearestOnMaterial(obj.material);
+    const promise = this.gltfLoader
+      .loadAsync(url)
+      .then((gltf) => {
+        gltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            if (Array.isArray(obj.material)) {
+              for (const m of obj.material) enforceNearestOnMaterial(m);
+            } else if (obj.material) {
+              enforceNearestOnMaterial(obj.material);
+            }
           }
-        }
+        });
+        this.cache.set(id, gltf);
+        return gltf;
+      })
+      .finally(() => {
+        this.inflight.delete(id);
       });
-      this.cache.set(id, gltf);
-      this.inflight.delete(id);
-      return gltf;
-    });
 
     this.inflight.set(id, promise);
     return promise;

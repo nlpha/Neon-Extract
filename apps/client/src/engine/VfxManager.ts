@@ -19,17 +19,28 @@ interface ActiveBurst {
 
 interface ActivePing {
   mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   expiresAtMs: number;
 }
 
+// Shared static geometries (never disposed per VFX instance)
 const TRACER_RIBBON_GEO = new THREE.PlaneGeometry(1, 0.045);
 TRACER_RIBBON_GEO.rotateX(-Math.PI / 2);
+
+const HIT_SPHERE_GEO = new THREE.SphereGeometry(0.22, 8, 8);
+
+const OS_RING_GEO = new THREE.RingGeometry(0.4, 0.65, 24);
+OS_RING_GEO.rotateX(-Math.PI / 2);
+
+const SANDE_GHOST_GEO = new THREE.CylinderGeometry(0.32, 0.36, 1.1, 8);
+
+const INTEL_PING_GEO = new THREE.OctahedronGeometry(0.55, 0);
 
 export class VfxManager {
   public readonly group = new THREE.Group();
   private tracers: ActiveTracer[] = [];
   private bursts: ActiveBurst[] = [];
-  private pings: ActivePing[] = [];
+  private pings = new Map<string, ActivePing>();
   private ghostTimerSec = 0;
 
   public spawnCombatEvent(ev: CombatEventPacket): void {
@@ -62,21 +73,18 @@ export class VfxManager {
         transparent: true,
         opacity: 0.9,
       });
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), mat);
+      const mesh = new THREE.Mesh(HIT_SPHERE_GEO, mat);
       mesh.position.set(ev.fromX, AIM_PLANE_Y, ev.fromZ);
       this.group.add(mesh);
       this.bursts.push({ mesh, mat, lifeSec: 0.16, maxLifeSec: 0.16, expandRate: 3.5 });
     } else if (ev.kind === 'OS_VFX') {
-      const color = 0x38bdf8;
-      const geo = new THREE.RingGeometry(0.4, 0.65, 24);
-      geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
-        color,
+        color: 0x38bdf8,
         transparent: true,
         opacity: 0.85,
         side: THREE.DoubleSide,
       });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(OS_RING_GEO, mat);
       mesh.position.set(ev.fromX, 0.18, ev.fromZ);
       this.group.add(mesh);
       this.bursts.push({ mesh, mat, lifeSec: 0.45, maxLifeSec: 0.45, expandRate: 18.0 });
@@ -85,24 +93,30 @@ export class VfxManager {
 
   public syncIntelPings(pings: IntelPingPacket[], nowServerTime: number): void {
     for (const p of pings) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xff2e4c,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.9,
-      });
-      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), mat);
-      mesh.position.set(p.x, 1.0, p.z);
-      this.group.add(mesh);
-      this.pings.push({ mesh, expiresAtMs: p.expiresAtServerTime });
+      const key = `${p.kind}:${p.entityId ?? `${Math.round(p.x * 2)},${Math.round(p.z * 2)}`}`;
+      const existing = this.pings.get(key);
+      if (existing) {
+        existing.mesh.position.set(p.x, 1.0, p.z);
+        existing.expiresAtMs = p.expiresAtServerTime;
+      } else {
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xff2e4c,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.9,
+        });
+        const mesh = new THREE.Mesh(INTEL_PING_GEO, mat);
+        mesh.position.set(p.x, 1.0, p.z);
+        this.group.add(mesh);
+        this.pings.set(key, { mesh, mat, expiresAtMs: p.expiresAtServerTime });
+      }
     }
 
-    for (let i = this.pings.length - 1; i >= 0; i--) {
-      if (this.pings[i].expiresAtMs <= nowServerTime) {
-        this.group.remove(this.pings[i].mesh);
-        this.pings[i].mesh.geometry.dispose();
-        (this.pings[i].mesh.material as THREE.Material).dispose();
-        this.pings.splice(i, 1);
+    for (const [key, entry] of this.pings) {
+      if (entry.expiresAtMs <= nowServerTime) {
+        this.group.remove(entry.mesh);
+        entry.mat.dispose();
+        this.pings.delete(key);
       }
     }
   }
@@ -118,11 +132,32 @@ export class VfxManager {
       opacity: 0.4,
       wireframe: true,
     });
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.1, 8), mat);
+    const mesh = new THREE.Mesh(SANDE_GHOST_GEO, mat);
     mesh.position.set(x, 0.65, z);
     mesh.rotation.y = -yaw;
     this.group.add(mesh);
     this.bursts.push({ mesh, mat, lifeSec: 0.28, maxLifeSec: 0.28, expandRate: 0 });
+  }
+
+  public clear(): void {
+    for (const t of this.tracers) {
+      this.group.remove(t.mesh);
+      t.mat.dispose();
+    }
+    this.tracers.length = 0;
+
+    for (const b of this.bursts) {
+      this.group.remove(b.mesh);
+      b.mat.dispose();
+    }
+    this.bursts.length = 0;
+
+    for (const p of this.pings.values()) {
+      this.group.remove(p.mesh);
+      p.mat.dispose();
+    }
+    this.pings.clear();
+    this.ghostTimerSec = 0;
   }
 
   public update(dtSec: number): void {
@@ -143,7 +178,6 @@ export class VfxManager {
       b.lifeSec -= dtSec;
       if (b.lifeSec <= 0) {
         this.group.remove(b.mesh);
-        b.mesh.geometry.dispose();
         b.mat.dispose();
         this.bursts.splice(i, 1);
       } else {
@@ -153,7 +187,7 @@ export class VfxManager {
       }
     }
 
-    for (const p of this.pings) {
+    for (const p of this.pings.values()) {
       p.mesh.rotation.y += dtSec * 3.0;
     }
   }

@@ -93,10 +93,16 @@ export class InstanceManager {
       });
     }
 
-    // Prune expired empty instances (keep at least 1 instance or spawn on demand)
-    this.instances = this.instances.filter(
-      (inst) => !(inst.expired && inst.getPlayerCount() === 0)
-    );
+    // Prune expired empty instances and free their Rapier WASM worlds
+    const kept: SimulationWorld[] = [];
+    for (const inst of this.instances) {
+      if (inst.expired && inst.getPlayerCount() === 0) {
+        inst.dispose();
+      } else {
+        kept.push(inst);
+      }
+    }
+    this.instances = kept;
 
     const elapsedMs = performance.now() - tStart;
     this.lastTickMs = elapsedMs;
@@ -117,5 +123,12 @@ export class InstanceManager {
     let sum = 0;
     for (const inst of this.instances) sum += inst.getDroneCount();
     return sum;
+  }
+
+  public dispose(): void {
+    for (const inst of this.instances) {
+      inst.dispose();
+    }
+    this.instances = [];
   }
 }

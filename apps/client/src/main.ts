@@ -188,11 +188,31 @@ async function bootstrap(): Promise<void> {
     hud.showRaidHud();
   });
 
+  const resetRaidSession = (): void => {
+    keys.clear();
+    middleDragging = false;
+    net.latched.firingHeld = false;
+    latestSnap = null;
+    currentInv = null;
+    entityRenderer.clearRemoteEntities();
+    vfx.clear();
+  };
+
   await api.ensureGuestAuth();
   await lobby.refresh();
 
   net.onJoinAck = () => {
     needInitialSnapReset = true;
+  };
+
+  net.onDisconnect = () => {
+    if (!activeRaid) return;
+    activeRaid = false;
+    resetRaidSession();
+    hud.showPostRaid(
+      'CONNECTION LOST',
+      'Disconnected from Sector 09 server. Return to Stash Hub to redeploy or reconnect.'
+    );
   };
 
   net.onInventorySync = (inv) => {
@@ -235,6 +255,7 @@ async function bootstrap(): Promise<void> {
     }
 
     activeRaid = false;
+    resetRaidSession();
     net.close();
     if (ev.event === 'EXTRACT_SUCCESS') {
       const ovText =
@@ -356,6 +377,12 @@ async function bootstrap(): Promise<void> {
   });
 
   window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  window.addEventListener('blur', () => {
+    keys.clear();
+    net.latched.firingHeld = false;
+    middleDragging = false;
+  });
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth;

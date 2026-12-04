@@ -23,9 +23,15 @@ export class ApiClient {
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const data = await res.json();
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
     if (!res.ok) {
-      const msg = (data as { error?: string }).error || `HTTP ${res.status}`;
+      const msg = (data as { error?: string } | null)?.error || `HTTP ${res.status}`;
       throw new Error(msg);
     }
     return data as T;

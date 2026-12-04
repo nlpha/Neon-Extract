@@ -122,8 +122,27 @@ export function insertIntoGridBackpack(
     return true;
   }
 
-  // Auto-stack consumables first
+  // Auto-stack consumables atomically: verify total capacity before mutating any stack
+  let fit: { gridX: number; gridY: number; rotated: boolean } | null = null;
   if (maxStack > 1) {
+    let availStackSpace = 0;
+    for (const ex of items) {
+      if (
+        ex.itemId === item.itemId &&
+        ex.tier === item.tier &&
+        ex.starterBound === item.starterBound &&
+        ex.quantity < maxStack
+      ) {
+        availStackSpace += maxStack - ex.quantity;
+      }
+    }
+
+    const overflowQty = item.quantity - availStackSpace;
+    if (overflowQty > 0) {
+      fit = findFirstFitInGrid(items, cols, rows, item.itemId);
+      if (!fit) return false;
+    }
+
     for (const ex of items) {
       if (
         ex.itemId === item.itemId &&
@@ -137,9 +156,11 @@ export function insertIntoGridBackpack(
         if (item.quantity <= 0) return true;
       }
     }
+  } else {
+    fit = findFirstFitInGrid(items, cols, rows, item.itemId);
+    if (!fit) return false;
   }
 
-  const fit = findFirstFitInGrid(items, cols, rows, item.itemId);
   if (!fit) return false;
   item.gridX = fit.gridX;
   item.gridY = fit.gridY;
@@ -157,6 +178,7 @@ export function moveItemInGrid(
   gridY: number,
   rotated: boolean
 ): boolean {
+  if (!Number.isInteger(gridX) || !Number.isInteger(gridY)) return false;
   const idx = items.findIndex((i) => i.instanceId === instanceId);
   if (idx === -1) return false;
   const item = items[idx];

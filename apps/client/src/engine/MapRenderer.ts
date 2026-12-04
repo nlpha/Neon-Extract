@@ -37,6 +37,7 @@ interface ExtractVisual {
   ringMesh: THREE.Mesh;
   beaconMesh: THREE.Mesh;
   beaconMat: THREE.MeshBasicMaterial;
+  lastActive: boolean | null;
 }
 
 interface FullWallEntry {
@@ -616,6 +617,7 @@ export class MapRenderer {
           ringMesh,
           beaconMesh,
           beaconMat,
+          lastActive: null,
         });
       } else if (z.type === 'SPAWN_AIRLOCK') {
         const deckMesh = new THREE.Mesh(deckGeo, airlockDeckMat);
@@ -659,6 +661,21 @@ export class MapRenderer {
 
   private buildDustWisps(): void {
     const wispTex = createDustWispTexture();
+    const sharedGeo = new THREE.PlaneGeometry(1, 1);
+    sharedGeo.rotateX(-Math.PI / 2);
+
+    const wispMats = [0.065, 0.08, 0.095].map(
+      (opacity) =>
+        new THREE.MeshBasicMaterial({
+          color: 0x8c9baa,
+          map: wispTex,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+    );
+
     let s = 0x09e15912;
     const rand = (): number => {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
@@ -667,19 +684,11 @@ export class MapRenderer {
 
     for (let i = 0; i < 16; i++) {
       const size = 7.0 + rand() * 4.0;
-      const geo = new THREE.PlaneGeometry(size, size * (0.65 + rand() * 0.35));
-      geo.rotateX(-Math.PI / 2);
-
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0x8c9baa,
-        map: wispTex,
-        transparent: true,
-        opacity: 0.065 + rand() * 0.03,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
+      const aspect = 0.65 + rand() * 0.35;
+      const mat = wispMats[i % wispMats.length];
+      const mesh = new THREE.Mesh(sharedGeo, mat);
       const y = 0.55 + rand() * 1.1;
+      mesh.scale.set(size, 1, size * aspect);
       mesh.position.set((rand() - 0.5) * 56, y, (rand() - 0.5) * 56);
       mesh.rotation.y = rand() * Math.PI * 2;
       mesh.frustumCulled = false;
@@ -922,12 +931,14 @@ export class MapRenderer {
       if (beaconActive) {
         const pulse = 0.24 + 0.18 * (0.5 + 0.5 * Math.sin(timeSec * 8));
         ev.beaconMat.opacity = pulse;
-        ev.beaconMat.color.setHex(0xff9633);
-        ev.beaconMesh.scale.set(1.35, 1.0, 1.35);
-      } else {
+        if (ev.lastActive !== true) {
+          ev.beaconMesh.scale.set(1.35, 1.0, 1.35);
+          ev.lastActive = true;
+        }
+      } else if (ev.lastActive !== false) {
         ev.beaconMat.opacity = 0.05;
-        ev.beaconMat.color.setHex(0xff9633);
         ev.beaconMesh.scale.set(1.0, 1.0, 1.0);
+        ev.lastActive = false;
       }
       ev.ringMesh.rotation.y = timeSec * 0.4;
     }

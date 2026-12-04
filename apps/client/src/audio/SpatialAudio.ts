@@ -55,6 +55,18 @@ export class SpatialAudio {
     return panner;
   }
 
+  private attachCleanup(
+    osc: OscillatorNode,
+    gain: GainNode,
+    panner?: PannerNode
+  ): void {
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+      panner?.disconnect();
+    };
+  }
+
   public playSoundEvent(ev: SoundEventPacket): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
@@ -76,6 +88,7 @@ export class SpatialAudio {
 
       osc.connect(gain);
       gain.connect(panner);
+      this.attachCleanup(osc, gain, panner);
       osc.start(now);
       osc.stop(now + 0.11);
     } else if (ev.type === 'FOOTSTEP') {
@@ -90,6 +103,7 @@ export class SpatialAudio {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
       osc.connect(gain);
       gain.connect(panner);
+      this.attachCleanup(osc, gain, panner);
       osc.start(now);
       osc.stop(now + 0.05);
     } else if (ev.type === 'RELOAD') {
@@ -104,6 +118,7 @@ export class SpatialAudio {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
       osc.connect(gain);
       gain.connect(panner);
+      this.attachCleanup(osc, gain, panner);
       osc.start(now);
       osc.stop(now + 0.11);
     } else if (ev.type === 'OS_PULSE') {
@@ -118,6 +133,7 @@ export class SpatialAudio {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
       osc.connect(gain);
       gain.connect(panner);
+      this.attachCleanup(osc, gain, panner);
       osc.start(now);
       osc.stop(now + 0.31);
     } else if (ev.type === 'EXTRACT_BEACON') {
@@ -132,8 +148,22 @@ export class SpatialAudio {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       osc.connect(gain);
       gain.connect(panner);
+      this.attachCleanup(osc, gain, panner);
       osc.start(now);
       osc.stop(now + 0.3);
+    } else if (ev.type === 'VAULT_RESTOCK') {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.setValueAtTime(780, now + 0.1);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      this.attachCleanup(osc, gain);
+      osc.start(now);
+      osc.stop(now + 0.25);
     }
   }
 
@@ -148,6 +178,7 @@ export class SpatialAudio {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
     osc.connect(gain);
     gain.connect(this.masterGain);
+    this.attachCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + 0.055);
   }

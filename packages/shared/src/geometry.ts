@@ -45,9 +45,10 @@ export function yawToDir(yaw: number): { x: number; z: number } {
 }
 
 export function normalizeAngle(a: number): number {
-  let angle = a;
-  while (angle > Math.PI) angle -= Math.PI * 2;
-  while (angle < -Math.PI) angle += Math.PI * 2;
+  if (!Number.isFinite(a)) return 0;
+  const twoPi = Math.PI * 2;
+  let angle = ((((a + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
+  if (angle <= -Math.PI) angle += twoPi;
   return angle;
 }
 

@@ -1,5 +1,6 @@
 import {
   getItemDef,
+  getLoadoutSlot,
   isItemValidForSlot,
   type EquippedLoadout,
   type InventoryItemInstance,
@@ -103,9 +104,7 @@ export class EquipmentDollWidget {
 
   private getItem(slot: LoadoutSlotKey): InventoryItemInstance | null {
     if (!this.loadout) return null;
-    if (slot === 'weapon0') return this.loadout.weapons[0];
-    if (slot === 'weapon1') return this.loadout.weapons[1];
-    return this.loadout.implants[slot];
+    return getLoadoutSlot(this.loadout, slot);
   }
 
   public setLoadout(loadout: EquippedLoadout): void {

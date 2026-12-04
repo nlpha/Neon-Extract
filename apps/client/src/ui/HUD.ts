@@ -2,21 +2,12 @@ import {
   NEURAL_OS_CHIPS,
   SUBDERMALS,
   WEAPONS,
-  getItemDef,
-  isWeaponItem,
   type ClientActionPacket,
   type ContainerSyncPacket,
-  type InventoryItemInstance,
   type InventorySyncPacket,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
-import { EquipmentDollWidget } from './EquipmentDollWidget.js';
-import {
-  GridBackpackWidget,
-  getActiveDragPayload,
-  setActiveDragPayload,
-  type GridItemAction,
-} from './GridBackpackWidget.js';
+import { RaidModals } from './RaidModals.js';
 
 export class HUD {
   private readonly root: HTMLElement;
@@ -50,12 +41,7 @@ export class HUD {
   private padIndEl!: HTMLElement;
   private lootPromptEl!: HTMLElement;
 
-  private invModalEl!: HTMLElement;
-  private contModalEl!: HTMLElement;
-
-  private invDollWidget: EquipmentDollWidget | null = null;
-  private invGridWidget: GridBackpackWidget | null = null;
-  private contGridWidget: GridBackpackWidget | null = null;
+  private modals!: RaidModals;
 
   private postTitleEl!: HTMLElement;
   private postDetailsEl!: HTMLElement;
@@ -63,14 +49,42 @@ export class HUD {
   private flashTimeout: number | null = null;
   private toastTimeout: number | null = null;
 
-  public inventoryOpen = false;
-  public containerOpen = false;
+  private threatPips: HTMLDivElement[] = [];
+  private prevTelemetry = '';
+  private prevTimer = '';
+  private prevBeacon = false;
+  private prevCredits = '';
+  private prevShieldText = '';
+  private prevShieldWidth = '';
+  private prevHpText = '';
+  private prevHpWidth = '';
+  private prevConsumables = '';
+  private prevWeaponName = '';
+  private prevAmmo = '';
+  private prevOsText = '';
+  private prevOsColor = '';
+  private prevShowChan = false;
+  private prevChannelLabel = '';
+  private prevChannelWidth = '';
+  private prevShowExtract = false;
+  private prevExtractContested = false;
+  private prevExtractTitle = '';
+  private prevExtractWidth = '';
+  private prevPadOffscreen = false;
+  private prevPadLeft = '';
+  private prevPadTop = '';
+  private prevLootPrompt: string | null = null;
 
-  private currentInv: InventorySyncPacket | null = null;
-  private currentContainer: ContainerSyncPacket | null = null;
+  public get inventoryOpen(): boolean {
+    return this.modals.inventoryOpen;
+  }
+
+  public get containerOpen(): boolean {
+    return this.modals.containerOpen;
+  }
 
   public get openContainerId(): string | null {
-    return this.currentContainer?.containerId ?? null;
+    return this.modals.openContainerId;
   }
 
   constructor(
@@ -171,8 +185,11 @@ export class HUD {
     this.threatRingEl = this.root.querySelector('#ne-threat-ring')!;
     this.padIndEl = this.root.querySelector('#ne-pad-ind')!;
     this.lootPromptEl = this.root.querySelector('#ne-loot-prompt')!;
-    this.invModalEl = this.root.querySelector('#ne-inv-modal')!;
-    this.contModalEl = this.root.querySelector('#ne-container-modal')!;
+    this.modals = new RaidModals(
+      this.root.querySelector('#ne-inv-modal')!,
+      this.root.querySelector('#ne-container-modal')!,
+      this.onAction
+    );
     this.postTitleEl = this.root.querySelector('#ne-post-title')!;
     this.postDetailsEl = this.root.querySelector('#ne-post-details')!;
 
@@ -185,14 +202,12 @@ export class HUD {
   public showRaidHud(): void {
     this.postRaidEl.classList.add('hidden');
     this.hudEl.classList.remove('hidden');
-    this.inventoryOpen = false;
-    this.containerOpen = false;
-    this.invModalEl.classList.add('hidden');
-    this.contModalEl.classList.add('hidden');
+    this.modals.reset();
   }
 
   public showPostRaid(title: string, details: string): void {
     this.hudEl.classList.add('hidden');
+    this.modals.reset();
     this.postTitleEl.textContent = title;
     this.postDetailsEl.textContent = details;
     this.postRaidEl.classList.remove('hidden');
@@ -216,309 +231,19 @@ export class HUD {
   }
 
   public toggleInventory(): void {
-    this.inventoryOpen = !this.inventoryOpen;
-    this.invModalEl.classList.toggle('hidden', !this.inventoryOpen);
-    if (this.inventoryOpen) this.renderInventoryModal();
+    this.modals.toggleInventory();
   }
 
   public closeContainer(): void {
-    if (!this.containerOpen) return;
-    this.containerOpen = false;
-    this.currentContainer = null;
-    this.contModalEl.classList.add('hidden');
-    this.onAction({ type: 'ACTION', action: 'CLOSE_CONTAINER' });
+    this.modals.closeContainer();
   }
 
   public updateInventorySync(inv: InventorySyncPacket): void {
-    this.currentInv = inv;
-    if (this.inventoryOpen) this.renderInventoryModal();
-    if (this.containerOpen && this.contGridWidget) {
-      this.contGridWidget.setItems(inv.backpack);
-    }
+    this.modals.updateInventorySync(inv);
   }
 
   public updateContainerSync(cont: ContainerSyncPacket): void {
-    this.currentContainer = cont;
-    this.containerOpen = true;
-    this.contModalEl.classList.remove('hidden');
-    this.renderContainerModal();
-  }
-
-  private getRaidItemActions(item: InventoryItemInstance): GridItemAction[] {
-    const actions: GridItemAction[] = [];
-    if (item.itemId === 'med_stim' || item.itemId === 'shield_cell') {
-      actions.push({
-        label: 'Use',
-        onClick: () => {
-          this.onAction({
-            type: 'ACTION',
-            action: 'USE_CONSUMABLE',
-            instanceId: item.instanceId,
-          });
-        },
-      });
-    }
-    actions.push({
-      label: 'Drop',
-      variant: 'warn',
-      onClick: () => {
-        this.onAction({
-          type: 'ACTION',
-          action: 'DROP_ITEM',
-          instanceId: item.instanceId,
-        });
-      },
-    });
-    return actions;
-  }
-
-  private renderInventoryModal(): void {
-    const inv = this.currentInv;
-    if (!inv) return;
-
-    const cacheItem = inv.neuralCache;
-    const cacheHtml = cacheItem
-      ? `
-        <div class="item-card tier-${cacheItem.tier}">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <div>
-              <div class="item-title">${getItemDef(cacheItem.itemId)?.name ?? cacheItem.itemId} [T${cacheItem.tier}]</div>
-              <div class="item-meta">Protected through death</div>
-            </div>
-            <button type="button" class="btn-small" id="ne-cache-rem">Remove</button>
-          </div>
-        </div>
-      `
-      : `<div class="item-card empty"><span>Drop non-weapon item here (2s Channel)</span></div>`;
-
-    if (!this.invGridWidget || !this.invModalEl.querySelector('#ne-inv-grid-host')) {
-      this.invGridWidget?.destroy();
-      this.invModalEl.innerHTML = `
-        <div class="section-label" style="margin-bottom:8px;">
-          <span>Proxy Rig, Backpack (6×5) &amp; Neural Cache</span>
-          <button type="button" class="btn-small" id="ne-inv-close">[TAB] Close</button>
-        </div>
-        <div style="display:grid; grid-template-columns: 300px 1fr; gap:14px; align-items:start;">
-          <div>
-            <div id="ne-inv-doll-host"></div>
-            <div class="section-label" style="margin:8px 0 4px 0;"><span>Neural Cache (Safe Pocket)</span></div>
-            <div class="cache-dropzone" id="ne-cache-dropzone"></div>
-          </div>
-          <div id="ne-inv-grid-host"></div>
-        </div>
-      `;
-
-      this.invModalEl.querySelector('#ne-inv-close')?.addEventListener('click', () => this.toggleInventory());
-
-      this.invDollWidget = new EquipmentDollWidget(
-        this.invModalEl.querySelector('#ne-inv-doll-host') as HTMLElement,
-        {
-          onEquipDrop: (payload, targetSlot) => {
-            if (payload.source === 'backpack') {
-              this.onAction({
-                type: 'ACTION',
-                action: 'EQUIP_FROM_BACKPACK',
-                instanceId: payload.instanceId,
-                targetLoadoutSlot: targetSlot,
-              });
-            }
-          },
-        }
-      );
-
-      const dz = this.invModalEl.querySelector('#ne-cache-dropzone')!;
-      dz.addEventListener('dragover', (e) => {
-        const drag = getActiveDragPayload();
-        if (drag && drag.source === 'backpack' && !isWeaponItem(drag.itemId)) {
-          e.preventDefault();
-        }
-      });
-      dz.addEventListener('drop', (e) => {
-        e.preventDefault();
-        const drag = getActiveDragPayload();
-        if (drag && drag.source === 'backpack' && !isWeaponItem(drag.itemId)) {
-          this.onAction({
-            type: 'ACTION',
-            action: 'MOVE_TO_CACHE',
-            instanceId: drag.instanceId,
-          });
-          setActiveDragPayload(null);
-        }
-      });
-
-      this.invGridWidget = new GridBackpackWidget(
-        this.invModalEl.querySelector('#ne-inv-grid-host') as HTMLElement,
-        {
-          cellSizePx: 42,
-          onMoveInGrid: (instanceId, gridX, gridY, rotated) => {
-            this.onAction({
-              type: 'ACTION',
-              action: 'MOVE_GRID_ITEM',
-              instanceId,
-              gridX,
-              gridY,
-              rotated,
-            });
-          },
-          onDropExternal: (payload, gridX, gridY, rotated) => {
-            if (payload.source === 'loadout' && payload.loadoutSlot) {
-              this.onAction({
-                type: 'ACTION',
-                action: 'UNEQUIP_TO_BACKPACK',
-                targetLoadoutSlot: payload.loadoutSlot,
-                gridX,
-                gridY,
-                rotated,
-              });
-            }
-          },
-          getActionsForItem: (item) => this.getRaidItemActions(item),
-        }
-      );
-    }
-
-    const dz = this.invModalEl.querySelector('#ne-cache-dropzone')!;
-    dz.innerHTML = cacheHtml;
-    dz.querySelector('#ne-cache-rem')?.addEventListener('click', () => {
-      this.onAction({ type: 'ACTION', action: 'REMOVE_FROM_CACHE' });
-    });
-
-    this.invDollWidget?.setLoadout(inv.loadout);
-    this.invGridWidget.setItems(inv.backpack);
-  }
-
-  private renderContainerModal(): void {
-    const c = this.currentContainer;
-    if (!c) return;
-
-    const itemsHtml = c.items
-      .map((item, idx) => {
-        if (!item) return '';
-        const def = getItemDef(item.itemId);
-        return `
-          <div class="item-card tier-${item.tier}" draggable="true" style="cursor:grab;" data-cont-slot="${idx}">
-            <div class="item-title">${def?.name ?? item.itemId} [T${item.tier}]${item.quantity > 1 ? ` ×${item.quantity}` : ''}</div>
-            <div class="item-meta">Size ${def?.gridW ?? 1}×${def?.gridH ?? 1} &bull; Drag into Backpack</div>
-          </div>
-        `;
-      })
-      .join('');
-
-    if (!this.contGridWidget || !this.contModalEl.querySelector('#ne-cont-grid-host')) {
-      this.contGridWidget?.destroy();
-      this.contModalEl.innerHTML = `
-        <div class="section-label" style="margin-bottom:8px;">
-          <span>Loot Container &bull; Drag items into Backpack</span>
-          <button type="button" class="btn-small" id="ne-cont-close">[F / ESC] Close</button>
-        </div>
-        <div style="display:grid; grid-template-columns: 245px 1fr; gap:14px; align-items:start;">
-          <div id="ne-cont-left"></div>
-          <div>
-            <div class="section-label" style="margin-bottom:6px;"><span>Your Backpack (6×5)</span></div>
-            <div id="ne-cont-grid-host"></div>
-          </div>
-        </div>
-      `;
-
-      this.contModalEl.querySelector('#ne-cont-close')?.addEventListener('click', () => this.closeContainer());
-      this.contGridWidget = new GridBackpackWidget(
-        this.contModalEl.querySelector('#ne-cont-grid-host') as HTMLElement,
-        {
-          cellSizePx: 40,
-          onMoveInGrid: (instanceId, gridX, gridY, rotated) => {
-            this.onAction({
-              type: 'ACTION',
-              action: 'MOVE_GRID_ITEM',
-              instanceId,
-              gridX,
-              gridY,
-              rotated,
-            });
-          },
-          onDropExternal: (payload, gridX, gridY, rotated) => {
-            if (payload.source !== 'container') return;
-            if (payload.creditsAmount !== undefined) {
-              this.onAction({
-                type: 'ACTION',
-                action: 'TAKE_FROM_CONTAINER',
-                targetEntityId: payload.containerId,
-                fromSlot: -1,
-              });
-            } else if (payload.containerSlot !== undefined) {
-              this.onAction({
-                type: 'ACTION',
-                action: 'TAKE_FROM_CONTAINER',
-                targetEntityId: payload.containerId,
-                fromSlot: payload.containerSlot,
-                gridX,
-                gridY,
-                rotated,
-              });
-            }
-          },
-          getActionsForItem: (item) => this.getRaidItemActions(item),
-        }
-      );
-    }
-
-    const leftEl = this.contModalEl.querySelector('#ne-cont-left')!;
-    const credHtml =
-      c.credits > 0
-        ? `
-          <div class="item-card tier-4" id="ne-cont-creds" draggable="true" style="cursor:grab; margin-bottom:6px;">
-            <div class="item-title" style="color:var(--amber);">Cred-Stick (${c.credits} Cr)</div>
-            <div class="item-meta">Drag into Backpack to bank</div>
-          </div>
-        `
-        : '';
-
-    leftEl.innerHTML = `
-      ${credHtml}
-      <div class="slot-list" style="max-height:260px;">${itemsHtml || (c.credits > 0 ? '' : '<div class="item-card empty">Container Empty</div>')}</div>
-    `;
-
-    const credCard = leftEl.querySelector('#ne-cont-creds');
-    if (credCard && c.credits > 0) {
-      credCard.addEventListener('dragstart', (e) => {
-        (e as DragEvent).dataTransfer?.setData('text/plain', 'credits');
-        setActiveDragPayload({
-          source: 'container',
-          itemId: 'data_shard_encrypted',
-          instanceId: 'credits',
-          tier: 4,
-          quantity: 1,
-          starterBound: false,
-          rotated: false,
-          containerId: c.containerId,
-          creditsAmount: c.credits,
-        });
-      });
-    }
-
-    leftEl.querySelectorAll('[data-cont-slot]').forEach((el) => {
-      const idx = Number(el.getAttribute('data-cont-slot'));
-      const item = c.items[idx];
-      if (!item) return;
-
-      el.addEventListener('dragstart', (e) => {
-        (e as DragEvent).dataTransfer?.setData('text/plain', item.instanceId);
-        setActiveDragPayload({
-          source: 'container',
-          itemId: item.itemId,
-          instanceId: item.instanceId,
-          tier: item.tier,
-          quantity: item.quantity,
-          starterBound: item.starterBound,
-          rotated: false,
-          containerId: c.containerId,
-          containerSlot: idx,
-        });
-      });
-    });
-
-    if (this.currentInv) {
-      this.contGridWidget.setItems(this.currentInv.backpack);
-    }
+    this.modals.updateContainerSync(cont);
   }
 
   public update(
@@ -528,99 +253,185 @@ export class HUD {
     padScreenPos: { x: number; y: number; inFront: boolean } | null,
     promptText: string | null
   ): void {
-    this.telemetryEl.textContent = `FPS: ${Math.round(fps)} | TICK: ${snap.tick}`;
+    const telemetry = `FPS: ${Math.round(fps)} | TICK: ${snap.tick}`;
+    if (telemetry !== this.prevTelemetry) {
+      this.prevTelemetry = telemetry;
+      this.telemetryEl.textContent = telemetry;
+    }
 
     const rem = Math.max(0, Math.ceil(snap.sectorTimeRemainingSec));
     const mins = Math.floor(rem / 60);
     const secs = rem % 60;
-    this.timerEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    const timerTxt = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    if (timerTxt !== this.prevTimer) {
+      this.prevTimer = timerTxt;
+      this.timerEl.textContent = timerTxt;
+    }
 
     const anyBeacon = snap.extractionZones.some((z) => z.beaconActive);
-    this.beaconEl.classList.toggle('hidden', !anyBeacon);
+    if (anyBeacon !== this.prevBeacon) {
+      this.prevBeacon = anyBeacon;
+      this.beaconEl.classList.toggle('hidden', !anyBeacon);
+    }
 
-    this.creditsEl.textContent = `${snap.self.credits} Cr`;
+    const creditsTxt = `${snap.self.credits} Cr`;
+    if (creditsTxt !== this.prevCredits) {
+      this.prevCredits = creditsTxt;
+      this.creditsEl.textContent = creditsTxt;
+    }
 
-    const sub = this.currentInv?.loadout.implants.subdermal;
+    const currentInv = this.modals.getInventory();
+    const sub = currentInv?.loadout.implants.subdermal;
     const maxShield = sub ? (SUBDERMALS[sub.itemId]?.shieldByTier[sub.tier - 1] ?? 50) : 0;
     const shield = Math.round(snap.self.shield);
-    this.shieldTextEl.textContent = `${shield} / ${maxShield}`;
-    this.shieldFillEl.style.width = `${maxShield > 0 ? Math.min(100, (shield / maxShield) * 100) : 0}%`;
+    const shieldText = `${shield} / ${maxShield}`;
+    const shieldWidth = `${maxShield > 0 ? Math.min(100, (shield / maxShield) * 100) : 0}%`;
+    if (shieldText !== this.prevShieldText) {
+      this.prevShieldText = shieldText;
+      this.shieldTextEl.textContent = shieldText;
+    }
+    if (shieldWidth !== this.prevShieldWidth) {
+      this.prevShieldWidth = shieldWidth;
+      this.shieldFillEl.style.width = shieldWidth;
+    }
 
     const hp = Math.round(snap.self.hp);
-    this.hpTextEl.textContent = `${hp} / 100`;
-    this.hpFillEl.style.width = `${Math.min(100, hp)}%`;
+    const hpText = `${hp} / 100`;
+    const hpWidth = `${Math.min(100, hp)}%`;
+    if (hpText !== this.prevHpText) {
+      this.prevHpText = hpText;
+      this.hpTextEl.textContent = hpText;
+    }
+    if (hpWidth !== this.prevHpWidth) {
+      this.prevHpWidth = hpWidth;
+      this.hpFillEl.style.width = hpWidth;
+    }
 
     let medCount = 0;
     let cellCount = 0;
-    if (this.currentInv) {
-      for (const b of this.currentInv.backpack) {
+    if (currentInv) {
+      for (const b of currentInv.backpack) {
         if (b?.itemId === 'med_stim') medCount += b.quantity;
         if (b?.itemId === 'shield_cell') cellCount += b.quantity;
       }
     }
-    this.consumablesEl.textContent = `[3] Med-Stim: ${medCount} • [4] Shield Cell: ${cellCount}`;
+    const consumablesTxt = `[3] Med-Stim: ${medCount} • [4] Shield Cell: ${cellCount}`;
+    if (consumablesTxt !== this.prevConsumables) {
+      this.prevConsumables = consumablesTxt;
+      this.consumablesEl.textContent = consumablesTxt;
+    }
 
-    const activeItem = this.currentInv?.loadout.weapons[snap.self.activeWeaponSlot];
+    const activeItem = currentInv?.loadout.weapons[snap.self.activeWeaponSlot];
     const weaponDef = activeItem ? WEAPONS[activeItem.itemId] : null;
-    this.weaponNameEl.textContent = weaponDef
-      ? `${weaponDef.name} [T${activeItem!.tier}]`
-      : 'UNARMED';
-    this.ammoEl.textContent = snap.self.reloading
+    const weaponName = weaponDef ? `${weaponDef.name} [T${activeItem!.tier}]` : 'UNARMED';
+    if (weaponName !== this.prevWeaponName) {
+      this.prevWeaponName = weaponName;
+      this.weaponNameEl.textContent = weaponName;
+    }
+    const ammoTxt = snap.self.reloading
       ? 'RELOADING...'
       : weaponDef?.isMelee
         ? 'MELEE'
         : `${snap.self.ammoInMag} / ${snap.self.maxAmmoInMag}`;
+    if (ammoTxt !== this.prevAmmo) {
+      this.prevAmmo = ammoTxt;
+      this.ammoEl.textContent = ammoTxt;
+    }
 
-    const osItem = this.currentInv?.loadout.implants.neural;
+    const osItem = currentInv?.loadout.implants.neural;
     const osName = osItem ? (NEURAL_OS_CHIPS[osItem.itemId]?.name ?? osItem.itemId) : 'No OS';
-    const legsItem = this.currentInv?.loadout.implants.legs;
+    const legsItem = currentInv?.loadout.implants.legs;
     const legsTxt = legsItem
       ? snap.self.legsCooldownMs > 0
         ? ` | Dash ${(snap.self.legsCooldownMs / 1000).toFixed(1)}s`
         : ' | [SHIFT] Dash'
       : '';
 
+    let osText: string;
+    let osColor: string;
     if (snap.self.statusEffects.includes('SANDEVISTAN')) {
-      this.osStatusEl.textContent = `${osName}: OVERCLOCK ACTIVE${legsTxt}`;
-      this.osStatusEl.style.color = '#00f0ff';
+      osText = `${osName}: OVERCLOCK ACTIVE${legsTxt}`;
+      osColor = '#00f0ff';
     } else if (snap.self.osCooldownMs > 0) {
-      this.osStatusEl.textContent = `${osName}: ${(snap.self.osCooldownMs / 1000).toFixed(1)}s${legsTxt}`;
-      this.osStatusEl.style.color = '#ff9d00';
+      osText = `${osName}: ${(snap.self.osCooldownMs / 1000).toFixed(1)}s${legsTxt}`;
+      osColor = '#ff9d00';
     } else {
-      this.osStatusEl.textContent = `[SPACE] ${osName} READY${legsTxt}`;
-      this.osStatusEl.style.color = '#00ff9d';
+      osText = `[SPACE] ${osName} READY${legsTxt}`;
+      osColor = '#00ff9d';
+    }
+    if (osText !== this.prevOsText) {
+      this.prevOsText = osText;
+      this.osStatusEl.textContent = osText;
+    }
+    if (osColor !== this.prevOsColor) {
+      this.prevOsColor = osColor;
+      this.osStatusEl.style.color = osColor;
     }
 
     const showChan = snap.self.channelType !== 'NONE';
-    this.channelPanelEl.classList.toggle('hidden', !showChan);
+    if (showChan !== this.prevShowChan) {
+      this.prevShowChan = showChan;
+      this.channelPanelEl.classList.toggle('hidden', !showChan);
+    }
     if (showChan) {
-      this.channelLabelEl.textContent =
+      const chanLabel =
         snap.self.channelType === 'NEURAL_CACHE'
           ? 'SECURING IN NEURAL CACHE...'
           : snap.self.channelType === 'MED_STIM'
             ? 'APPLYING MED-STIM...'
             : 'CHARGING SHIELD CELL...';
-      this.channelFillEl.style.width = `${Math.round(snap.self.channelProgress * 100)}%`;
+      const chanWidth = `${Math.round(snap.self.channelProgress * 100)}%`;
+      if (chanLabel !== this.prevChannelLabel) {
+        this.prevChannelLabel = chanLabel;
+        this.channelLabelEl.textContent = chanLabel;
+      }
+      if (chanWidth !== this.prevChannelWidth) {
+        this.prevChannelWidth = chanWidth;
+        this.channelFillEl.style.width = chanWidth;
+      }
     }
 
     const showExtract = snap.self.extractProgress > 0 || snap.self.extractContested;
-    this.extractPanelEl.classList.toggle('hidden', !showExtract);
-    this.extractPanelEl.classList.toggle('contested', snap.self.extractContested);
+    if (showExtract !== this.prevShowExtract) {
+      this.prevShowExtract = showExtract;
+      this.extractPanelEl.classList.toggle('hidden', !showExtract);
+    }
+    if (snap.self.extractContested !== this.prevExtractContested) {
+      this.prevExtractContested = snap.self.extractContested;
+      this.extractPanelEl.classList.toggle('contested', snap.self.extractContested);
+    }
     if (showExtract) {
-      this.extractTitleEl.textContent = snap.self.extractContested
+      const extractTitle = snap.self.extractContested
         ? 'CONTESTED — EXTRACTION PAUSED'
         : `EXTRACTING (${Math.round(snap.self.extractProgress * 100)}%)`;
-      this.extractFillEl.style.width = `${Math.round(snap.self.extractProgress * 100)}%`;
+      const extractWidth = `${Math.round(snap.self.extractProgress * 100)}%`;
+      if (extractTitle !== this.prevExtractTitle) {
+        this.prevExtractTitle = extractTitle;
+        this.extractTitleEl.textContent = extractTitle;
+      }
+      if (extractWidth !== this.prevExtractWidth) {
+        this.prevExtractWidth = extractWidth;
+        this.extractFillEl.style.width = extractWidth;
+      }
     }
 
-    this.threatRingEl.innerHTML = '';
-    for (const worldAngle of snap.self.extractThreatAngles) {
-      const screenAngle = worldAngle + cameraYaw;
-      const deg = (screenAngle * 180) / Math.PI + 90;
+    const angles = snap.self.extractThreatAngles;
+    while (this.threatPips.length < angles.length) {
       const pip = document.createElement('div');
       pip.className = 'threat-pip';
-      pip.style.transform = `rotate(${deg}deg) translateY(-96px)`;
       this.threatRingEl.appendChild(pip);
+      this.threatPips.push(pip);
+    }
+    for (let i = 0; i < this.threatPips.length; i++) {
+      const pip = this.threatPips[i];
+      if (i < angles.length) {
+        const screenAngle = angles[i] + cameraYaw;
+        const deg = (screenAngle * 180) / Math.PI + 90;
+        pip.style.display = '';
+        pip.style.transform = `rotate(${deg}deg) translateY(-96px)`;
+      } else {
+        pip.style.display = 'none';
+      }
     }
 
     if (padScreenPos) {
@@ -633,16 +444,31 @@ export class HUD {
         sy = h - sy;
       }
       const offscreen = sx < 40 || sx > w - 40 || sy < 40 || sy > h - 40 || !padScreenPos.inFront;
-      this.padIndEl.classList.toggle('hidden', !offscreen);
-      if (offscreen) {
-        this.padIndEl.style.left = `${Math.max(55, Math.min(w - 55, sx))}px`;
-        this.padIndEl.style.top = `${Math.max(55, Math.min(h - 55, sy))}px`;
+      if (offscreen !== this.prevPadOffscreen) {
+        this.prevPadOffscreen = offscreen;
+        this.padIndEl.classList.toggle('hidden', !offscreen);
       }
-    } else {
+      if (offscreen) {
+        const padLeft = `${Math.max(55, Math.min(w - 55, sx))}px`;
+        const padTop = `${Math.max(55, Math.min(h - 55, sy))}px`;
+        if (padLeft !== this.prevPadLeft) {
+          this.prevPadLeft = padLeft;
+          this.padIndEl.style.left = padLeft;
+        }
+        if (padTop !== this.prevPadTop) {
+          this.prevPadTop = padTop;
+          this.padIndEl.style.top = padTop;
+        }
+      }
+    } else if (this.prevPadOffscreen) {
+      this.prevPadOffscreen = false;
       this.padIndEl.classList.add('hidden');
     }
 
-    this.lootPromptEl.classList.toggle('hidden', !promptText);
-    if (promptText) this.lootPromptEl.textContent = promptText;
+    if (promptText !== this.prevLootPrompt) {
+      this.prevLootPrompt = promptText;
+      this.lootPromptEl.classList.toggle('hidden', !promptText);
+      if (promptText) this.lootPromptEl.textContent = promptText;
+    }
   }
 }

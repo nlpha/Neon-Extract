@@ -9,11 +9,6 @@ import {
   type RasterizedGrid,
 } from '@neon-extract/shared';
 
-interface AStarNode {
-  idx: number;
-  f: number;
-}
-
 const DIRS: ReadonlyArray<readonly [number, number, number]> = [
   [1, 0, 1],
   [-1, 0, 1],
@@ -25,42 +20,6 @@ const DIRS: ReadonlyArray<readonly [number, number, number]> = [
   [-1, -1, Math.SQRT2],
 ];
 
-function heapPush(heap: AStarNode[], node: AStarNode): void {
-  heap.push(node);
-  let i = heap.length - 1;
-  while (i > 0) {
-    const p = (i - 1) >> 1;
-    if (heap[p].f <= heap[i].f) break;
-    const tmp = heap[p];
-    heap[p] = heap[i];
-    heap[i] = tmp;
-    i = p;
-  }
-}
-
-function heapPop(heap: AStarNode[]): AStarNode {
-  const top = heap[0];
-  const last = heap.pop()!;
-  if (heap.length > 0) {
-    heap[0] = last;
-    let i = 0;
-    const n = heap.length;
-    while (true) {
-      let smallest = i;
-      const l = (i << 1) + 1;
-      const r = l + 1;
-      if (l < n && heap[l].f < heap[smallest].f) smallest = l;
-      if (r < n && heap[r].f < heap[smallest].f) smallest = r;
-      if (smallest === i) break;
-      const tmp = heap[i];
-      heap[i] = heap[smallest];
-      heap[smallest] = tmp;
-      i = smallest;
-    }
-  }
-  return top;
-}
-
 export class NavGrid {
   public readonly map: MapDefinition;
   public readonly fullWallAABBs: AABB2D[];
@@ -70,6 +29,12 @@ export class NavGrid {
   private readonly gScore: Float32Array;
   private readonly cameFrom: Int32Array;
   private readonly closed: Uint8Array;
+  private readonly seenVersion: Uint32Array;
+  private searchId = 0;
+
+  private heapIdx: Int32Array;
+  private heapF: Float32Array;
+  private heapSize = 0;
 
   constructor(map: MapDefinition) {
     this.map = map;
@@ -90,6 +55,65 @@ export class NavGrid {
     this.gScore = new Float32Array(total);
     this.cameFrom = new Int32Array(total);
     this.closed = new Uint8Array(total);
+    this.seenVersion = new Uint32Array(total);
+
+    const initCap = Math.max(1024, total);
+    this.heapIdx = new Int32Array(initCap);
+    this.heapF = new Float32Array(initCap);
+  }
+
+  private heapPush(idx: number, f: number): void {
+    if (this.heapSize >= this.heapIdx.length) {
+      const nextCap = this.heapIdx.length * 2;
+      const nextIdx = new Int32Array(nextCap);
+      const nextF = new Float32Array(nextCap);
+      nextIdx.set(this.heapIdx);
+      nextF.set(this.heapF);
+      this.heapIdx = nextIdx;
+      this.heapF = nextF;
+    }
+
+    let i = this.heapSize++;
+    this.heapIdx[i] = idx;
+    this.heapF[i] = f;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.heapF[p] <= this.heapF[i]) break;
+      const tmpIdx = this.heapIdx[p];
+      const tmpF = this.heapF[p];
+      this.heapIdx[p] = this.heapIdx[i];
+      this.heapF[p] = this.heapF[i];
+      this.heapIdx[i] = tmpIdx;
+      this.heapF[i] = tmpF;
+      i = p;
+    }
+  }
+
+  private heapPopIdx(): number {
+    const topIdx = this.heapIdx[0];
+    const lastPos = --this.heapSize;
+    if (lastPos > 0) {
+      this.heapIdx[0] = this.heapIdx[lastPos];
+      this.heapF[0] = this.heapF[lastPos];
+      let i = 0;
+      const n = lastPos;
+      while (true) {
+        let smallest = i;
+        const l = (i << 1) + 1;
+        const r = l + 1;
+        if (l < n && this.heapF[l] < this.heapF[smallest]) smallest = l;
+        if (r < n && this.heapF[r] < this.heapF[smallest]) smallest = r;
+        if (smallest === i) break;
+        const tmpIdx = this.heapIdx[i];
+        const tmpF = this.heapF[i];
+        this.heapIdx[i] = this.heapIdx[smallest];
+        this.heapF[i] = this.heapF[smallest];
+        this.heapIdx[smallest] = tmpIdx;
+        this.heapF[smallest] = tmpF;
+        i = smallest;
+      }
+    }
+    return topIdx;
   }
 
   public hasWallLOS(x1: number, z1: number, x2: number, z2: number): boolean {
@@ -123,7 +147,7 @@ export class NavGrid {
   }
 
   /**
-   * 8-directional A* pathfinding using a binary min-heap and pre-allocated buffers.
+   * 8-directional A* pathfinding using version-stamped buffers and typed-array min-heap.
    */
   public findPath(
     startX: number,
@@ -140,9 +164,14 @@ export class NavGrid {
     const gScore = this.gScore;
     const cameFrom = this.cameFrom;
     const closed = this.closed;
-    gScore.fill(Infinity);
-    cameFrom.fill(-1);
-    closed.fill(0);
+    const seenVersion = this.seenVersion;
+
+    this.searchId++;
+    if (this.searchId >= 0xffffffff) {
+      seenVersion.fill(0);
+      this.searchId = 1;
+    }
+    const sid = this.searchId;
 
     const goalCol = goalIdx % g.cols;
     const goalRow = (goalIdx - goalCol) / g.cols;
@@ -153,23 +182,38 @@ export class NavGrid {
       return Math.hypot(goalCol - c, goalRow - r);
     };
 
-    const open: AStarNode[] = [{ idx: startIdx, f: heuristic(startIdx) }];
+    seenVersion[startIdx] = sid;
     gScore[startIdx] = 0;
+    cameFrom[startIdx] = -1;
+    closed[startIdx] = 0;
+
+    this.heapSize = 0;
+    const startH = heuristic(startIdx);
+    this.heapPush(startIdx, startH);
+
+    let bestNodeIdx = startIdx;
+    let bestH = startH;
 
     let iterations = 0;
     const maxIterations = 2500;
 
-    while (open.length > 0 && iterations++ < maxIterations) {
-      const current = heapPop(open);
-      if (current.idx === goalIdx) {
+    while (this.heapSize > 0 && iterations++ < maxIterations) {
+      const currentIdx = this.heapPopIdx();
+      if (currentIdx === goalIdx) {
         return this.reconstructPath(cameFrom, startIdx, goalIdx, goalX, goalZ);
       }
 
-      if (closed[current.idx] === 1) continue;
-      closed[current.idx] = 1;
+      if (seenVersion[currentIdx] === sid && closed[currentIdx] === 1) continue;
+      closed[currentIdx] = 1;
 
-      const col = current.idx % g.cols;
-      const row = (current.idx - col) / g.cols;
+      const curH = heuristic(currentIdx);
+      if (curH < bestH) {
+        bestH = curH;
+        bestNodeIdx = currentIdx;
+      }
+
+      const col = currentIdx % g.cols;
+      const row = (currentIdx - col) / g.cols;
 
       for (let d = 0; d < DIRS.length; d++) {
         const dc = DIRS[d][0];
@@ -180,7 +224,10 @@ export class NavGrid {
 
         if (nc < 0 || nc >= g.cols || nr < 0 || nr >= g.rows) continue;
         const nIdx = nr * g.cols + nc;
-        if (closed[nIdx] === 1 || g.blocked[nIdx] === 1) continue;
+        if (g.blocked[nIdx] === 1) continue;
+
+        const isSeen = seenVersion[nIdx] === sid;
+        if (isSeen && closed[nIdx] === 1) continue;
 
         if (dc !== 0 && dr !== 0) {
           if (g.blocked[row * g.cols + nc] === 1 || g.blocked[nr * g.cols + col] === 1) {
@@ -188,27 +235,33 @@ export class NavGrid {
           }
         }
 
-        const tentativeG = gScore[current.idx] + cost;
-        if (tentativeG < gScore[nIdx]) {
-          cameFrom[nIdx] = current.idx;
+        const tentativeG = gScore[currentIdx] + cost;
+        const prevG = isSeen ? gScore[nIdx] : Infinity;
+        if (tentativeG < prevG) {
+          seenVersion[nIdx] = sid;
+          closed[nIdx] = 0;
+          cameFrom[nIdx] = currentIdx;
           gScore[nIdx] = tentativeG;
-          heapPush(open, { idx: nIdx, f: tentativeG + heuristic(nIdx) });
+          this.heapPush(nIdx, tentativeG + heuristic(nIdx));
         }
       }
     }
 
-    return [{ x: goalX, z: goalZ }];
+    if (bestNodeIdx !== startIdx) {
+      return this.reconstructPath(cameFrom, startIdx, bestNodeIdx, null, null);
+    }
+    return [];
   }
 
   private reconstructPath(
     cameFrom: Int32Array,
     startIdx: number,
-    goalIdx: number,
-    exactGoalX: number,
-    exactGoalZ: number
+    endIdx: number,
+    exactGoalX: number | null,
+    exactGoalZ: number | null
   ): Array<{ x: number; z: number }> {
     const raw: Array<{ x: number; z: number }> = [];
-    let curr = goalIdx;
+    let curr = endIdx;
     while (curr !== -1 && curr !== startIdx) {
       const col = curr % this.walkableGrid.cols;
       const row = (curr - col) / this.walkableGrid.cols;
@@ -216,7 +269,7 @@ export class NavGrid {
       curr = cameFrom[curr];
     }
     raw.reverse();
-    if (raw.length > 0) {
+    if (raw.length > 0 && exactGoalX !== null && exactGoalZ !== null) {
       raw[raw.length - 1] = { x: exactGoalX, z: exactGoalZ };
     }
     if (raw.length <= 2) return raw;

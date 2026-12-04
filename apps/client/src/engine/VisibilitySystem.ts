@@ -16,6 +16,10 @@ interface Segment2D {
   az: number;
   bx: number;
   bz: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
 }
 
 interface Corner2D {
@@ -24,7 +28,7 @@ interface Corner2D {
 }
 
 /**
- * Exact CPU 2D Visibility Polygon rendered into a 256x256 offscreen CanvasTexture
+ * Exact CPU 2D Visibility Polygon rendered into a 384x384 offscreen CanvasTexture
  * centered on the player. Only FULL_WALL blocks cast FOV shadows (LOW_COVER does not).
  */
 export class VisibilitySystem {
@@ -37,11 +41,23 @@ export class VisibilitySystem {
   private readonly wallSegments: Segment2D[] = [];
   private readonly wallCorners: Corner2D[] = [];
 
+  // Reusable scratch buffers to avoid per-frame allocations
+  private readonly nearbySegments: Segment2D[] = [];
+  private readonly relAngles: number[] = [];
+  private readonly uniqueRel: number[] = [];
+  private readonly polyX: number[] = [];
+  private readonly polyZ: number[] = [];
+
+  private hasRendered = false;
   private lastOriginX = 0;
   private lastOriginZ = 0;
   private lastAimYaw = 0;
+  private lastFovDeg = DEFAULT_FOV_DEG;
   private lastRangeM = DEFAULT_FOV_RANGE_M;
   private lastHalfFovRad = (DEFAULT_FOV_DEG * Math.PI) / 180 / 2;
+
+  private cachedGrad: CanvasGradient | null = null;
+  private lastGradRangeM = -1;
 
   constructor(map: MapDefinition) {
     this.canvas = document.createElement('canvas');
@@ -62,12 +78,23 @@ export class VisibilitySystem {
       const b = getBlockAABB(block);
       this.fullWallAABBs.push(b);
 
-      this.wallSegments.push(
-        { ax: b.minX, az: b.minZ, bx: b.maxX, bz: b.minZ },
-        { ax: b.maxX, az: b.minZ, bx: b.maxX, bz: b.maxZ },
-        { ax: b.maxX, az: b.maxZ, bx: b.minX, bz: b.maxZ },
-        { ax: b.minX, az: b.maxZ, bx: b.minX, bz: b.minZ }
-      );
+      const addSeg = (ax: number, az: number, bx: number, bz: number) => {
+        this.wallSegments.push({
+          ax,
+          az,
+          bx,
+          bz,
+          minX: Math.min(ax, bx),
+          maxX: Math.max(ax, bx),
+          minZ: Math.min(az, bz),
+          maxZ: Math.max(az, bz),
+        });
+      };
+
+      addSeg(b.minX, b.minZ, b.maxX, b.minZ);
+      addSeg(b.maxX, b.minZ, b.maxX, b.maxZ);
+      addSeg(b.maxX, b.maxZ, b.minX, b.maxZ);
+      addSeg(b.minX, b.maxZ, b.minX, b.minZ);
 
       this.wallCorners.push(
         { x: b.minX, z: b.minZ },
@@ -78,17 +105,17 @@ export class VisibilitySystem {
     }
   }
 
-  private raycastWalls(
+  private raycastWallsDist(
     ox: number,
     oz: number,
     dx: number,
     dz: number,
-    maxDist: number,
-    nearbySegments: Segment2D[]
-  ): { x: number; z: number } {
+    maxDist: number
+  ): number {
     let bestT = maxDist;
-    for (let i = 0; i < nearbySegments.length; i++) {
-      const s = nearbySegments[i];
+    const segments = this.nearbySegments;
+    for (let i = 0; i < segments.length; i++) {
+      const s = segments[i];
       const sx = s.bx - s.ax;
       const sz = s.bz - s.az;
       const denom = dx * sz - dz * sx;
@@ -103,7 +130,7 @@ export class VisibilitySystem {
         bestT = t;
       }
     }
-    return { x: ox + dx * bestT, z: oz + dz * bestT };
+    return bestT;
   }
 
   public update(
@@ -113,95 +140,124 @@ export class VisibilitySystem {
     fovDeg = DEFAULT_FOV_DEG,
     rangeM = DEFAULT_FOV_RANGE_M
   ): void {
+    if (
+      this.hasRendered &&
+      Math.abs(originX - this.lastOriginX) < 0.005 &&
+      Math.abs(originZ - this.lastOriginZ) < 0.005 &&
+      angleDiff(aimYaw, this.lastAimYaw) < 0.002 &&
+      fovDeg === this.lastFovDeg &&
+      rangeM === this.lastRangeM
+    ) {
+      return;
+    }
+
+    this.hasRendered = true;
     this.lastOriginX = originX;
     this.lastOriginZ = originZ;
     this.lastAimYaw = aimYaw;
+    this.lastFovDeg = fovDeg;
     this.lastRangeM = rangeM;
     const halfFov = (fovDeg * Math.PI) / 180 / 2;
     this.lastHalfFovRad = halfFov;
 
     const searchPad = rangeM + 4;
-    const nearbySegments: Segment2D[] = [];
+    const minSearchX = originX - searchPad;
+    const maxSearchX = originX + searchPad;
+    const minSearchZ = originZ - searchPad;
+    const maxSearchZ = originZ + searchPad;
+    const searchPadSq = searchPad * searchPad;
+
+    this.nearbySegments.length = 0;
     for (let i = 0; i < this.wallSegments.length; i++) {
       const s = this.wallSegments[i];
-      const minX = Math.min(s.ax, s.bx);
-      const maxX = Math.max(s.ax, s.bx);
-      const minZ = Math.min(s.az, s.bz);
-      const maxZ = Math.max(s.az, s.bz);
       if (
-        maxX >= originX - searchPad &&
-        minX <= originX + searchPad &&
-        maxZ >= originZ - searchPad &&
-        minZ <= originZ + searchPad
+        s.maxX >= minSearchX &&
+        s.minX <= maxSearchX &&
+        s.maxZ >= minSearchZ &&
+        s.minZ <= maxSearchZ
       ) {
-        nearbySegments.push(s);
+        this.nearbySegments.push(s);
       }
     }
 
-    const relAngles: number[] = [];
+    this.relAngles.length = 0;
     const arcSteps = 36;
     for (let i = 0; i <= arcSteps; i++) {
-      relAngles.push(-halfFov + (i / arcSteps) * (halfFov * 2));
+      this.relAngles.push(-halfFov + (i / arcSteps) * (halfFov * 2));
     }
 
     for (let i = 0; i < this.wallCorners.length; i++) {
       const c = this.wallCorners[i];
       const dx = c.x - originX;
       const dz = c.z - originZ;
-      if (dx * dx + dz * dz > searchPad * searchPad) continue;
+      if (dx * dx + dz * dz > searchPadSq) continue;
       const angle = Math.atan2(dz, dx);
       const rel = normalizeAngle(angle - aimYaw);
       if (rel >= -halfFov && rel <= halfFov) {
-        relAngles.push(Math.max(-halfFov, rel - 0.0006));
-        relAngles.push(rel);
-        relAngles.push(Math.min(halfFov, rel + 0.0006));
+        this.relAngles.push(Math.max(-halfFov, rel - 0.0006));
+        this.relAngles.push(rel);
+        this.relAngles.push(Math.min(halfFov, rel + 0.0006));
       }
     }
 
-    relAngles.sort((a, b) => a - b);
+    this.relAngles.sort((a, b) => a - b);
 
     // Deduplicate very close angles
-    const uniqueRel: number[] = [];
-    for (let i = 0; i < relAngles.length; i++) {
-      if (uniqueRel.length === 0 || relAngles[i] - uniqueRel[uniqueRel.length - 1] > 0.0002) {
-        uniqueRel.push(relAngles[i]);
+    this.uniqueRel.length = 0;
+    for (let i = 0; i < this.relAngles.length; i++) {
+      const len = this.uniqueRel.length;
+      if (len === 0 || this.relAngles[i] - this.uniqueRel[len - 1] > 0.0002) {
+        this.uniqueRel.push(this.relAngles[i]);
       }
     }
 
-    const polyPoints: Array<{ x: number; z: number }> = [{ x: originX, z: originZ }];
-    for (let i = 0; i < uniqueRel.length; i++) {
-      const worldAngle = aimYaw + uniqueRel[i];
+    this.polyX.length = 0;
+    this.polyZ.length = 0;
+    this.polyX.push(originX);
+    this.polyZ.push(originZ);
+    for (let i = 0; i < this.uniqueRel.length; i++) {
+      const worldAngle = aimYaw + this.uniqueRel[i];
       const dx = Math.cos(worldAngle);
       const dz = Math.sin(worldAngle);
-      polyPoints.push(this.raycastWalls(originX, originZ, dx, dz, rangeM, nearbySegments));
+      const dist = this.raycastWallsDist(originX, originZ, dx, dz, rangeM);
+      this.polyX.push(originX + dx * dist);
+      this.polyZ.push(originZ + dz * dist);
     }
 
-    // Draw into 256x256 offscreen mask centered at (originX, originZ)
+    // Draw into offscreen mask centered at (originX, originZ)
     const size = this.canvas.width;
     const ctx = this.ctx;
     ctx.clearRect(0, 0, size, size);
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, size, size);
 
-    const toPx = (wx: number, wz: number): [number, number] => {
-      const px = ((wx - originX) / (2 * this.maskHalfSize) + 0.5) * size;
-      const py = ((wz - originZ) / (2 * this.maskHalfSize) + 0.5) * size;
-      return [px, py];
-    };
+    const invMaskSpan = size / (2 * this.maskHalfSize);
+    const halfCanvas = size * 0.5;
 
-    const [cx, cy] = toPx(originX, originZ);
-    const radiusPx = (rangeM / (2 * this.maskHalfSize)) * size;
-    const grad = ctx.createRadialGradient(cx, cy, radiusPx * 0.72, cx, cy, radiusPx);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.92, '#e8e8e8');
-    grad.addColorStop(1, '#202020');
+    if (!this.cachedGrad || this.lastGradRangeM !== rangeM) {
+      this.lastGradRangeM = rangeM;
+      const radiusPx = rangeM * invMaskSpan;
+      const grad = ctx.createRadialGradient(
+        halfCanvas,
+        halfCanvas,
+        radiusPx * 0.72,
+        halfCanvas,
+        halfCanvas,
+        radiusPx
+      );
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.92, '#e8e8e8');
+      grad.addColorStop(1, '#202020');
+      this.cachedGrad = grad;
+    }
 
     ctx.save();
     ctx.filter = 'blur(1.5px)';
-    ctx.fillStyle = grad;
+    ctx.fillStyle = this.cachedGrad;
     ctx.beginPath();
-    for (let i = 0; i < polyPoints.length; i++) {
-      const [px, py] = toPx(polyPoints[i].x, polyPoints[i].z);
+    for (let i = 0; i < this.polyX.length; i++) {
+      const px = (this.polyX[i] - originX) * invMaskSpan + halfCanvas;
+      const py = (this.polyZ[i] - originZ) * invMaskSpan + halfCanvas;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
@@ -209,10 +265,10 @@ export class VisibilitySystem {
     ctx.fill();
 
     // Subtle 2.2m self-feet illumination so local character is never silhouetted in black
-    const selfRadPx = (2.2 / (2 * this.maskHalfSize)) * size;
+    const selfRadPx = 2.2 * invMaskSpan;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(cx, cy, selfRadPx, 0, Math.PI * 2);
+    ctx.arc(halfCanvas, halfCanvas, selfRadPx, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 

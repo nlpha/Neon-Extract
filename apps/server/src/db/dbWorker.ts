@@ -6,14 +6,18 @@ import {
   BACKPACK_GRID_ROWS,
   MARKET_ROTATION_SEC,
   STASH_SIZE,
+  createEmptyLoadout,
   createStarterKit,
   getItemDef,
   getItemSellValue,
+  getLoadoutSlot,
   insertIntoGridBackpack,
   isItemValidForSlot,
+  isLoadoutEmpty,
   moveItemInGrid,
   normalizeGridBackpack,
-  type CyberwareSlotKey,
+  setLoadoutSlot,
+  stripGridPlacement,
   type EquippedLoadout,
   type InventoryItemInstance,
   type LoadoutSlotKey,
@@ -48,19 +52,6 @@ db.exec(`
   );
 `);
 
-function emptyLoadout(): EquippedLoadout {
-  return {
-    weapons: [null, null],
-    implants: {
-      optics: null,
-      subdermal: null,
-      neural: null,
-      legs: null,
-      arms: null,
-    },
-  };
-}
-
 function emptyArray<T>(len: number): Array<T | null> {
   return Array.from({ length: len }, () => null);
 }
@@ -88,13 +79,16 @@ function rowToProfile(row: ProfileRow): PlayerProfileDTO {
 }
 
 const stmtGet = db.prepare('SELECT * FROM profiles WHERE guest_id = ?');
-const stmtInsert = db.prepare(
+const stmtUpsert = db.prepare(
   `INSERT INTO profiles (guest_id, credits, stash_json, raid_backpack_json, stash_overflow_json, loadout_json, updated_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?)`
-);
-const stmtUpdate = db.prepare(
-  `UPDATE profiles SET credits = ?, stash_json = ?, raid_backpack_json = ?, stash_overflow_json = ?, loadout_json = ?, updated_at = ?
-   WHERE guest_id = ?`
+   VALUES (?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(guest_id) DO UPDATE SET
+     credits = excluded.credits,
+     stash_json = excluded.stash_json,
+     raid_backpack_json = excluded.raid_backpack_json,
+     stash_overflow_json = excluded.stash_overflow_json,
+     loadout_json = excluded.loadout_json,
+     updated_at = excluded.updated_at`
 );
 
 function getOrCreateProfile(guestId: string): PlayerProfileDTO {
@@ -107,7 +101,7 @@ function getOrCreateProfile(guestId: string): PlayerProfileDTO {
     stash: emptyArray(STASH_SIZE),
     raidBackpack: [],
     stashOverflow: [],
-    loadout: emptyLoadout(),
+    loadout: createEmptyLoadout(),
   };
   saveProfile(profile);
   return profile;
@@ -120,45 +114,15 @@ function requireProfile(guestId: string): PlayerProfileDTO {
 }
 
 function saveProfile(p: PlayerProfileDTO): void {
-  const now = Date.now();
-  const exists = stmtGet.get(p.guestId);
-  if (!exists) {
-    stmtInsert.run(
-      p.guestId,
-      p.credits,
-      JSON.stringify(p.stash),
-      JSON.stringify(p.raidBackpack),
-      JSON.stringify(p.stashOverflow),
-      JSON.stringify(p.loadout),
-      now
-    );
-  } else {
-    stmtUpdate.run(
-      p.credits,
-      JSON.stringify(p.stash),
-      JSON.stringify(p.raidBackpack),
-      JSON.stringify(p.stashOverflow),
-      JSON.stringify(p.loadout),
-      now,
-      p.guestId
-    );
-  }
-}
-
-function getLoadoutSlot(loadout: EquippedLoadout, slot: LoadoutSlotKey): InventoryItemInstance | null {
-  if (slot === 'weapon0') return loadout.weapons[0];
-  if (slot === 'weapon1') return loadout.weapons[1];
-  return loadout.implants[slot as CyberwareSlotKey];
-}
-
-function setLoadoutSlot(
-  loadout: EquippedLoadout,
-  slot: LoadoutSlotKey,
-  item: InventoryItemInstance | null
-): void {
-  if (slot === 'weapon0') loadout.weapons[0] = item;
-  else if (slot === 'weapon1') loadout.weapons[1] = item;
-  else loadout.implants[slot as CyberwareSlotKey] = item;
+  stmtUpsert.run(
+    p.guestId,
+    p.credits,
+    JSON.stringify(p.stash),
+    JSON.stringify(p.raidBackpack),
+    JSON.stringify(p.stashOverflow),
+    JSON.stringify(p.loadout),
+    Date.now()
+  );
 }
 
 function insertIntoSlots(
@@ -275,11 +239,6 @@ function getMarketStock(nowUnixMs = Date.now()): {
   return { stock, rotatesAtUnixMs };
 }
 
-function isLoadoutEmpty(loadout: EquippedLoadout): boolean {
-  if (loadout.weapons[0] || loadout.weapons[1]) return false;
-  return Object.values(loadout.implants).every((imp) => imp === null);
-}
-
 // Atomic transaction handlers
 const txAuthGuest = db.transaction((guestId: string) => getOrCreateProfile(guestId));
 
@@ -321,12 +280,13 @@ const txStashEquip = db.transaction(
     if (sourceType === 'stash') p.stash[sourceIdx] = null;
     else p.raidBackpack.splice(sourceIdx, 1);
 
-    setLoadoutSlot(p.loadout, targetSlot, item);
+    setLoadoutSlot(p.loadout, targetSlot, stripGridPlacement(item));
 
     if (prior && !prior.starterBound) {
+      const cleanPrior = stripGridPlacement(prior);
       if (sourceType === 'stash') {
-        p.stash[sourceIdx] = prior;
-      } else if (!insertIntoSlots(p.stash, prior)) {
+        p.stash[sourceIdx] = cleanPrior;
+      } else if (!insertIntoSlots(p.stash, cleanPrior)) {
         throw new DbRpcError(409, 'STASH_FULL', 'Stash is full; cannot swap equipped item');
       }
     }
@@ -365,7 +325,7 @@ const txStashUnequip = db.transaction(
       }
       p.raidBackpack = bp;
     } else if (!current.starterBound) {
-      if (!insertIntoSlots(p.stash, { ...current })) {
+      if (!insertIntoSlots(p.stash, stripGridPlacement(current))) {
         throw new DbRpcError(409, 'STASH_FULL', 'No free Stash slot available');
       }
     }
@@ -385,7 +345,7 @@ const txMoveToBackpack = db.transaction(
     rotated?: boolean
   ) => {
     const p = requireProfile(guestId);
-    if (stashSlot < 0 || stashSlot >= p.stash.length) {
+    if (!Number.isInteger(stashSlot) || stashSlot < 0 || stashSlot >= p.stash.length) {
       throw new DbRpcError(400, 'INVALID_SLOT', 'Invalid stash slot');
     }
     const item = p.stash[stashSlot];
@@ -446,7 +406,11 @@ const txMoveToStash = db.transaction(
       );
     }
 
-    const copy = { ...item, gridX: undefined, gridY: undefined, rotated: undefined };
+    if (stashSlot !== undefined && (!Number.isInteger(stashSlot) || stashSlot < 0 || stashSlot >= p.stash.length)) {
+      throw new DbRpcError(400, 'INVALID_SLOT', 'Invalid target stash slot');
+    }
+
+    const copy = stripGridPlacement(item);
     if (!insertIntoSlots(p.stash, copy, stashSlot)) {
       throw new DbRpcError(409, 'STASH_FULL', 'Stash has no space');
     }
@@ -500,6 +464,9 @@ const txStashSell = db.transaction((guestId: string, instanceId: string) => {
 
 const txResolveOverflow = db.transaction(
   (guestId: string, instanceId: string, action: 'MOVE_TO_STASH' | 'SELL' | 'DISCARD') => {
+    if (action !== 'MOVE_TO_STASH' && action !== 'SELL' && action !== 'DISCARD') {
+      throw new DbRpcError(400, 'INVALID_ACTION', 'Invalid overflow resolution action');
+    }
     const p = requireProfile(guestId);
     const idx = p.stashOverflow.findIndex((i) => i.instanceId === instanceId);
     if (idx === -1) {
@@ -511,14 +478,14 @@ const txResolveOverflow = db.transaction(
       if (item.starterBound) {
         throw new DbRpcError(400, 'STARTER_BOUND', 'Starter Kit items cannot move to Stash');
       }
-      if (!insertIntoSlots(p.stash, { ...item })) {
+      if (!insertIntoSlots(p.stash, stripGridPlacement(item))) {
         throw new DbRpcError(409, 'STASH_FULL', 'No free Stash slot available');
       }
       p.stashOverflow.splice(idx, 1);
     } else if (action === 'SELL') {
       p.credits += getItemSellValue(item);
       p.stashOverflow.splice(idx, 1);
-    } else if (action === 'DISCARD') {
+    } else {
       p.stashOverflow.splice(idx, 1);
     }
 
@@ -545,7 +512,13 @@ const txSellValuables = db.transaction((guestId: string) => {
 });
 
 const txMarketBuy = db.transaction((guestId: string, offerId: string, quantity = 1) => {
-  const qty = Math.max(1, Math.min(10, Math.floor(quantity)));
+  if (
+    quantity !== undefined &&
+    (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity < 1)
+  ) {
+    throw new DbRpcError(400, 'INVALID_QUANTITY', 'Invalid purchase quantity');
+  }
+  const qty = Math.max(1, Math.min(10, Math.floor(quantity ?? 1)));
   const p = requireProfile(guestId);
   const { stock } = getMarketStock();
   const offer = stock.find((o) => o.offerId === offerId);
@@ -607,12 +580,66 @@ const txPrepareDeploy = db.transaction((guestId: string) => {
   }
 
   // Commit gear into active raid (clear persisted loadout & raidBackpack atomically)
-  p.loadout = emptyLoadout();
+  p.loadout = createEmptyLoadout();
   p.raidBackpack = [];
   saveProfile(p);
 
   return { loadout, backpack };
 });
+
+const txRefundDeploy = db.transaction(
+  (
+    guestId: string,
+    loadout: EquippedLoadout,
+    backpack: Array<InventoryItemInstance | null>
+  ) => {
+    const p = requireProfile(guestId);
+
+    const pushToStashOrOverflow = (item: InventoryItemInstance) => {
+      if (item.starterBound) return;
+      const clean = stripGridPlacement(item);
+      if (!insertIntoSlots(p.stash, clean)) {
+        p.stashOverflow.push(clean);
+      }
+    };
+
+    if (isLoadoutEmpty(p.loadout)) {
+      const restored = createEmptyLoadout();
+      if (loadout.weapons[0] && !loadout.weapons[0].starterBound) {
+        restored.weapons[0] = stripGridPlacement(loadout.weapons[0]);
+      }
+      if (loadout.weapons[1] && !loadout.weapons[1].starterBound) {
+        restored.weapons[1] = stripGridPlacement(loadout.weapons[1]);
+      }
+      for (const slot of ['optics', 'subdermal', 'neural', 'legs', 'arms'] as const) {
+        const imp = loadout.implants[slot];
+        if (imp && !imp.starterBound) {
+          restored.implants[slot] = stripGridPlacement(imp);
+        }
+      }
+      p.loadout = restored;
+    } else {
+      for (const w of loadout.weapons) {
+        if (w) pushToStashOrOverflow(w);
+      }
+      for (const imp of Object.values(loadout.implants)) {
+        if (imp) pushToStashOrOverflow(imp);
+      }
+    }
+
+    const nextBp = normalizeGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS);
+    for (const item of backpack) {
+      if (!item || item.starterBound) continue;
+      if (!insertIntoGridBackpack(nextBp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...item })) {
+        pushToStashOrOverflow(item);
+      }
+    }
+    p.raidBackpack = nextBp;
+
+    saveProfile(p);
+    return p;
+  }
+);
 
 const txCommitExtract = db.transaction(
   (
@@ -623,7 +650,10 @@ const txCommitExtract = db.transaction(
     neuralCache: InventoryItemInstance | null
   ) => {
     const p = requireProfile(guestId);
-    p.credits += Math.max(0, Math.floor(creditsEarned));
+    const safeCredits = Number.isFinite(creditsEarned)
+      ? Math.max(0, Math.floor(creditsEarned))
+      : 0;
+    p.credits += safeCredits;
     p.loadout = survivingLoadout;
 
     const itemsToBank: InventoryItemInstance[] = [];
@@ -636,12 +666,12 @@ const txCommitExtract = db.transaction(
           leftoverStarterConsumables.push(item);
         }
       } else {
-        itemsToBank.push({ ...item, gridX: undefined, gridY: undefined, rotated: undefined });
+        itemsToBank.push(stripGridPlacement(item));
       }
     }
 
     if (neuralCache && !neuralCache.starterBound) {
-      itemsToBank.push({ ...neuralCache, gridX: undefined, gridY: undefined, rotated: undefined });
+      itemsToBank.push(stripGridPlacement(neuralCache));
     }
 
     let overflowCount = 0;
@@ -665,7 +695,7 @@ const txCommitExtract = db.transaction(
 
     saveProfile(p);
     return {
-      creditsExtracted: Math.max(0, Math.floor(creditsEarned)),
+      creditsExtracted: safeCredits,
       itemsExtractedCount: itemsToBank.length,
       overflowCount,
       profile: p,
@@ -677,7 +707,7 @@ const txCommitDeath = db.transaction(
   (guestId: string, neuralCache: InventoryItemInstance | null) => {
     const p = requireProfile(guestId);
     if (neuralCache && !neuralCache.starterBound) {
-      const copy = { ...neuralCache };
+      const copy = stripGridPlacement(neuralCache);
       if (!insertIntoSlots(p.stash, copy)) {
         p.stashOverflow.push(copy);
       }
@@ -750,6 +780,12 @@ function handleRequest(req: DbRpcRequest): unknown {
       return txMarketBuy(p.guestId as string, p.offerId as string, p.quantity as number | undefined);
     case 'PREPARE_DEPLOY':
       return txPrepareDeploy(p.guestId as string);
+    case 'REFUND_DEPLOY':
+      return txRefundDeploy(
+        p.guestId as string,
+        p.loadout as EquippedLoadout,
+        p.backpack as Array<InventoryItemInstance | null>
+      );
     case 'COMMIT_EXTRACT':
       return txCommitExtract(
         p.guestId as string,
