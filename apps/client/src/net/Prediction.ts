@@ -4,7 +4,6 @@ import {
   PLAYER_RADIUS_M,
   SIM_TICK_MS,
   clampMoveInput,
-  getBlockExtents,
   type MapDefinition,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
@@ -37,9 +36,10 @@ export class PredictionEngine {
 
     for (const block of map.blocks) {
       if (block.coverType === 'DECOR_ONLY') continue;
-      const { halfW, halfD } = getBlockExtents(block);
+      const halfW = block.width * 0.5;
+      const halfD = block.depth * 0.5;
       const b = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed().setTranslation(block.x, block.z)
+        RAPIER.RigidBodyDesc.fixed().setTranslation(block.x, block.z).setRotation(-block.rotationY)
       );
       this.world.createCollider(RAPIER.ColliderDesc.cuboid(halfW, halfD), b);
     }

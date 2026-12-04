@@ -1,5 +1,10 @@
-import { getBlockAABB, type AABB2D } from './geometry.js';
-import type { MapDefinition, MapValidationResult } from './mapSchema.js';
+import { circleIntersectsOBB, getBlockAABB, type AABB2D } from './geometry.js';
+import {
+  isAxisAlignedRotation,
+  isOctantRotation,
+  type MapDefinition,
+  type MapValidationResult,
+} from './mapSchema.js';
 
 export interface RasterizedGrid {
   cols: number;
@@ -27,6 +32,10 @@ export function gridToWorld(col: number, row: number, grid: RasterizedGrid): { x
   };
 }
 
+function clampInt(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
 export function rasterizeNavGrid(
   map: MapDefinition,
   clearanceRadius: number,
@@ -39,39 +48,93 @@ export function rasterizeNavGrid(
   const halfD = map.bounds.depth * 0.5;
   const blocked = new Uint8Array(cols * rows);
 
-  const solidAABBs: AABB2D[] = [];
-  for (const block of map.blocks) {
-    if (block.coverType === 'DECOR_ONLY') continue;
-    if (!includeLowCover && block.coverType === 'LOW_COVER') continue;
-    solidAABBs.push(getBlockAABB(block));
-  }
+  // 1. Perimeter clearance against map bounds (O(cols + rows) border strips)
+  const minValidCol = Math.ceil((clearanceRadius - cellSize * 0.5) / cellSize);
+  const maxValidCol = Math.floor((map.bounds.width - clearanceRadius - cellSize * 0.5) / cellSize);
+  const minValidRow = Math.ceil((clearanceRadius - cellSize * 0.5) / cellSize);
+  const maxValidRow = Math.floor((map.bounds.depth - clearanceRadius - cellSize * 0.5) / cellSize);
 
   for (let row = 0; row < rows; row++) {
     const cz = -halfD + (row + 0.5) * cellSize;
-    for (let col = 0; col < cols; col++) {
+    const rowBlocked = cz - clearanceRadius < -halfD || cz + clearanceRadius > halfD;
+    const rowOffset = row * cols;
+    if (rowBlocked) {
+      blocked.fill(1, rowOffset, rowOffset + cols);
+      continue;
+    }
+    const leftEnd = clampInt(minValidCol, 0, cols);
+    for (let col = 0; col < leftEnd; col++) {
       const cx = -halfW + (col + 0.5) * cellSize;
+      if (cx - clearanceRadius < -halfW) blocked[rowOffset + col] = 1;
+    }
+    const rightStart = clampInt(maxValidCol, 0, cols);
+    for (let col = rightStart; col < cols; col++) {
+      const cx = -halfW + (col + 0.5) * cellSize;
+      if (cx + clearanceRadius > halfW) blocked[rowOffset + col] = 1;
+    }
+  }
+  // Ensure top/bottom strips beyond minValidRow/maxValidRow are checked accurately
+  for (let row = 0; row < clampInt(minValidRow, 0, rows); row++) {
+    const cz = -halfD + (row + 0.5) * cellSize;
+    if (cz - clearanceRadius < -halfD) blocked.fill(1, row * cols, (row + 1) * cols);
+  }
+  for (let row = clampInt(maxValidRow, 0, rows); row < rows; row++) {
+    const cz = -halfD + (row + 0.5) * cellSize;
+    if (cz + clearanceRadius > halfD) blocked.fill(1, row * cols, (row + 1) * cols);
+  }
 
-      // Perimeter clearance against map bounds
-      if (
-        cx - clearanceRadius < -halfW ||
-        cx + clearanceRadius > halfW ||
-        cz - clearanceRadius < -halfD ||
-        cz + clearanceRadius > halfD
-      ) {
-        blocked[row * cols + col] = 1;
-        continue;
+  // 2. Rasterize each solid block strictly inside its conservative outer-AABB cell span
+  const invCell = 1 / cellSize;
+  for (const block of map.blocks) {
+    if (block.coverType === 'DECOR_ONLY') continue;
+    if (!includeLowCover && block.coverType === 'LOW_COVER') continue;
+    const b = getBlockAABB(block);
+
+    const c0 = clampInt(
+      Math.floor((b.minX - clearanceRadius + halfW) * invCell - 0.5),
+      0,
+      cols - 1
+    );
+    const c1 = clampInt(
+      Math.ceil((b.maxX + clearanceRadius + halfW) * invCell - 0.5),
+      0,
+      cols - 1
+    );
+    const r0 = clampInt(
+      Math.floor((b.minZ - clearanceRadius + halfD) * invCell - 0.5),
+      0,
+      rows - 1
+    );
+    const r1 = clampInt(
+      Math.ceil((b.maxZ + clearanceRadius + halfD) * invCell - 0.5),
+      0,
+      rows - 1
+    );
+
+    if (b.obb) {
+      const obb = b.obb;
+      for (let row = r0; row <= r1; row++) {
+        const cz = -halfD + (row + 0.5) * cellSize;
+        const rowOffset = row * cols;
+        for (let col = c0; col <= c1; col++) {
+          if (blocked[rowOffset + col] === 1) continue;
+          const cx = -halfW + (col + 0.5) * cellSize;
+          if (circleIntersectsOBB(cx, cz, clearanceRadius, obb)) {
+            blocked[rowOffset + col] = 1;
+          }
+        }
       }
-
-      for (let i = 0; i < solidAABBs.length; i++) {
-        const b = solidAABBs[i];
-        if (
-          cx + clearanceRadius > b.minX &&
-          cx - clearanceRadius < b.maxX &&
-          cz + clearanceRadius > b.minZ &&
-          cz - clearanceRadius < b.maxZ
-        ) {
-          blocked[row * cols + col] = 1;
-          break;
+    } else {
+      for (let row = r0; row <= r1; row++) {
+        const cz = -halfD + (row + 0.5) * cellSize;
+        if (cz + clearanceRadius <= b.minZ || cz - clearanceRadius >= b.maxZ) continue;
+        const rowOffset = row * cols;
+        for (let col = c0; col <= c1; col++) {
+          if (blocked[rowOffset + col] === 1) continue;
+          const cx = -halfW + (col + 0.5) * cellSize;
+          if (cx + clearanceRadius > b.minX && cx - clearanceRadius < b.maxX) {
+            blocked[rowOffset + col] = 1;
+          }
         }
       }
     }
@@ -90,10 +153,12 @@ function aabbStrictOverlap(a: AABB2D, b: AABB2D): boolean {
   );
 }
 
+const VALID_ENTRY_SIDES = new Set(['N', 'S', 'E', 'W']);
+
 /**
- * Validates map bounds, cover heights, non-overlapping FULL_WALL colliders,
- * and walkable path connectivity with >= 2.0m clearance (1.0m radius) between
- * every SPAWN_AIRLOCK and every EXTRACTION_PAD.
+ * Validates map bounds, block rotations, cover heights, non-overlapping FULL_WALL colliders,
+ * optional districts & reservedMegaBuildings, and walkable path connectivity with >= 2.0m clearance
+ * (1.0m radius) between every SPAWN_AIRLOCK and every EXTRACTION_PAD.
  */
 export function validateMap(map: MapDefinition): MapValidationResult {
   const errors: string[] = [];
@@ -111,6 +176,18 @@ export function validateMap(map: MapDefinition): MapValidationResult {
       aabb.maxZ > halfD + 1e-4
     ) {
       errors.push(`Block '${block.id}' lies outside map bounds`);
+    }
+
+    if (block.coverType === 'FULL_WALL') {
+      if (!isAxisAlignedRotation(block.rotationY)) {
+        errors.push(
+          `FULL_WALL block '${block.id}' rotationY=${block.rotationY} must be axis-aligned (0 or Math.PI/2)`
+        );
+      }
+    } else if (!isOctantRotation(block.rotationY)) {
+      errors.push(
+        `Block '${block.id}' rotationY=${block.rotationY} must align to 8 octant directions (k * Math.PI/4)`
+      );
     }
 
     if (block.coverType === 'FULL_WALL' && block.visualHeight < 3.0) {
@@ -149,6 +226,73 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
   }
 
+  // Optional districts validation
+  const districtIds = new Set<string>();
+  if (map.districts) {
+    for (const dist of map.districts) {
+      if (districtIds.has(dist.id)) {
+        errors.push(`Duplicate district id '${dist.id}'`);
+      }
+      districtIds.add(dist.id);
+      if (
+        dist.dangerTier !== 1 &&
+        dist.dangerTier !== 2 &&
+        dist.dangerTier !== 3 &&
+        dist.dangerTier !== 4
+      ) {
+        errors.push(`District '${dist.id}' has invalid dangerTier ${dist.dangerTier}`);
+      }
+      const { minX, maxX, minZ, maxZ } = dist.bounds;
+      if (!(minX < maxX && minZ < maxZ)) {
+        errors.push(`District '${dist.id}' has degenerate bounds`);
+      }
+      if (
+        minX < -halfW - 1e-4 ||
+        maxX > halfW + 1e-4 ||
+        minZ < -halfD - 1e-4 ||
+        maxZ > halfD + 1e-4
+      ) {
+        errors.push(`District '${dist.id}' lies outside map bounds`);
+      }
+    }
+  }
+
+  // Optional reservedMegaBuildings validation
+  if (map.reservedMegaBuildings) {
+    const padIds = new Set<string>();
+    for (const pad of map.reservedMegaBuildings) {
+      if (padIds.has(pad.buildingId)) {
+        errors.push(`Duplicate reservedMegaBuildings id '${pad.buildingId}'`);
+      }
+      padIds.add(pad.buildingId);
+      if (!(pad.width > 0 && pad.depth > 0)) {
+        errors.push(`Reserved pad '${pad.buildingId}' must have positive width and depth`);
+      }
+      const pMinX = pad.x - pad.width * 0.5;
+      const pMaxX = pad.x + pad.width * 0.5;
+      const pMinZ = pad.z - pad.depth * 0.5;
+      const pMaxZ = pad.z + pad.depth * 0.5;
+      if (
+        pMinX < -halfW - 1e-4 ||
+        pMaxX > halfW + 1e-4 ||
+        pMinZ < -halfD - 1e-4 ||
+        pMaxZ > halfD + 1e-4
+      ) {
+        errors.push(`Reserved pad '${pad.buildingId}' lies outside map bounds`);
+      }
+      if (map.districts && map.districts.length > 0 && !districtIds.has(pad.districtId)) {
+        errors.push(
+          `Reserved pad '${pad.buildingId}' references unknown districtId '${pad.districtId}'`
+        );
+      }
+      for (const side of pad.entrySides) {
+        if (!VALID_ENTRY_SIDES.has(side)) {
+          errors.push(`Reserved pad '${pad.buildingId}' has invalid entrySide '${side}'`);
+        }
+      }
+    }
+  }
+
   // Zones bounds
   const spawns = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
   const extracts = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
@@ -174,8 +318,11 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
   }
 
-  // Connectivity BFS with 1.0m clearance radius (min 2.0m passage)
+  // Connectivity BFS with 1.0m clearance radius (min 2.0m passage), single component pass per spawn component
   const navGrid = rasterizeNavGrid(map, 1.0, true);
+  const totalCells = navGrid.cols * navGrid.rows;
+  const compId = new Int32Array(totalCells);
+  const queue = new Int32Array(totalCells);
 
   const findNearestWalkable = (wx: number, wz: number): number | null => {
     const start = worldToGrid(wx, wz, navGrid);
@@ -196,6 +343,16 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     return null;
   };
 
+  const extractIndices = extracts.map((e) => ({
+    id: e.id,
+    idx: findNearestWalkable(e.x, e.z),
+  }));
+
+  let nextComp = 1;
+  const cols = navGrid.cols;
+  const rows = navGrid.rows;
+  const blocked = navGrid.blocked;
+
   for (const spawn of spawns) {
     const startIdx = findNearestWalkable(spawn.x, spawn.z);
     if (startIdx === null) {
@@ -203,38 +360,52 @@ export function validateMap(map: MapDefinition): MapValidationResult {
       continue;
     }
 
-    const visited = new Uint8Array(navGrid.cols * navGrid.rows);
-    const queue = [startIdx];
-    visited[startIdx] = 1;
+    let spawnComp = compId[startIdx];
+    if (spawnComp === 0) {
+      spawnComp = nextComp++;
+      compId[startIdx] = spawnComp;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = startIdx;
 
-    let head = 0;
-    while (head < queue.length) {
-      const curr = queue[head++];
-      const col = curr % navGrid.cols;
-      const row = (curr - col) / navGrid.cols;
+      while (head < tail) {
+        const curr = queue[head++];
+        const col = curr % cols;
+        const row = (curr - col) / cols;
 
-      const neighbors = [
-        [col + 1, row],
-        [col - 1, row],
-        [col, row + 1],
-        [col, row - 1],
-      ];
-      for (let i = 0; i < 4; i++) {
-        const nc = neighbors[i][0];
-        const nr = neighbors[i][1];
-        if (nc >= 0 && nc < navGrid.cols && nr >= 0 && nr < navGrid.rows) {
-          const nIdx = nr * navGrid.cols + nc;
-          if (visited[nIdx] === 0 && navGrid.blocked[nIdx] === 0) {
-            visited[nIdx] = 1;
-            queue.push(nIdx);
+        if (col + 1 < cols) {
+          const nIdx = curr + 1;
+          if (compId[nIdx] === 0 && blocked[nIdx] === 0) {
+            compId[nIdx] = spawnComp;
+            queue[tail++] = nIdx;
+          }
+        }
+        if (col - 1 >= 0) {
+          const nIdx = curr - 1;
+          if (compId[nIdx] === 0 && blocked[nIdx] === 0) {
+            compId[nIdx] = spawnComp;
+            queue[tail++] = nIdx;
+          }
+        }
+        if (row + 1 < rows) {
+          const nIdx = curr + cols;
+          if (compId[nIdx] === 0 && blocked[nIdx] === 0) {
+            compId[nIdx] = spawnComp;
+            queue[tail++] = nIdx;
+          }
+        }
+        if (row - 1 >= 0) {
+          const nIdx = curr - cols;
+          if (compId[nIdx] === 0 && blocked[nIdx] === 0) {
+            compId[nIdx] = spawnComp;
+            queue[tail++] = nIdx;
           }
         }
       }
     }
 
-    for (const extract of extracts) {
-      const targetIdx = findNearestWalkable(extract.x, extract.z);
-      if (targetIdx === null || visited[targetIdx] === 0) {
+    for (const extract of extractIndices) {
+      if (extract.idx === null || compId[extract.idx] !== spawnComp) {
         errors.push(
           `SPAWN_AIRLOCK '${spawn.id}' has no >=2.0m clearance path to EXTRACTION_PAD '${extract.id}'`
         );

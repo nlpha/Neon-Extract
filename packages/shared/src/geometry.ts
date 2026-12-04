@@ -1,5 +1,17 @@
 import type { CoverType, MapColliderBlock } from './mapSchema.js';
 
+export interface OBB2D {
+  id?: string;
+  coverType?: CoverType;
+  cx: number;
+  cz: number;
+  halfW: number; // Local unrotated width * 0.5
+  halfD: number; // Local unrotated depth * 0.5
+  rotationY: number;
+  cos: number;
+  sin: number;
+}
+
 export interface AABB2D {
   id?: string;
   coverType?: CoverType;
@@ -7,6 +19,7 @@ export interface AABB2D {
   maxX: number;
   minZ: number;
   maxZ: number;
+  obb?: OBB2D;
 }
 
 export interface BulletRayHit {
@@ -17,16 +30,60 @@ export interface BulletRayHit {
   coverType?: CoverType;
 }
 
+export function isBlockRotatedOffAxis(rotationY: number): boolean {
+  return Math.abs(Math.sin(2 * rotationY)) > 1e-4;
+}
+
 export function getBlockExtents(block: MapColliderBlock): { halfW: number; halfD: number } {
-  const rotated = Math.abs(block.rotationY - Math.PI / 2) < 1e-4;
-  const w = rotated ? block.depth : block.width;
-  const d = rotated ? block.width : block.depth;
-  return { halfW: w * 0.5, halfD: d * 0.5 };
+  const c = Math.abs(Math.cos(block.rotationY));
+  const s = Math.abs(Math.sin(block.rotationY));
+  return {
+    halfW: block.width * 0.5 * c + block.depth * 0.5 * s,
+    halfD: block.width * 0.5 * s + block.depth * 0.5 * c,
+  };
+}
+
+export function getBlockOBB(block: MapColliderBlock): OBB2D {
+  return {
+    id: block.id,
+    coverType: block.coverType,
+    cx: block.x,
+    cz: block.z,
+    halfW: block.width * 0.5,
+    halfD: block.depth * 0.5,
+    rotationY: block.rotationY,
+    cos: Math.cos(block.rotationY),
+    sin: Math.sin(block.rotationY),
+  };
+}
+
+/**
+ * Returns the 4 world-space XZ corners of a block in perimeter order
+ * using Three.js +Y rotation convention:
+ * wx = cx + lx * cos + lz * sin, wz = cz - lx * sin + lz * cos.
+ */
+export function getBlockCorners2D(
+  block: Pick<MapColliderBlock, 'x' | 'z' | 'width' | 'depth' | 'rotationY'>
+): Array<{ x: number; z: number }> {
+  const hw = block.width * 0.5;
+  const hd = block.depth * 0.5;
+  const cos = Math.cos(block.rotationY);
+  const sin = Math.sin(block.rotationY);
+  const local: Array<[number, number]> = [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd],
+  ];
+  return local.map(([lx, lz]) => ({
+    x: block.x + lx * cos + lz * sin,
+    z: block.z - lx * sin + lz * cos,
+  }));
 }
 
 export function getBlockAABB(block: MapColliderBlock): AABB2D {
   const { halfW, halfD } = getBlockExtents(block);
-  return {
+  const aabb: AABB2D = {
     id: block.id,
     coverType: block.coverType,
     minX: block.x - halfW,
@@ -34,6 +91,10 @@ export function getBlockAABB(block: MapColliderBlock): AABB2D {
     minZ: block.z - halfD,
     maxZ: block.z + halfD,
   };
+  if (isBlockRotatedOffAxis(block.rotationY)) {
+    aabb.obb = getBlockOBB(block);
+  }
+  return aabb;
 }
 
 export function dirToYaw(dx: number, dz: number): number {
@@ -133,6 +194,109 @@ export function rayIntersectAABB(
   return tmin >= 0 && tmin <= maxDist ? tmin : null;
 }
 
+/**
+ * 2D Ray-OBB intersection in XZ plane.
+ * Transforms ray origin & direction into OBB local space by -rotationY,
+ * then delegates to local-space slab intersection.
+ */
+export function rayIntersectOBB(
+  ox: number,
+  oz: number,
+  dx: number,
+  dz: number,
+  maxDist: number,
+  obb: OBB2D
+): number | null {
+  const rx = ox - obb.cx;
+  const rz = oz - obb.cz;
+  const localOx = rx * obb.cos - rz * obb.sin;
+  const localOz = rx * obb.sin + rz * obb.cos;
+  const localDx = dx * obb.cos - dz * obb.sin;
+  const localDz = dx * obb.sin + dz * obb.cos;
+
+  let tmin = 0;
+  let tmax = maxDist;
+
+  if (Math.abs(localDx) < 1e-8) {
+    if (localOx < -obb.halfW || localOx > obb.halfW) return null;
+  } else {
+    const invD = 1 / localDx;
+    let t1 = (-obb.halfW - localOx) * invD;
+    let t2 = (obb.halfW - localOx) * invD;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+
+  if (Math.abs(localDz) < 1e-8) {
+    if (localOz < -obb.halfD || localOz > obb.halfD) return null;
+  } else {
+    const invD = 1 / localDz;
+    let t1 = (-obb.halfD - localOz) * invD;
+    let t2 = (obb.halfD - localOz) * invD;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+
+  return tmin >= 0 && tmin <= maxDist ? tmin : null;
+}
+
+export function pointInOBB(px: number, pz: number, obb: OBB2D, margin = 0): boolean {
+  const rx = px - obb.cx;
+  const rz = pz - obb.cz;
+  const lx = rx * obb.cos - rz * obb.sin;
+  const lz = rx * obb.sin + rz * obb.cos;
+  return Math.abs(lx) <= obb.halfW + margin && Math.abs(lz) <= obb.halfD + margin;
+}
+
+export function circleIntersectsOBB(
+  px: number,
+  pz: number,
+  radius: number,
+  obb: OBB2D
+): boolean {
+  const rx = px - obb.cx;
+  const rz = pz - obb.cz;
+  const lx = rx * obb.cos - rz * obb.sin;
+  const lz = rx * obb.sin + rz * obb.cos;
+  const clampedX = Math.max(-obb.halfW, Math.min(obb.halfW, lx));
+  const clampedZ = Math.max(-obb.halfD, Math.min(obb.halfD, lz));
+  const dx = lx - clampedX;
+  const dz = lz - clampedZ;
+  return dx * dx + dz * dz < radius * radius;
+}
+
+export function pointInBox(px: number, pz: number, box: AABB2D): boolean {
+  if (px < box.minX || px > box.maxX || pz < box.minZ || pz > box.maxZ) {
+    return false;
+  }
+  return box.obb ? pointInOBB(px, pz, box.obb) : true;
+}
+
+export function rayIntersectBox(
+  ox: number,
+  oz: number,
+  dx: number,
+  dz: number,
+  maxDist: number,
+  box: AABB2D
+): number | null {
+  const broad = rayIntersectAABB(ox, oz, dx, dz, maxDist, box);
+  if (broad === null) return null;
+  return box.obb ? rayIntersectOBB(ox, oz, dx, dz, maxDist, box.obb) : broad;
+}
+
 export function rayIntersectCircle(
   ox: number,
   oz: number,
@@ -167,9 +331,9 @@ export function segmentIntersectsAABB(
   const dz = z2 - z1;
   const dist = Math.hypot(dx, dz);
   if (dist < 1e-6) {
-    return x1 >= aabb.minX && x1 <= aabb.maxX && z1 >= aabb.minZ && z1 <= aabb.maxZ;
+    return pointInBox(x1, z1, aabb);
   }
-  const hit = rayIntersectAABB(x1, z1, dx / dist, dz / dist, dist, aabb);
+  const hit = rayIntersectBox(x1, z1, dx / dist, dz / dist, dist, aabb);
   return hit !== null && hit < dist - 1e-4;
 }
 
@@ -227,7 +391,7 @@ export function castBulletRay(
 
   for (let i = 0; i < solidAABBs.length; i++) {
     const aabb = solidAABBs[i];
-    const dist = rayIntersectAABB(ox, oz, dx, dz, bestDist, aabb);
+    const dist = rayIntersectBox(ox, oz, dx, dz, bestDist, aabb);
     if (dist !== null && dist < bestDist) {
       bestDist = dist;
       bestHit = {

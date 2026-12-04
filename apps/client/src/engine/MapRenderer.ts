@@ -174,6 +174,14 @@ const SHOWCASE_RESERVED_PADS: ReadonlyArray<{ x: number; z: number; w: number; d
 function getReservedPadsForMap(
   map: MapDefinition
 ): ReadonlyArray<{ x: number; z: number; w: number; d: number }> {
+  if (map.reservedMegaBuildings !== undefined) {
+    return map.reservedMegaBuildings.map((p) => ({
+      x: p.x,
+      z: p.z,
+      w: p.width,
+      d: p.depth,
+    }));
+  }
   return map.id === 'showcase_v1' ? SHOWCASE_RESERVED_PADS : RESERVED_PHASE45_PADS;
 }
 
@@ -2279,7 +2287,7 @@ export class MapRenderer {
     pipeRough: THREE.CanvasTexture
   ): void {
     const covers = map.blocks.filter(
-      (b) => b.coverType === 'LOW_COVER' || b.coverType === 'MID_COVER'
+      (b) => b.coverType === 'LOW_COVER' || b.coverType === 'MID_COVER' || b.coverType === 'DECOR_ONLY'
     );
     if (covers.length === 0) return;
 
@@ -2507,13 +2515,12 @@ export class MapRenderer {
       const metrics = this.extractGLBMetrics(glbId);
       if (!metrics) return false;
 
-      const { halfW, halfD } = getBlockExtents(block);
-      const w = halfW * 2;
-      const d = halfD * 2;
+      const w = block.width;
+      const d = block.depth;
       const h = block.visualHeight;
       const alongX = w >= d;
       const naturalAlongX = metrics.size.x >= metrics.size.z;
-      const rotY = alongX === naturalAlongX ? 0 : Math.PI * 0.5;
+      const alignRotY = alongX === naturalAlongX ? 0 : Math.PI * 0.5;
 
       const rotatedW = alongX === naturalAlongX ? metrics.size.x : metrics.size.z;
       const rotatedD = alongX === naturalAlongX ? metrics.size.z : metrics.size.x;
@@ -2542,8 +2549,9 @@ export class MapRenderer {
 
       const xform = new THREE.Matrix4()
         .makeTranslation(block.x, 0, block.z)
+        .multiply(new THREE.Matrix4().makeRotationY(block.rotationY))
         .multiply(new THREE.Matrix4().makeScale(sx, sy, sz))
-        .multiply(new THREE.Matrix4().makeRotationY(rotY))
+        .multiply(new THREE.Matrix4().makeRotationY(alignRotY))
         .multiply(
           new THREE.Matrix4().makeTranslation(-metrics.center.x, -metrics.minY, -metrics.center.z)
         );
@@ -2579,16 +2587,21 @@ export class MapRenderer {
     const procBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
     const pushProcBox = (
       mat: THREE.Material,
-      x: number,
-      y: number,
-      z: number,
+      lx: number,
+      ly: number,
+      lz: number,
       sx: number,
       sy: number,
-      sz: number
+      sz: number,
+      cx: number,
+      cz: number,
+      rotY: number
     ): void => {
       const geo = normalizeForMerge(unitBox);
       geo.scale(sx, sy, sz);
-      geo.translate(x, y, z);
+      geo.translate(lx, ly, lz);
+      if (rotY !== 0) geo.rotateY(rotY);
+      geo.translate(cx, 0, cz);
       applyWorldBoxProjectedUVs(geo, METERS_PER_TILE_64);
       let list = procBuckets.get(mat);
       if (!list) {
@@ -2600,20 +2613,25 @@ export class MapRenderer {
 
     const pushProcCyl = (
       mat: THREE.Material,
-      x: number,
-      y: number,
-      z: number,
+      lx: number,
+      ly: number,
+      lz: number,
       radius: number,
       length: number,
       rotX: number,
-      rotZ: number
+      rotZ: number,
+      cx: number,
+      cz: number,
+      rotY: number
     ): void => {
       const geo = normalizeForMerge(unitCylinder);
       applyCylinderWorldUVs(geo, radius, length, METERS_PER_TILE_64);
       geo.scale(radius * 2, length, radius * 2);
       geo.rotateX(rotX);
       geo.rotateZ(rotZ);
-      geo.translate(x, y, z);
+      geo.translate(lx, ly, lz);
+      if (rotY !== 0) geo.rotateY(rotY);
+      geo.translate(cx, 0, cz);
       let list = procBuckets.get(mat);
       if (!list) {
         list = [];
@@ -2628,59 +2646,92 @@ export class MapRenderer {
         continue;
       }
 
-      const { halfW, halfD } = getBlockExtents(b);
-      const w = halfW * 2;
-      const d = halfD * 2;
+      const w = b.width;
+      const d = b.depth;
+      const halfW = w * 0.5;
+      const halfD = d * 0.5;
       const h = b.visualHeight;
+      const rotY = b.rotationY;
 
       if (b.meshId === 'sandbag_wall_low') {
         const skidH = 0.14;
         const remH = Math.max(0.5, h - skidH);
         const tierH = remH / 3;
-        pushProcBox(skidMat, b.x, skidH * 0.5, b.z, w, skidH, d);
-        pushProcBox(ballastMat, b.x, skidH + tierH * 0.5, b.z, w - 0.08, tierH - 0.01, d - 0.08);
+        pushProcBox(skidMat, 0, skidH * 0.5, 0, w, skidH, d, b.x, b.z, rotY);
         pushProcBox(
           ballastMat,
-          b.x,
-          skidH + tierH * 1.5,
-          b.z,
-          Math.max(0.4, w - 0.22),
+          0,
+          skidH + tierH * 0.5,
+          0,
+          w - 0.08,
           tierH - 0.01,
-          Math.max(0.4, d - 0.22)
+          d - 0.08,
+          b.x,
+          b.z,
+          rotY
         );
         pushProcBox(
           ballastMat,
+          0,
+          skidH + tierH * 1.5,
+          0,
+          Math.max(0.4, w - 0.22),
+          tierH - 0.01,
+          Math.max(0.4, d - 0.22),
           b.x,
-          skidH + tierH * 2.5,
           b.z,
+          rotY
+        );
+        pushProcBox(
+          ballastMat,
+          0,
+          skidH + tierH * 2.5,
+          0,
           Math.max(0.35, w - 0.36),
           tierH - 0.01,
-          Math.max(0.35, d - 0.36)
+          Math.max(0.35, d - 0.36),
+          b.x,
+          b.z,
+          rotY
         );
         const ox = halfW - 0.08;
         const oz = halfD - 0.08;
         const postH = h * 0.72;
         for (const sx of [-1, 1]) {
           for (const sz of [-1, 1]) {
-            pushProcBox(trimMat, b.x + sx * ox, postH * 0.5, b.z + sz * oz, 0.12, postH, 0.12);
+            pushProcBox(trimMat, sx * ox, postH * 0.5, sz * oz, 0.12, postH, 0.12, b.x, b.z, rotY);
           }
         }
       } else {
         // Generic procedural fallback with uniform world UVs
         const baseH = Math.min(0.42, h * 0.4);
-        pushProcBox(concreteCoverMat, b.x, baseH * 0.5, b.z, w, baseH, d);
-        pushProcBox(trimMat, b.x, baseH + (h - baseH) * 0.5, b.z, w * 0.9, h - baseH, d * 0.9);
+        pushProcBox(concreteCoverMat, 0, baseH * 0.5, 0, w, baseH, d, b.x, b.z, rotY);
+        pushProcBox(
+          trimMat,
+          0,
+          baseH + (h - baseH) * 0.5,
+          0,
+          w * 0.9,
+          h - baseH,
+          d * 0.9,
+          b.x,
+          b.z,
+          rotY
+        );
         if (b.meshId === 'pipe_rack_low') {
           const alongX = w >= d;
           pushProcCyl(
             skidMat,
-            b.x,
+            0,
             h - 0.2,
-            b.z,
+            0,
             0.18,
             (alongX ? w : d) - 0.1,
             alongX ? 0 : Math.PI * 0.5,
-            alongX ? Math.PI * 0.5 : 0
+            alongX ? Math.PI * 0.5 : 0,
+            b.x,
+            b.z,
+            rotY
           );
         }
       }

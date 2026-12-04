@@ -207,7 +207,7 @@ export class NavGrid {
     let bestH = startH;
 
     let iterations = 0;
-    const maxIterations = 1500;
+    const maxIterations = Math.min(4000, Math.max(1500, (g.cols + g.rows) * 5));
 
     while (this.heapSize > 0 && iterations++ < maxIterations) {
       const currentIdx = this.heapPopIdx();

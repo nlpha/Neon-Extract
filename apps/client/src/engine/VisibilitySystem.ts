@@ -5,6 +5,7 @@ import {
   SpatialRaycastGrid,
   angleDiff,
   getBlockAABB,
+  getBlockCorners2D,
   isAngleWithinFov,
   normalizeAngle,
   type AABB2D,
@@ -27,9 +28,23 @@ interface Corner2D {
   z: number;
 }
 
+interface MidCoverEntry {
+  aabb: AABB2D;
+  cx: number;
+  cz: number;
+  corners: Array<{ x: number; z: number }>;
+  paddedCorners: Array<{ x: number; z: number }>;
+}
+
+function clampInt(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
 /**
  * Exact CPU 2D Visibility Polygon rendered into a 384x384 offscreen CanvasTexture
  * centered on the player. FULL_WALL and MID_COVER blocks cast FOV shadows; LOW_COVER does not.
+ * Uses 8-dir OBB segments for rotated MID_COVER and 16m spatial bucketing (~45m query radius)
+ * so extraction stays fast on 400m x 400m maps.
  */
 export class VisibilitySystem {
   public readonly maskHalfSize = 38;
@@ -38,13 +53,27 @@ export class VisibilitySystem {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fullWallAABBs: AABB2D[] = [];
-  private readonly midCoverAABBs: AABB2D[] = [];
+  private readonly midCoverEntries: MidCoverEntry[] = [];
   private readonly fullWallGrid: SpatialRaycastGrid;
   private readonly wallSegments: Segment2D[] = [];
   private readonly wallCorners: Corner2D[] = [];
 
+  // Uniform 16m spatial hash for O(local) segment, corner & mid-cover queries
+  private readonly cellSize = 16;
+  private readonly gridCols: number;
+  private readonly gridRows: number;
+  private readonly gridHalfW: number;
+  private readonly gridHalfD: number;
+  private readonly segCells: number[][];
+  private readonly cornerCells: number[][];
+  private readonly midCells: number[][];
+  private readonly segStamp: Uint32Array;
+  private readonly midStamp: Uint32Array;
+  private stampCounter = 0;
+
   // Reusable scratch buffers to avoid per-frame allocations
   private readonly nearbySegments: Segment2D[] = [];
+  private readonly nearbyMidCovers: MidCoverEntry[] = [];
   private readonly relAngles: number[] = [];
   private readonly uniqueRel: number[] = [];
   private readonly polyX: number[] = [];
@@ -76,41 +105,107 @@ export class VisibilitySystem {
     this.maskTexture.wrapS = THREE.ClampToEdgeWrapping;
     this.maskTexture.wrapT = THREE.ClampToEdgeWrapping;
 
+    this.gridHalfW = map.bounds.width * 0.5;
+    this.gridHalfD = map.bounds.depth * 0.5;
+    this.gridCols = Math.max(1, Math.ceil(map.bounds.width / this.cellSize));
+    this.gridRows = Math.max(1, Math.ceil(map.bounds.depth / this.cellSize));
+    const totalCells = this.gridCols * this.gridRows;
+
+    this.segCells = Array.from({ length: totalCells }, () => []);
+    this.cornerCells = Array.from({ length: totalCells }, () => []);
+    this.midCells = Array.from({ length: totalCells }, () => []);
+
+    const padM = 0.08;
+
     for (const block of map.blocks) {
       if (block.coverType !== 'FULL_WALL' && block.coverType !== 'MID_COVER') continue;
       const b = getBlockAABB(block);
       this.fullWallAABBs.push(b);
+
+      const corners = getBlockCorners2D(block);
       if (block.coverType === 'MID_COVER') {
-        this.midCoverAABBs.push(b);
+        const paddedCorners = getBlockCorners2D({
+          x: block.x,
+          z: block.z,
+          width: block.width + padM * 2,
+          depth: block.depth + padM * 2,
+          rotationY: block.rotationY,
+        });
+        this.midCoverEntries.push({
+          aabb: b,
+          cx: block.x,
+          cz: block.z,
+          corners,
+          paddedCorners,
+        });
       }
 
-      const addSeg = (ax: number, az: number, bx: number, bz: number) => {
+      for (let k = 0; k < 4; k++) {
+        const p0 = corners[k];
+        const p1 = corners[(k + 1) % 4];
         this.wallSegments.push({
-          ax,
-          az,
-          bx,
-          bz,
-          minX: Math.min(ax, bx),
-          maxX: Math.max(ax, bx),
-          minZ: Math.min(az, bz),
-          maxZ: Math.max(az, bz),
+          ax: p0.x,
+          az: p0.z,
+          bx: p1.x,
+          bz: p1.z,
+          minX: Math.min(p0.x, p1.x),
+          maxX: Math.max(p0.x, p1.x),
+          minZ: Math.min(p0.z, p1.z),
+          maxZ: Math.max(p0.z, p1.z),
         });
-      };
-
-      addSeg(b.minX, b.minZ, b.maxX, b.minZ);
-      addSeg(b.maxX, b.minZ, b.maxX, b.maxZ);
-      addSeg(b.maxX, b.maxZ, b.minX, b.maxZ);
-      addSeg(b.minX, b.maxZ, b.minX, b.minZ);
-
-      this.wallCorners.push(
-        { x: b.minX, z: b.minZ },
-        { x: b.maxX, z: b.minZ },
-        { x: b.maxX, z: b.maxZ },
-        { x: b.minX, z: b.maxZ }
-      );
+        this.wallCorners.push({ x: p0.x, z: p0.z });
+      }
     }
 
+    const invCell = 1 / this.cellSize;
+    for (let i = 0; i < this.wallSegments.length; i++) {
+      const s = this.wallSegments[i];
+      const c0 = clampInt(Math.floor((s.minX + this.gridHalfW) * invCell), 0, this.gridCols - 1);
+      const c1 = clampInt(Math.floor((s.maxX + this.gridHalfW) * invCell), 0, this.gridCols - 1);
+      const r0 = clampInt(Math.floor((s.minZ + this.gridHalfD) * invCell), 0, this.gridRows - 1);
+      const r1 = clampInt(Math.floor((s.maxZ + this.gridHalfD) * invCell), 0, this.gridRows - 1);
+      for (let r = r0; r <= r1; r++) {
+        const rowOff = r * this.gridCols;
+        for (let c = c0; c <= c1; c++) {
+          this.segCells[rowOff + c].push(i);
+        }
+      }
+    }
+
+    for (let i = 0; i < this.wallCorners.length; i++) {
+      const pt = this.wallCorners[i];
+      const c = clampInt(Math.floor((pt.x + this.gridHalfW) * invCell), 0, this.gridCols - 1);
+      const r = clampInt(Math.floor((pt.z + this.gridHalfD) * invCell), 0, this.gridRows - 1);
+      this.cornerCells[r * this.gridCols + c].push(i);
+    }
+
+    for (let i = 0; i < this.midCoverEntries.length; i++) {
+      const b = this.midCoverEntries[i].aabb;
+      const c0 = clampInt(Math.floor((b.minX + this.gridHalfW) * invCell), 0, this.gridCols - 1);
+      const c1 = clampInt(Math.floor((b.maxX + this.gridHalfW) * invCell), 0, this.gridCols - 1);
+      const r0 = clampInt(Math.floor((b.minZ + this.gridHalfD) * invCell), 0, this.gridRows - 1);
+      const r1 = clampInt(Math.floor((b.maxZ + this.gridHalfD) * invCell), 0, this.gridRows - 1);
+      for (let r = r0; r <= r1; r++) {
+        const rowOff = r * this.gridCols;
+        for (let c = c0; c <= c1; c++) {
+          this.midCells[rowOff + c].push(i);
+        }
+      }
+    }
+
+    this.segStamp = new Uint32Array(this.wallSegments.length);
+    this.midStamp = new Uint32Array(this.midCoverEntries.length);
     this.fullWallGrid = new SpatialRaycastGrid(this.fullWallAABBs, map.bounds, 8);
+  }
+
+  private nextStamp(): number {
+    if (this.stampCounter >= 0xffffffff) {
+      this.segStamp.fill(0);
+      this.midStamp.fill(0);
+      this.stampCounter = 0;
+    }
+    this.stampCounter++;
+    return this.stampCounter;
   }
 
   private raycastWallsDist(
@@ -180,24 +275,22 @@ export class VisibilitySystem {
     this.lastHalfFovRad = halfFov;
 
     const searchPad = rangeM + 4;
-    const minSearchX = originX - searchPad;
-    const maxSearchX = originX + searchPad;
-    const minSearchZ = originZ - searchPad;
-    const maxSearchZ = originZ + searchPad;
+    const filterRadius = Math.max(45, searchPad);
+    const minSearchX = originX - filterRadius;
+    const maxSearchX = originX + filterRadius;
+    const minSearchZ = originZ - filterRadius;
+    const maxSearchZ = originZ + filterRadius;
     const searchPadSq = searchPad * searchPad;
 
+    const invCell = 1 / this.cellSize;
+    const c0 = clampInt(Math.floor((minSearchX + this.gridHalfW) * invCell), 0, this.gridCols - 1);
+    const c1 = clampInt(Math.floor((maxSearchX + this.gridHalfW) * invCell), 0, this.gridCols - 1);
+    const r0 = clampInt(Math.floor((minSearchZ + this.gridHalfD) * invCell), 0, this.gridRows - 1);
+    const r1 = clampInt(Math.floor((maxSearchZ + this.gridHalfD) * invCell), 0, this.gridRows - 1);
+
+    const stamp = this.nextStamp();
     this.nearbySegments.length = 0;
-    for (let i = 0; i < this.wallSegments.length; i++) {
-      const s = this.wallSegments[i];
-      if (
-        s.maxX >= minSearchX &&
-        s.minX <= maxSearchX &&
-        s.maxZ >= minSearchZ &&
-        s.minZ <= maxSearchZ
-      ) {
-        this.nearbySegments.push(s);
-      }
-    }
+    this.nearbyMidCovers.length = 0;
 
     this.relAngles.length = 0;
     const arcSteps = 36;
@@ -205,17 +298,49 @@ export class VisibilitySystem {
       this.relAngles.push(-halfFov + (i / arcSteps) * (halfFov * 2));
     }
 
-    for (let i = 0; i < this.wallCorners.length; i++) {
-      const c = this.wallCorners[i];
-      const dx = c.x - originX;
-      const dz = c.z - originZ;
-      if (dx * dx + dz * dz > searchPadSq) continue;
-      const angle = Math.atan2(dz, dx);
-      const rel = normalizeAngle(angle - aimYaw);
-      if (rel >= -halfFov && rel <= halfFov) {
-        this.relAngles.push(Math.max(-halfFov, rel - 0.0006));
-        this.relAngles.push(rel);
-        this.relAngles.push(Math.min(halfFov, rel + 0.0006));
+    for (let r = r0; r <= r1; r++) {
+      const rowOff = r * this.gridCols;
+      for (let c = c0; c <= c1; c++) {
+        const cellIdx = rowOff + c;
+
+        const segList = this.segCells[cellIdx];
+        for (let i = 0; i < segList.length; i++) {
+          const idx = segList[i];
+          if (this.segStamp[idx] === stamp) continue;
+          this.segStamp[idx] = stamp;
+          const s = this.wallSegments[idx];
+          if (
+            s.maxX >= minSearchX &&
+            s.minX <= maxSearchX &&
+            s.maxZ >= minSearchZ &&
+            s.minZ <= maxSearchZ
+          ) {
+            this.nearbySegments.push(s);
+          }
+        }
+
+        const cList = this.cornerCells[cellIdx];
+        for (let i = 0; i < cList.length; i++) {
+          const pt = this.wallCorners[cList[i]];
+          const dx = pt.x - originX;
+          const dz = pt.z - originZ;
+          if (dx * dx + dz * dz > searchPadSq) continue;
+          const angle = Math.atan2(dz, dx);
+          const rel = normalizeAngle(angle - aimYaw);
+          if (rel >= -halfFov && rel <= halfFov) {
+            this.relAngles.push(Math.max(-halfFov, rel - 0.0006));
+            this.relAngles.push(rel);
+            this.relAngles.push(Math.min(halfFov, rel + 0.0006));
+          }
+        }
+
+        const mList = this.midCells[cellIdx];
+        for (let i = 0; i < mList.length; i++) {
+          const idx = mList[i];
+          if (this.midStamp[idx] === stamp) continue;
+          this.midStamp[idx] = stamp;
+          this.nearbyMidCovers.push(this.midCoverEntries[idx]);
+        }
       }
     }
 
@@ -310,25 +435,19 @@ export class VisibilitySystem {
     ctx.clip();
 
     ctx.fillStyle = this.cachedGrad;
-    const padM = 0.08;
-    for (let i = 0; i < this.midCoverAABBs.length; i++) {
-      const b = this.midCoverAABBs[i];
+    for (let i = 0; i < this.nearbyMidCovers.length; i++) {
+      const entry = this.nearbyMidCovers[i];
+      const b = entry.aabb;
       const clx = Math.max(b.minX, Math.min(originX, b.maxX));
       const clz = Math.max(b.minZ, Math.min(originZ, b.maxZ));
       const clDist = Math.hypot(clx - originX, clz - originZ);
       if (clDist > rangeM + 0.5) continue;
 
-      const testPts: Array<[number, number]> = [
-        [clx, clz],
-        [b.minX, b.minZ],
-        [b.maxX, b.minZ],
-        [b.maxX, b.maxZ],
-        [b.minX, b.maxZ],
-      ];
       let visible = false;
-      for (let p = 0; p < testPts.length; p++) {
-        const px = testPts[p][0];
-        const pz = testPts[p][1];
+      const corners = entry.corners;
+      for (let p = -1; p < corners.length; p++) {
+        const px = p === -1 ? entry.cx : corners[p].x;
+        const pz = p === -1 ? entry.cz : corners[p].z;
         const dx = px - originX;
         const dz = pz - originZ;
         const dist = Math.hypot(dx, dz);
@@ -349,11 +468,16 @@ export class VisibilitySystem {
       }
 
       if (visible) {
-        const rx = (b.minX - padM - originX) * invMaskSpan + halfCanvas;
-        const rz = (b.minZ - padM - originZ) * invMaskSpan + halfCanvas;
-        const rw = (b.maxX - b.minX + padM * 2) * invMaskSpan;
-        const rh = (b.maxZ - b.minZ + padM * 2) * invMaskSpan;
-        ctx.fillRect(rx, rz, rw, rh);
+        const pc = entry.paddedCorners;
+        ctx.beginPath();
+        for (let k = 0; k < pc.length; k++) {
+          const rx = (pc[k].x - originX) * invMaskSpan + halfCanvas;
+          const rz = (pc[k].z - originZ) * invMaskSpan + halfCanvas;
+          if (k === 0) ctx.moveTo(rx, rz);
+          else ctx.lineTo(rx, rz);
+        }
+        ctx.closePath();
+        ctx.fill();
       }
     }
     ctx.restore();

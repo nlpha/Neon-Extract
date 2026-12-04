@@ -9,7 +9,6 @@ import {
   SIM_TICK_MS,
   SPAWN_PROTECT_SEC,
   VAULT_RESTOCK_AT_SEC,
-  getBlockExtents,
   normalizeGridBackpack,
   type ClientActionPacket,
   type ClientInputPacket,
@@ -158,9 +157,10 @@ export class SimulationWorld {
   private buildStaticColliders(): void {
     for (const block of this.map.blocks) {
       if (block.coverType === 'DECOR_ONLY') continue;
-      const { halfW, halfD } = getBlockExtents(block);
+      const halfW = block.width * 0.5;
+      const halfD = block.depth * 0.5;
       const body = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed().setTranslation(block.x, block.z)
+        RAPIER.RigidBodyDesc.fixed().setTranslation(block.x, block.z).setRotation(-block.rotationY)
       );
       this.world.createCollider(RAPIER.ColliderDesc.cuboid(halfW, halfD), body);
     }

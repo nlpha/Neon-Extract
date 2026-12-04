@@ -1,4 +1,4 @@
-# Master Game Design & Technical Specification: NEON EXTRACT (Locked v1.8 — Pre-Phase 4 Hardening, Multi-Level Interiors, Mags/Ammo & Endgame Depth)
+# Master Game Design & Technical Specification: NEON EXTRACT (Locked v1.8.2 — Built-In Visual Map Editor, 400m×400m Districts, 8-Dir OBB Cover & Endgame Depth)
 
 **Genre:** 3D Top-Down Cyberpunk Extraction Shooter (`.io` Accessibility)  
 **Mode:** Solo-Only PvPvE (v1.0 — no squads, parties, or friendly-fire logic)  
@@ -8,12 +8,13 @@
 
 ---
 
-### Revision Summary (v1.7 → v1.8 Architecture & Roadmap Expansion)
-This revision preserves every verified Phase 1–3 mechanic, art bible constraint, and netcode guarantee while incorporating the completed **Pre-Phase 4 Hardening & Modular Refactoring** and locking four major roadmap additions:
+### Revision Summary (v1.7 → v1.8.2 Architecture, Map Editor & 400m×400m Megacity Upgrade)
+This revision preserves every verified Phase 1–3 mechanic, art bible constraint, and netcode guarantee while incorporating the completed **Pre-Phase 4 Hardening & Modular Refactoring** and locking five architecture & roadmap upgrades:
 1. **Pre-Phase 4 Hardening & Modular Split (Completed):** Decomposed `SimulationWorld.ts` (`SimTypes`, `LootSystem`, `CombatSystem`, `SnapshotBuilder`, `PlayerTickSystem`, `ExtractionSystem`) and `HUD.ts` (`RaidModals`), fixed GPU/WebAudio/Rapier WASM leaks, eliminated per-frame `VisibilitySystem`/`NetClient`/`HUD` allocations, moved `NavGrid` A\* to version-stamped typed-array heaps and `RewindHistory` to a ring buffer, made `normalizeAngle` O(1) and `insertIntoGridBackpack` atomic, and hardened HTTP/WS parsing + deploy ticket reuse/refund.
-2. **Phase 4 / Phase 4.5 Split (`160m × 160m` Outdoor Kit + Multi-Level Enterable Mega-Buildings):** Expands Sector 09 to `160m × 160m` in **Phase 4** (outdoor brutalist architecture + 2D spatial raycast grid), followed by **Phase 4.5** introducing *Project Zomboid*-style discrete stacked 2D floor planes (`floor: 0, 1, 2`), stairwell portals (`STAIR_LINK`), and roof/upper-floor cutaway interiors.
-3. **Phase 5.5 Weapon-Specific Magazines, Loose-Ammo Auto-Fill & Tiered Backpacks:** Replaces infinite reserve ammo with physical weapon-specific magazines (`{ ammo, maxAmmo, ammoType }`), swap-in-place reloads, instant auto-fill from loose enemy ammo drops, **mag-to-mag drag refill** across same-caliber mags, effect-based ammo (`STANDARD` + Phase 7 `AP`/`EXPLOSIVE`/`EMP` with zero ammo tiers), and an **8th Body Rig slot (`backpack`: T1 `6×5` → T4 `8×6`)**.
-4. **Phase 7 & Phase 7.5 Endgame Depth:** Adds mag-fed `12G` shotguns, raid-only UT/Exotics, special ammo effects, cross-floor AI pathing, **3-slot Weapon Modding** (Muzzle / Mag Variants / Core Chip), and **RotMG-style ST Corporate Prototype Sets** (2/3/4-piece set bonuses).
+2. **Phase 4A — Built-In Visual Map Editor (`?editor=1`), Visual Agent QA & 8-Dir OBB / District Schema:** Adds a dev-only Vite + Three.js browser Map Editor (3D Free-Cam + 2D Blueprint toggle, grid-snapped drag/resize/45°-90° rotate, undo/redo, Prefab stamps, District & Reserved Pad painters, Vite `/__dev/load-map` & `/__dev/save-map` endpoints, `Playtest Here`, and `window.__editor.lookAt` camera teleport), plus `npm run map:preview` headless blueprint output, 8-direction (`k * π/4`) OBB cover, `MapDistrict` (`dangerTier: 1 | 2 | 3 | 4`), and `ReservedBuildingPad` schemas.
+3. **Phase 4B / Phase 4.5 Split (`400m × 400m` District-Tiered City + Multi-Level Enterable Mega-Buildings):** Crafts the **`400m × 400m`** Sector 09 (`[-200, +200]`) visually using the Phase 4A editor across **5 asymmetric risk/reward districts** with non-rectangular ground-floor silhouettes, Post-Rogue AI Cascade storytelling, overhead connective tissue, `fog: false` Megacity Horizon, and sealed **`reservedMegaBuildings`** pads that swap in **Phase 4.5** into *Project Zomboid*-style stacked floors (`floor: 0, 1, 2`) and `STAIR_LINK` portals.
+4. **Phase 5.5 Weapon-Specific Magazines, Loose-Ammo Auto-Fill & Tiered Backpacks:** Replaces infinite reserve ammo with physical weapon-specific magazines (`{ ammo, maxAmmo, ammoType }`), swap-in-place reloads, instant auto-fill from loose enemy ammo drops, **mag-to-mag drag refill** across same-caliber mags, effect-based ammo (`STANDARD` + Phase 7 `AP`/`EXPLOSIVE`/`EMP` with zero ammo tiers), and an **8th Body Rig slot (`backpack`: T1 `6×5` → T4 `8×6`)**.
+5. **Phase 7 & Phase 7.5 Endgame Depth:** Adds mag-fed `12G` shotguns, raid-only UT/Exotics, special ammo effects, cross-floor AI pathing, **3-slot Weapon Modding** (Muzzle / Mag Variants / Core Chip), and **RotMG-style ST Corporate Prototype Sets** (2/3/4-piece set bonuses).
 
 *(Prior Phases 1–3 mechanics retained in full: `115° / 30m` client FOV, `155° / 36m` server culling, `AIM_PLANE_Y = 0.9` unified cursor/tracer plane, FIFO server `inputQueue` + smooth `PredictionEngine`, `6×5` Tarkov grid backpack with zero weight penalty, 7-slot anatomical Body Rig, drag-only looting/equipping, individual item selling, `DEATH_BOX` drops from destroyed AI Drones, and Noir Heavy Metal Lo-Fi `0.65×` `NearestFilter` rendering.)*
 
@@ -60,11 +61,12 @@ Agents executing Phases 4–7.5 **must obey all of the following visual rules**:
    * Sector 09 is **dry industrial concrete under smog and dust**, **not rainy**. Do **not** add falling rain streak particles, puddle reflections, or water ripple shaders. Use dry concrete grain + `NearestFilter` bump/roughness maps, dark recessed expansion seams, linear `THREE.Fog(0x141a22, 34, 90)`, `2048×2048` texel-snapped `PCFSoftShadowMap` directional shadows (`±28m`), `NoirGradeShader`, and subtle drifting dry ash motes + low-hugging dust wisps.
 3. **Zero Cyan/Magenta Neon Bloom Spam:**
    * Keep `UnrealBloomPass` strictly restrained (`threshold >= 0.88`, `strength <= 0.35`, `radius <= 0.25`) so **only** muzzle flashes, thin lasers, and small amber/crimson optics glow slightly. Walls, floor grids, and cover must never neon-bloom.
-4. **No Untextured Smooth Plastic Primitives:**
-   * Buildings and props must never ship as bare single-color Three.js `BoxGeometry` cubes. Use modular architectural detail (parapets, buttresses, roof HVAC units, pipe conduits, surface panel seams/grime textures) via curated low-poly `.glb` packs (`GLTFLoader` + `MeshoptDecoder`/`DRACOLoader`) or richly composed `InstancedMesh` assemblies, keeping gzipped initial client payload **under 10MB** and maintaining **60+ FPS**.
-5. **Locked Cover Height Classes (v1.7+):**
-   * **Full Wall (`height >= 3.0m`):** Blocks movement, hitscan/projectiles, and FOV sightlines.
-   * **Low Cover (`height 1.4m–1.6m`):** Armored steel/concrete barriers, server racks, and cargo crates. Blocks movement and bullets from **both sides** (no shooting over cover; forces side-peeking), but **does not** block FOV sightlines. Client renders a crisp `#ff2e4c` laser sightline + red `×` obstruction indicator whenever blocked by `LOW_COVER` or `FULL_WALL`.
+4. **No Untextured Smooth Plastic Primitives & Non-Rectangular Ground-Floor Silhouettes:**
+   * Buildings and props must never ship as bare single-color Three.js `BoxGeometry` cubes or uniform rectangular ground-floor blocks. Use recessed ground-floor colonnades/loading bays/blast doors (`0.5–0.8m` inset between corner pillars), true octagonal/cylindrical silo/bunker bases down to `y = 0`, compound multi-wing (`L`/`U`/`T`) footprints, overhead pipe conduits/skywalks casting street shadows, and curated low-poly `.glb` packs (`GLTFLoader` + `MeshoptDecoder`/`DRACOLoader`) with uniform `~20px/m` texel density, keeping gzipped initial client payload **under 10MB** and maintaining **60+ FPS**.
+5. **Locked Cover Height Classes & 8-Direction OBB Cover (v1.8.1):**
+   * **Full Wall (`height >= 3.0m`, axis-aligned `0 | π/2`):** Blocks movement, hitscan/projectiles, and FOV sightlines; triggers matte ghost cutaway. Keep `FULL_WALL` strictly axis-aligned for clean Phase 4.5 interiors and AABB layout.
+   * **Mid Cover (`height 1.5m–2.8m`, 8 octant directions `k * π/4`):** Tall crates, armored vehicles, generators, blast shields. Blocks movement, bullets, and FOV sightlines via exact 2D OBB ray/segment math.
+   * **Low Cover (`height 0.85m–1.35m`, 8 octant directions `k * π/4`):** Waist-high Jersey barriers, sandbags, pipe racks. Blocks movement and bullets from **both sides** (no shooting over cover; forces side-peeking), but **does not** block FOV sightlines. Client renders a crisp `#ff2e4c` laser sightline + red `×` obstruction indicator whenever blocked by cover or walls.
 
 ---
 
@@ -74,9 +76,9 @@ Agents executing Phases 4–7.5 **must obey all of the following visual rules**:
 Designed to thrive even with low initial concurrent players (CCU), avoiding dead matchmaking lobbies:
 
 * **Instant Spawning:** Clicking **DEPLOY** drops the player immediately through a safe one-way perimeter airlock hatch.
-* **Dynamic PvPvE Population:**
-  * **Phases 1–6 (`100m × 100m` v1 → `160m × 160m` Phase 4+):** Targets `max(2, 4 - max(0, humans - 1))` patrolling **Corp Security Drones** on `100m × 100m`, scaling up across outdoor lanes and enterable building floors in Phases 4.5–7 to **`TARGET_ACTIVE_THREATS = 16`** across all 4 AI factions (**Corp Security Drones**, **Automated Turrets**, **Street Gang Raiders**, **Rogue Cyborgs**), dynamically scaling AI down as more human Proxies join.
-* **Rotating Extraction Pads:** Extraction zones activate on a rotating schedule (2 active pads in `160m × 160m` Sector 09; configured in `sector09_v1.json`). Triggering extraction initiates a loud, visible **15-second beacon** broadcast to all clients (even outside FOV), drawing nearby AI and rival players to contest the pad.
+* **Dynamic PvPvE Population & District Risk/Reward Scaling:**
+  * **District-Tiered `400m × 400m` Sector 09 (Phase 4+):** Organizes the sector into **5 distinct districts** (`tier 1`: Outer Quarantine Ring / Checkpoints, `tier 1–2`: SW Freight Rail Yard, `tier 2`: NE Helipad Corporate Plaza, `tier 2–3`: NW & SE R&D Annexes, `tier 3–4`: Central Dead-Grid Arcology Core). Phase 4 targets **`12–16` active AI Drones** weighted toward Tier 2/3/4 districts; Phases 4.5–7 scale up across outdoor streets and enterable floors to **`24–32` active threats** across all 4 AI factions (**Corp Security Drones**, **Automated Turrets**, **Street Gang Raiders**, **Rogue Cyborgs**), dynamically sleeping/throttling distant AI beyond `65m` from human Proxies to keep server ticks `< 5ms` and scaling AI down as humans join.
+* **Rotating Extraction Pads:** **`400m × 400m` Sector 09 places 4 Extraction Pads** across distinct quadrants (**2 active at a time** on opposing halves of the sector so every Proxy stays within `~100–160m` of an open extract, with visible rotation timers). Triggering extraction initiates a loud, visible **15-second beacon** broadcast to all clients (even outside FOV), drawing nearby AI and rival players to contest the pad.
   * Extraction pads include chest-high cover, must have `FULL_WALL` sightline breaks from **at least 3 directions**, and grant the extracting player a passive **30m proximity warning** (`EXTRACT_PROXIMITY_WARN_M = 30`, matching `DEFAULT_FOV_RANGE_M`). **Camo Rule:** Players under active *Ghost-Protocol OS* invisibility do **not** trigger the 30m proximity warning until camo expires or breaks.
   * **Per-Player Progress & Off-Pad Decay:** Extraction progress is **strictly per-player**. Stepping off an active pad decays that player's progress smoothly at **`-2s` per second** instead of resetting immediately to 0%. The loud 15-second beacon stays active on each pad with `> 0` progress.
   * **Contested Pad Rule:** If **2 or more hostile Proxies** stand on the same active pad simultaneously, extraction progress **pauses (contested)** for all players on the pad without decaying until only 1 Proxy remains.
@@ -106,13 +108,14 @@ Designed to thrive even with low initial concurrent players (CCU), avoiding dead
 
 ### Systems Specification
 
-| System | Design Specification | Locked Technical Implementation (v1.8) |
+| System | Design Specification | Locked Technical Implementation (v1.8.1) |
 | :--- | :--- | :--- |
 | **3D Camera (`Q`/`E` + Mouse Drag)** | Angled top-down 3D perspective (~55.7° pitch; height `20.5m`, dist `14.0m` above active floor). `Q`/`E` or **Middle-Mouse drag** rotates yaw around the player. `WASD` movement is always camera-relative. | Follow camera anchored to `(x, floorY, z)` + `0.14×` cursor look-ahead clamped to `1.8m`, damped spring follow (`1 - exp(-12 * dt)`). Cursor raycasts onto `aimPlane` (`Plane(Y, -AIM_PLANE_Y)`). |
-| **Whole-Building & Multi-Level Cutaway** | Tall exterior towers never block street visibility; entering a multi-level megabuilding cleanly hides roofs and upper stories (Zomboid style) so interior rooms read effortlessly. | **Phases 1–4:** Strict `cameraPos -> playerPos` true-occlusion (`0.6m` pad + `0.35m` hysteresis, `0.25s` hold timer) swaps occluding buildings to matte ghost meshes (`opacity 1.0 → 0.18`, `depthWrite: false`), paired with bone-steel (`#d2dae2`) Proxy silhouette. **Phase 4.5:** Adds `buildingId` / `interiorBounds` grouping so when inside a building on `floor = F`, all meshes on `floor > F` (upper stories + roof) hide cleanly while front/south exterior walls on `floor === F` ghost-fade or drop to cutaway height. |
+| **Megacity Horizon Skyline (Outside `[-200, +200]`)** | Looming distant brutalist silhouette towers surround the quarantine wall so camera rotation feels embedded inside a colossal city instead of a floating island. | Zero-collider `InstancedMesh` silhouette megastructures (`45m–120m` tall) spanning `220m–340m` radius with subtle `#ff2e4c` aviation warning beacons. Uses a custom `fog: false` material with gentle exponential distance-haze (`#0c0f14`) so towers remain atmospheric beyond gameplay `THREE.Fog(34, 90)`. |
+| **Whole-Building & Multi-Level Cutaway** | Tall exterior towers never block street visibility; entering a multi-level megabuilding cleanly hides roofs and upper stories (Zomboid style) so interior rooms read effortlessly. | **Phases 1–4:** Strict `cameraPos -> playerPos` true-occlusion (`0.6m` pad + `0.35m` hysteresis, `0.25s` hold timer) swaps occluding buildings (including overhead pipe bridges and facades) to matte ghost meshes (`opacity 1.0 → 0.18`, `depthWrite: false`), paired with bone-steel (`#d2dae2`) Proxy silhouette. **Phase 4.5:** Adds `buildingId` / `interiorBounds` grouping so when inside a building on `floor = F`, all meshes on `floor > F` (upper stories + roof) hide cleanly while front/south exterior walls on `floor === F` ghost-fade or drop to cutaway height. |
 | **Aim Indicator (`AimIndicator.ts`)** | Crisp crimson laser sightline from muzzle to cursor with red `×` obstruction marker when blocked by cover. | Flat horizontal `PlaneGeometry` ribbon quads on `AIM_PLANE_Y` with `frustumCulled = false` so lines stay unbroken under `LOFI_RENDER_SCALE = 0.65` `NearestFilter` upscaling; `#ff2e4c` crimson laser + `#d2dae2` clear cursor ring (`#ff2e4c` when obstructed). |
-| **Client Cursor FOV Cone** | Character faces cursor yaw. Default vision cone: **`115°` arc, `30m` range** (`Optics` expands). | Static world geometry stays visible in **clean, readable cool dark-slate shadow** (`#141a22`, `fovDimFactor 0.34–0.38`) outside cone. Dirty-checked zero-alloc CPU 2D visibility polygon (`VisibilitySystem.ts`, `384×384` mask, `blur(1.5px)`, active floor walls only) sampled in world space. Dynamic entities toggle visibility via `isPointInVisualFov` with **`0.14s` exit hysteresis**. |
-| **Server Visibility Culling** | Prevents map-wide wallhacks without corner pop-in or wall-edge blinking. | **Padded Volume + Footprint LOS:** Broadcasts same-floor entities inside **`155°` arc, `36m` range** (+ Optics bonus) plus **`8m` 360° proximity bubble**, checked via distance → FOV → `hasEntityLOS` (+ `Aegis Mist` smoke segments in Phase 7). |
+| **Client Cursor FOV Cone** | Character faces cursor yaw. Default vision cone: **`115°` arc, `30m` range** (`Optics` expands). | Static world geometry stays visible in **clean, readable cool dark-slate shadow** (`#141a22`, `fovDimFactor 0.34–0.38`) outside cone. Dirty-checked zero-alloc CPU 2D visibility polygon (`VisibilitySystem.ts`, `384×384` mask, `blur(1.5px)`, **spatially-filtered active-floor wall & rotated `MID_COVER` OBB segments within `~45m` of player** so `400m × 400m` stays fast) sampled in world space. Dynamic entities toggle visibility via `isPointInVisualFov` with **`0.14s` exit hysteresis**. |
+| **8-Dir OBB Cover & Server Visibility Culling** | Supports diagonal `45°` cover/vehicles while preventing map-wide wallhacks and keeping server ticks `< 5ms` on `400m × 400m`. | `rayIntersectOBB` (world ray transformed by `-rotationY` for `LOW_COVER`/`MID_COVER`), Rapier2D `setRotation(-block.rotationY)`, point-in-OBB `NavGrid` rasterization, and conservative outer-AABB spatial-grid broadphase (`2D` grid lookup). Server broadcasts same-floor entities inside **`155°` arc, `36m` range** (+ Optics bonus) plus **`8m` 360° proximity bubble**, checked via distance → FOV → `hasEntityLOS` (+ `Aegis Mist` smoke segments in Phase 7). |
 | **Spatial Audio** | Players hear footsteps, reloads, gunfire, and drones directionally outside FOV (and muffled across adjacent building floors in Phase 4.5+). | Web Audio API (`SpatialAudio`) bound to player position & `cameraYaw`, disconnecting completed nodes cleanly via `osc.onended`. |
 | **Out-of-FOV Intel** | Disabled by default. Visual cues outside cone require **Optics** or **Neural (OS)** implants. | Server emits `SoundEventPacket` pulses `(x, z, soundType)` and implant-gated `IntelPingPacket` entries (`ORACLE_OUTLINE`, `ACOUSTIC_RIPPLE`, `VAULT_HIGHLIGHT`), deduplicated client-side in `VfxManager`. |
 
@@ -259,11 +262,15 @@ neon-extract/
 │       └── sector09_v1.json      # Shared map loaded by Three.js client AND Rapier2D server
 ├── docs/
 │   └── neon_extract_master_spec_v1_8.md
+├── scripts/
+│   └── renderMapPreview.ts       # `npm run map:preview` headless 2D blueprint + validateMap reporter
 ├── apps/
 │   ├── client/                   # Vite + Three.js + Web Audio + DOM/SVG UI (@neon-extract/client)
 │   │   ├── public/assets/        # Phase 4-6 curated GLB packs & 2D Tarkov PNG/SVG icons
+│   │   ├── vite.config.ts        # Includes dev-only `/__dev/load-map` & `/__dev/save-map` middleware
 │   │   └── src/
 │   │       ├── audio/            # SpatialAudio (camera-bound listener, auto-disconnected nodes)
+│   │       ├── editor/           # Dev-only `?editor=1` MapEditor, EditorUI, EditorPrefabs
 │   │       ├── engine/           # AimIndicator, AssetLoader, CameraController, EntityRenderer,
 │   │       │                     # MapRenderer, ProceduralTextures, Shaders, VfxManager, VisibilitySystem
 │   │       ├── net/              # ApiClient, NetClient (MessagePack + latching), PredictionEngine
@@ -291,7 +298,7 @@ export const PING_INTERVAL_MS = 2000;
 export const SECTOR_CYCLE_SEC = 900; // 15 minutes
 export const VAULT_RESTOCK_AT_SEC = 450; // 7:30 midpoint restock
 export const LATE_JOIN_LOCK_SEC = 120; // Final 2 minutes route to fresh instance
-export const TARGET_ACTIVE_THREATS = 16; // Balanced for 160m x 160m Sector 09
+export const TARGET_ACTIVE_THREATS = 16; // Scales per-district (Phase 7 full sector targets 24-32 across 400m x 400m with sleep culling)
 
 export const DEFAULT_FOV_DEG = 115;
 export const DEFAULT_FOV_RANGE_M = 30;
@@ -357,20 +364,40 @@ export const WEAPON_MUZZLE_OFFSET_M = 0.55;
 
 ---
 
-### Phase 4: `160m × 160m` Outdoor Sector 09 & Hybrid Environment Kit — `[NEXT STAGE]`
-**Goal:** Expand the outdoor city footprint to `160m × 160m` and replace bare `BoxGeometry` street buildings/covers with believable brutalist industrial architecture keeping 1:1 collider parity and reserving footprints for Phase 4.5 mega-buildings.
-* **Map Expansion (`160m × 160m`):** Expand `sector09_v1.json` with distinct street districts, arterial avenues, flank alleys, 2 extraction pad zones, perimeter airlocks, and reserved building pads for Phase 4.5 enterable complexes.
-* **Spatial Raycast Grid:** Add a lightweight 2D spatial hash/grid in `@neon-extract/shared` for bullet raycasts and LOS queries so `160m × 160m` + multi-floor walls remain well under `< 5ms` server tick.
-* **Curated Outdoor Building & Street Kit:** Brutalist poured-concrete towers with roof parapets, HVAC units, wall buttresses, steel I-beam columns, overhead pipe conduits, `"09"` industrial stencils (`InstancedMesh`), 3 distinct `LOW_COVER` barricades (armored blast barrier, industrial server rack, cargo container), streetlamp poles aligned with sodium pools, perimeter bollards, and detailed Extraction Pad / Vault exteriors.
-* **Visibility Check:** Extend strict true-occlusion whole-building matte ghost fade cleanly to modular Phase 4 outdoor building assemblies without visual popping or z-fighting.
-* **Exit Gate:** 100% collider match verified in-game + `validateMap`; `60+ FPS`; commit Git checkpoint.
+### Phase 4A: Built-In Visual Map Editor (`?editor=1`), Visual Agent QA & 8-Dir OBB / District Schema — `[NEXT STAGE]`
+**Goal:** Eliminate blind raw-JSON map editing by giving both the developer and AI agents fast visual authoring, live Three.js inspection, instant validation, and 8-direction OBB + District schemas before building the `400m × 400m` city.
+* **1. Schema & Math Upgrades (`mapSchema.ts`, `geometry.ts`, `validateMap.ts`, `NavGrid.ts`, `SimulationWorld.ts`, `Prediction.ts`, `VisibilitySystem.ts`):**
+  * Unlock **8 octant directions (`k * π/4`)** for `LOW_COVER` and `MID_COVER` while keeping `FULL_WALL` strictly axis-aligned (`0 | π/2`): implement 2D `rayIntersectOBB`, spatial-grid conservative-AABB broadphase → OBB narrowphase, Rapier2D `setRotation(-block.rotationY)` on fixed cover bodies, point-in-OBB `NavGrid` rasterization, and rotated `MID_COVER` segments + `~45m` spatial filtering in `VisibilitySystem.ts`.
+  * Add **`districts?: MapDistrict[]`** (`id`, `name`, `dangerTier: 1 | 2 | 3 | 4`, `bounds`, `lootTierWeights`) and **`reservedMegaBuildings?: ReservedBuildingPad[]`** (`buildingId`, `districtId`, `x`, `z`, `width`, `depth`, `entrySides`) to `MapDefinition`, with server/HUD district tracking and single-BFS-per-airlock startup validation + A\* node cap for `400m × 400m`.
+* **2. Built-In Visual Map Editor (`?editor=1`, `apps/client/src/editor/`, `vite.config.ts`):**
+  * Standalone dev-only Vite middleware (`GET /__dev/load-map` and `POST /__dev/save-map` writing cleanly to `assets/maps/sector09_v1.json`) — avoids `/api` proxy collisions and works without the Node game server running.
+  * **Dual View & Fast Free-Cam:** Smooth 3D Free-Cam (`WASD` + `Shift` fast fly + Scroll zoom + `Q`/`E` rotate + `V` Full-Bright/Noir toggle) + `Tab` toggle to a crisp **2D Top-Down Blueprint View** showing districts, rotated cover footprints, reserved pads, zones, and live `validateMap` markers.
+  * **Direct Manipulation & Tooling:** Click/drag move with `1m` / `0.5m` grid snap, resize handles, `R` rotate (`45°` cover/vehicles, `90°` walls), `Ctrl+D` duplicate, `Del` delete, `Ctrl+Z` / `Ctrl+Y` undo/redo, asset & compound Prefab stamp palette (*L-Block*, *45° Evacuation Pileup*, *Extraction Checkpoint*, *Sealed Phase 4.5 Lab/Arcology Pad*), District & Reserved Pad rectangle painters, live `Validate`, `Save JSON`, and `Playtest Here` drop-in.
+* **3. Visual QA Hooks for Agents (`scripts/renderMapPreview.ts`, `window.__editor`):**
+  * Expose `window.__editor.lookAt(x, z, yaw, zoom)` in `?editor=1` for rapid automated 3D camera inspection across districts.
+  * Add `npm run map:preview` headless Node script generating a crisp labeled top-down blueprint file (`.svg` / `.png`) + `validateMap` report so AI agents can visually verify layouts via `read_file`.
+* **Exit Gate:** `npm run build`, `npm test` (including OBB & `dangerTier` tests), `npm run map:preview`, and live interactive editing/saving in `http://localhost:5173/?editor=1` verified cleanly; commit Git checkpoint.
+
+### Phase 4B: `400m × 400m` 5-District Sector 09, Ground Silhouettes, Post-Cascade Storytelling & Horizon — `[NEXT AFTER 4A]`
+**Goal:** Using the Phase 4A Visual Map Editor & `map:preview` pipeline, craft the grounded `400m × 400m` Sector 09 map with 5 asymmetric risk/reward districts, non-rectangular ground-floor silhouettes, Post-Rogue AI Cascade storytelling, overhead urban connective tissue, and looming Megacity Horizon.
+* **1. `400m × 400m` Asymmetric 5-District Layout & Rotation Pools (`sector09_v1.json`):**
+  * Break symmetry into **5 distinct districts**: **(1) Quarantine Ring / Outer Highway (`dangerTier: 1`)** with perimeter airlocks; **(2) SW Freight Rail Yard (`dangerTier: 2`)** with angled cargo mazes & Extraction Pad; **(3) NE Helipad Corporate Plaza (`dangerTier: 2`)** with stepped terraces & Extraction Pad; **(4) NW & SE R&D Annexes (`dangerTier: 3`)** housing vaults & reserved `32m × 24m` 2-story lab pads; **(5) Central Dead-Grid Arcology Core (`dangerTier: 4`)** housing high-tier loot, converged power trunks, & a reserved `40m × 40m` 3-story Arcology centerpiece pad. Include **4 Extraction Pads** across quadrants (2 active per rotation) and district-weighted AI/loot spawns.
+* **2. Non-Rectangular Ground-Floor Architecture & Reserved Phase 4.5 Pads (`MapRenderer.ts`):**
+  * Eliminate flush flat-box ground floors: recess ground-floor walls (`0.5–0.8m`) inside corner concrete columns, roller-shutter blast doors, loading docks, and conduit cabinets; extend `octa_bunker` and `cooling_silo` non-rectangular geometry all the way to `y = 0` with angled buttress legs; use asymmetric `L`/`U`/`T` multi-wing `MergedBuildingEntry` assemblies. Render `reservedMegaBuildings` as clearly articulated sealed quarantine shells with marked ground-floor entry gates ready to become enterable interiors in Phase 4.5.
+* **3. Post-Rogue AI Cascade Storytelling & Urban Connective Tissue:**
+  * Replace tidy props with `45°` crashed evacuation vehicle pileups + skid/scorch decals, thick black ground power cable bundles converging toward the central Arcology core, `~25%` dead streetlamps + sparse flickering `#ff9633` emergency lamps, weathered `QUARANTINE // CASCADE BREACH` stencils, and busted rack debris (`DECOR_ONLY`).
+  * Add **overhead pipe bridges, skywalk trusses, sagging overhead cables, and a severed elevated monorail viaduct** casting long directional shadows across asphalt avenues vs. narrow service alleys (cleanly participating in whole-building ghost fade when occluding the player).
+* **4. Distant Megacity Horizon Skyline (`MapRenderer.ts`, `Shaders.ts`):**
+  * Surround `[-200, +200]` (`220m–340m` radius) with an `InstancedMesh` ring of `40–60` towering brutalist silhouette megastructures (`45m–120m` tall) + subtle `#ff2e4c` aviation warning beacons using `fog: false` custom distance-haze so the skyline looms atmospherically behind gameplay fog.
+* **Exit Gate:** `validateMap` passes (`< 2s` startup), `npm run build` + `npm test` pass (`< 5ms` server tick even on `400m × 400m`), `60+ FPS`, visual review across all 5 districts + `map:preview` blueprint check, merge to `main` & commit Git checkpoint.
 
 ### Phase 4.5: Multi-Level Enterable Mega-Buildings (`floor: 0, 1, 2`)
-**Goal:** Bring Sector 09's corporate arcologies, lobbies, server halls, and R&D labs to life with *Project Zomboid*-style multi-level enterable interiors.
-* **Schema & Validator (`mapSchema.ts`, `validateMap.ts`):** Add `floor` index, `buildingId`, `BuildingVolume` (`interiorBounds`, `floors`), and `STAIR_LINK` transition portals; validate per-floor AABB overlap and stairwell/floor nav connectivity.
+**Goal:** Populate the reserved `reservedMegaBuildings` pads in `400m × 400m` Sector 09 (R&D Annexes & Central Arcology Core) with *Project Zomboid*-style multi-level enterable interiors.
+* **Schema & Validator (`mapSchema.ts`, `validateMap.ts`):** Add `floor` index, `buildingId`, `BuildingVolume` (`interiorBounds`, `floors`), and `STAIR_LINK` transition portals plugging directly into the Phase 4 `reservedMegaBuildings` coordinates and `entrySides`.
+* **Editor Multi-Floor Upgrade (`?editor=1`):** Add a `Floor [0 | 1 | 2]` layer toggle and `STAIR_LINK` placement tool to the built-in Map Editor so upper stories, interior rooms, and stairwells are authored visually.
 * **Stacked 2D Server Physics & Netcode:** Per-floor `Rapier2D` worlds, `NavGrid` instances, and floor-scoped `SnapshotBuilder` visibility culling (with muffled cross-floor spatial audio cues and smooth `AIM_PLANE_Y = floor * 4.0 + 0.9` transitions).
 * **Client Multi-Level Rendering & Zomboid Cutaway:** Smooth camera elevation lerp across floors, per-floor `VisibilitySystem` polygon, automatic roof & upper-floor hiding (`floor > playerFloor`) when inside a building, front-wall ghost/cutaway fade on active floor, distinct interior floor tiles, and localized interior lighting.
-* **Map Integration:** Populate the reserved `160m × 160m` building footprints with multi-story enterable mega-buildings & R&D Labs guarded by per-floor AI Drones.
+* **Map Integration:** Replace the sealed Phase 4 `reservedMegaBuildings` shells seamlessly with 2- and 3-story enterable R&D Labs & the Central Dead-Grid Arcology without altering any Phase 4 outdoor streets.
 * **Exit Gate:** Verified multi-floor stairwell traversal, Zomboid roof/wall cutaway, interior lighting, server tests + `60+ FPS` + Git checkpoint.
 
 ### Phase 5: Character, Enemy & Weapon Silhouettes + Combat Juice
@@ -394,8 +421,8 @@ export const WEAPON_MUZZLE_OFFSET_M = 0.55;
 * **Exit Gate:** Full stash -> body rig -> backpack -> mag/ammo -> container -> extract flow verified visually; commit Git checkpoint.
 
 ### Phase 7: Complete Cyberware / AI Matrix, Expanded Guns & Special Ammo Effects
-**Goal:** Expand gameplay depth onto the proven Phase 3–6 visual & multi-level foundation.
-* **Complete AI Factions & Cross-Floor Pathing:** Add **Automated Turrets**, **Street Gang Raiders**, and **Rogue Cyborgs** with distinct curated low-poly silhouettes, tactical behaviors, and cross-floor `STAIR_LINK` AI pathfinding (`TARGET_ACTIVE_THREATS = 16`).
+**Goal:** Expand gameplay depth onto the proven Phase 3–6 visual, `400m × 400m` district, and multi-level foundation.
+* **Complete AI Factions & Cross-Floor Pathing:** Add **Automated Turrets**, **Street Gang Raiders**, and **Rogue Cyborgs** with distinct curated low-poly silhouettes, district-weighted danger tiers, cross-floor `STAIR_LINK` AI pathfinding, and distance sleep-culling beyond `65m` (`24–32` active threats across `400m × 400m`).
 * **Complete Cyberware & OS Matrix:** Implement the remaining **5 Neural (OS) Chips** (`Breach Cyberdeck`, `Swarm-Link OS`, `Ghost-Protocol OS`, `Oracle Recon OS`, `Nano-Sustain OS` *Aegis Mist* with dynamic circle-tangent LOS occlusion on server + client) and remaining **Optics/Subdermal/Legs/Arms** implants (including *Mantis Blades* lunge and *Long-Range Optics*).
 * **Expanded Arsenal & Special Ammo Effects:** Add new weapons (including a **mag-fed `12G` Auto-Shotgun** and raid-only **UT/Exotic** boss/vault drops) plus effect-based ammo (`AP` shield/armor piercing, `EXPLOSIVE` AoE splash, `EMP` shield/turret disruption).
 * **Exit Gate:** Full Phase 7 integration test suite + `< 10MB` gzipped payload budget check + live raid walkthrough; commit Git checkpoint.

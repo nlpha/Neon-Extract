@@ -11,6 +11,7 @@ import {
   dirToYaw,
   type InventorySyncPacket,
   type MapDefinition,
+  type MapValidationResult,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 import { SpatialAudio } from './audio/SpatialAudio.js';
@@ -54,8 +55,33 @@ function enforceNearestComposerTargets(composer: EffectComposer): void {
 
 async function bootstrap(): Promise<void> {
   const appEl = document.getElementById('app')!;
-  const mapRes = await fetch('/api/map');
-  const mapDef = (await mapRes.json()) as MapDefinition;
+  const searchParams = new URLSearchParams(window.location.search);
+  const isEditorMode = searchParams.get('editor') === '1';
+
+  let mapDef: MapDefinition;
+  let initialValidation: MapValidationResult | undefined;
+  if (isEditorMode) {
+    try {
+      const devRes = await fetch('/__dev/load-map');
+      if (devRes.ok) {
+        const payload = (await devRes.json()) as {
+          map: MapDefinition;
+          validation?: MapValidationResult;
+        };
+        mapDef = payload.map;
+        initialValidation = payload.validation;
+      } else {
+        const apiRes = await fetch('/api/map');
+        mapDef = (await apiRes.json()) as MapDefinition;
+      }
+    } catch {
+      const apiRes = await fetch('/api/map');
+      mapDef = (await apiRes.json()) as MapDefinition;
+    }
+  } else {
+    const mapRes = await fetch('/api/map');
+    mapDef = (await mapRes.json()) as MapDefinition;
+  }
 
   const assetLoader = new AssetLoader();
   const budgetReport = await assetLoader.preloadManifest(CLIENT_ASSET_MANIFEST);
@@ -120,6 +146,73 @@ async function bootstrap(): Promise<void> {
   updateShadowFocus(0, 0);
 
   const camCtrl = new CameraController(window.innerWidth / window.innerHeight);
+
+  if (isEditorMode) {
+    const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    dummyTex.needsUpdate = true;
+    const sharedUniforms = createSharedShaderUniforms(dummyTex);
+
+    const { loW: initLoW, loH: initLoH } = computeLoFiSize(window.innerWidth, window.innerHeight);
+    const loFiTarget = new THREE.WebGLRenderTarget(initLoW, initLoH, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      generateMipmaps: false,
+    });
+
+    const composer = new EffectComposer(renderer, loFiTarget);
+    composer.setPixelRatio(1);
+    composer.addPass(new RenderPass(scene, camCtrl.camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(initLoW, initLoH),
+      0.28,
+      0.22,
+      0.9
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new ShaderPass(NoirGradeShader));
+    composer.addPass(new OutputPass());
+    composer.setSize(initLoW, initLoH);
+    enforceNearestComposerTargets(composer);
+
+    const { MapEditor } = await import('./editor/MapEditor.js');
+    const editor = new MapEditor({
+      appEl,
+      renderer,
+      scene,
+      camera: camCtrl.camera,
+      sharedUniforms,
+      assetLoader,
+      initialMap: mapDef,
+      initialValidation,
+      updateShadowFocus,
+      renderFrame: () => composer.render(),
+    });
+
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const { loW, loH } = computeLoFiSize(w, h);
+      camCtrl.resize(w / h);
+      renderer.setSize(w, h);
+      composer.setPixelRatio(1);
+      composer.setSize(loW, loH);
+      bloomPass.setSize(loW, loH);
+      enforceNearestComposerTargets(composer);
+    });
+
+    let lastEdTime = performance.now();
+    const editorFrame = (now: number): void => {
+      requestAnimationFrame(editorFrame);
+      const dtMs = Math.min(100, now - lastEdTime);
+      lastEdTime = now;
+      editor.update(dtMs, now);
+      composer.render();
+    };
+    requestAnimationFrame(editorFrame);
+    return;
+  }
+
   let visibility = new VisibilitySystem(mapDef);
   const sharedUniforms = createSharedShaderUniforms(visibility.maskTexture);
   sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;
@@ -225,6 +318,7 @@ async function bootstrap(): Promise<void> {
     aimIndicator = new AimIndicator(nextMap);
     scene.add(mapRenderer.group, aimIndicator.group);
     prediction = await PredictionEngine.create(nextMap);
+    hud.setMap(nextMap);
   };
 
   const updateShowcaseMeta = (): void => {
@@ -289,6 +383,7 @@ async function bootstrap(): Promise<void> {
       void lobby.refresh();
     }
   );
+  hud.setMap(mapDef);
 
   lobby = new LobbyUI(
     appEl,

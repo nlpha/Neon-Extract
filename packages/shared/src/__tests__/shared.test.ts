@@ -9,10 +9,14 @@ import {
   SpatialRaycastGrid,
   canPlaceInGrid,
   castBulletRay,
+  circleIntersectsOBB,
   computeFalloffDamage,
   createEmptyLoadout,
   createStarterKit,
+  findDistrictAt,
   getBlockAABB,
+  getBlockCorners2D,
+  getBlockOBB,
   getItemSellValue,
   getLoadoutSlot,
   getScaledWeaponStats,
@@ -24,10 +28,13 @@ import {
   isWeaponItem,
   moveItemInGrid,
   normalizeAngle,
+  pointInOBB,
+  rayIntersectOBB,
   setLoadoutSlot,
   stripGridPlacement,
   validateMap,
   type InventoryItemInstance,
+  type MapColliderBlock,
   type MapDefinition,
 } from '../index.js';
 
@@ -442,4 +449,164 @@ test('SpatialRaycastGrid matches brute-force raycasts, LOS, entity LOS & handles
   }
   const elapsedMs = performance.now() - t0;
   assert.ok(elapsedMs < 50, `2000 spatial raycasts took ${elapsedMs.toFixed(2)}ms`);
+});
+
+test('45-deg and 135-deg OBB cover raycasts, LOS, pointInOBB & SpatialRaycastGrid parity', () => {
+  const obb45: MapColliderBlock = {
+    id: 'car_45',
+    meshId: 'armored_sedan',
+    x: 0,
+    z: 0,
+    width: 6.0, // local X half = 3.0
+    depth: 1.0, // local Z half = 0.5
+    visualHeight: 1.6,
+    rotationY: Math.PI / 4 as MapColliderBlock['rotationY'],
+    coverType: 'MID_COVER',
+  };
+  const obb135: MapColliderBlock = {
+    id: 'barricade_135',
+    meshId: 'barricade_low',
+    x: 20,
+    z: 0,
+    width: 4.0,
+    depth: 1.0,
+    visualHeight: 1.1,
+    rotationY: (3 * Math.PI) / 4 as MapColliderBlock['rotationY'],
+    coverType: 'LOW_COVER',
+  };
+
+  const aabb45 = getBlockAABB(obb45);
+  const aabb135 = getBlockAABB(obb135);
+  assert.ok(aabb45.obb !== undefined);
+  assert.ok(aabb135.obb !== undefined);
+
+  // Outer AABB corner at (2.4, 2.4) is inside outer AABB [-2.47, 2.47],
+  // but OUTSIDE the rotated narrow strip (along +X-Z diagonal)!
+  assert.equal(pointInOBB(2.4, 2.4, aabb45.obb!), false);
+  // Point along the +X, -Z diagonal (x=2, z=-2) IS inside the rotated car!
+  assert.equal(pointInOBB(2.0, -2.0, aabb45.obb!), true);
+  assert.equal(circleIntersectsOBB(2.4, 2.4, 0.5, aabb45.obb!), false);
+
+  // Ray from (1.5, 4) heading -Z to (1.5, 0.5) enters the outer AABB [-2.47, 2.47]
+  // at z=2.47, yet misses the 45-deg OBB completely!
+  assert.equal(rayIntersectOBB(1.5, 4, 0, -1, 3.5, aabb45.obb!), null);
+  assert.equal(castBulletRay(1.5, 4, 0, -1, 3.5, [aabb45]), null);
+
+  // Ray straight through center (0,0) along +X must HIT
+  const centerHit = rayIntersectOBB(-5, 0, 1, 0, 10, aabb45.obb!);
+  assert.ok(centerHit !== null && centerHit > 4.0 && centerHit < 5.0);
+
+  // SpatialRaycastGrid matches OBB narrowphase on both 45-deg and 135-deg covers
+  const grid = new SpatialRaycastGrid([aabb45, aabb135], { width: 80, depth: 80 }, 8);
+  assert.equal(grid.castBulletRay(1.5, 4, 0, -1, 3.5), null);
+  assert.equal(grid.castBulletRay(-5, 0, 1, 0, 10)?.blockId, 'car_45');
+  assert.equal(grid.hasLineOfSight(1.5, 4, 1.5, 0.5), true);
+  assert.equal(grid.hasLineOfSight(-5, 0, 5, 0), false);
+  assert.equal(grid.castBulletRay(15, 0, 1, 0, 10)?.blockId, 'barricade_135');
+
+  const corners = getBlockCorners2D(obb45);
+  assert.equal(corners.length, 4);
+  const rawObb = getBlockOBB(obb45);
+  for (const c of corners) {
+    assert.equal(pointInOBB(c.x, c.z, rawObb, 1e-4), true);
+  }
+});
+
+test('validateMap enforces FULL_WALL axis alignment, districts/pads, and validates 400x400 < 2s', () => {
+  const baseMap: MapDefinition = {
+    id: 'test_400',
+    version: 1,
+    bounds: { width: 400, depth: 400 },
+    navGridCellSize: 1,
+    districts: [
+      {
+        id: 'outer_ring',
+        name: 'OUTER RING',
+        dangerTier: 1,
+        bounds: { minX: -200, maxX: 200, minZ: -200, maxZ: 200 },
+        lootTierWeights: { tier1: 70, tier2: 25, tier3: 5, tier4: 0 },
+      },
+      {
+        id: 'core',
+        name: 'ARCOLOGY CORE',
+        dangerTier: 4,
+        bounds: { minX: -40, maxX: 40, minZ: -40, maxZ: 40 },
+        lootTierWeights: { tier1: 5, tier2: 25, tier3: 45, tier4: 25 },
+      },
+    ],
+    reservedMegaBuildings: [
+      {
+        buildingId: 'mega_core',
+        districtId: 'core',
+        x: 0,
+        z: 0,
+        width: 24,
+        depth: 24,
+        entrySides: ['N', 'S', 'E', 'W'],
+      },
+    ],
+    blocks: [
+      {
+        id: 'wall_a',
+        meshId: 'brutalist_tower_a',
+        x: -30,
+        z: 0,
+        width: 8,
+        depth: 8,
+        visualHeight: 12,
+        rotationY: 0,
+        coverType: 'FULL_WALL',
+      },
+      {
+        id: 'cover_45',
+        meshId: 'armored_sedan',
+        x: 20,
+        z: 20,
+        width: 4.4,
+        depth: 2.0,
+        visualHeight: 1.6,
+        rotationY: Math.PI / 4 as MapColliderBlock['rotationY'],
+        coverType: 'MID_COVER',
+      },
+    ],
+    zones: [
+      { id: 'sp_n', type: 'SPAWN_AIRLOCK', x: 0, z: -180, radius: 3 },
+      { id: 'sp_s', type: 'SPAWN_AIRLOCK', x: 0, z: 180, radius: 3 },
+      { id: 'ex_e', type: 'EXTRACTION_PAD', x: 170, z: 0, radius: 4.5 },
+      { id: 'ex_w', type: 'EXTRACTION_PAD', x: -170, z: 0, radius: 4.5 },
+    ],
+    lootSpawns: [{ x: 30, z: -20, tier: 3 }],
+  };
+
+  const t0 = performance.now();
+  const okRes = validateMap(baseMap);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(okRes.valid, true, okRes.errors.join('; '));
+  assert.ok(elapsedMs < 2000, `400x400 validateMap took ${elapsedMs.toFixed(1)}ms`);
+
+  // Nested district resolution prefers smaller inner district
+  assert.equal(findDistrictAt(baseMap, 0, 0)?.id, 'core');
+  assert.equal(findDistrictAt(baseMap, 120, 120)?.id, 'outer_ring');
+  assert.equal(findDistrictAt(baseMap, 250, 0), null);
+
+  // Reject 45-deg FULL_WALL & unknown reserved pad districtId
+  const badMap: MapDefinition = {
+    ...baseMap,
+    blocks: [
+      {
+        ...baseMap.blocks[0],
+        rotationY: Math.PI / 4 as MapColliderBlock['rotationY'],
+      },
+    ],
+    reservedMegaBuildings: [
+      {
+        ...baseMap.reservedMegaBuildings![0],
+        districtId: 'nonexistent',
+      },
+    ],
+  };
+  const badRes = validateMap(badMap);
+  assert.equal(badRes.valid, false);
+  assert.ok(badRes.errors.some((e) => e.includes('axis-aligned')));
+  assert.ok(badRes.errors.some((e) => e.includes('nonexistent')));
 });

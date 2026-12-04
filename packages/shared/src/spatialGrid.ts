@@ -1,4 +1,4 @@
-import { rayIntersectAABB, type AABB2D, type BulletRayHit } from './geometry.js';
+import { pointInBox, rayIntersectBox, type AABB2D, type BulletRayHit } from './geometry.js';
 
 export interface SpatialGridBounds {
   width: number;
@@ -167,7 +167,7 @@ export class SpatialRaycastGrid {
         this.visitStamp[idx] = stamp;
 
         const aabb = this.items[idx];
-        const dist = rayIntersectAABB(ox, oz, dx, dz, bestDist, aabb);
+        const dist = rayIntersectBox(ox, oz, dx, dz, bestDist, aabb);
         if (dist !== null && dist < bestDist) {
           bestDist = dist;
           bestHit = {
@@ -213,7 +213,7 @@ export class SpatialRaycastGrid {
       const bucket = this.cells[row * this.cols + col];
       for (let i = 0; i < bucket.length; i++) {
         const aabb = this.items[bucket[i]];
-        if (x1 >= aabb.minX && x1 <= aabb.maxX && z1 >= aabb.minZ && z1 <= aabb.maxZ) {
+        if (pointInBox(x1, z1, aabb)) {
           return false;
         }
       }
@@ -262,7 +262,7 @@ export class SpatialRaycastGrid {
         if (this.visitStamp[idx] === stamp) continue;
         this.visitStamp[idx] = stamp;
 
-        const hit = rayIntersectAABB(x1, z1, dx, dz, dist, this.items[idx]);
+        const hit = rayIntersectBox(x1, z1, dx, dz, dist, this.items[idx]);
         if (hit !== null && hit < stopDist) {
           return false;
         }

@@ -2,9 +2,11 @@ import {
   NEURAL_OS_CHIPS,
   SUBDERMALS,
   WEAPONS,
+  findDistrictAt,
   type ClientActionPacket,
   type ContainerSyncPacket,
   type InventorySyncPacket,
+  type MapDefinition,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 import { RaidModals } from './RaidModals.js';
@@ -20,6 +22,7 @@ export class HUD {
 
   private telemetryEl!: HTMLElement;
   private timerEl!: HTMLElement;
+  private districtPillEl!: HTMLElement;
   private beaconEl!: HTMLElement;
   private toastEl!: HTMLElement;
   private creditsEl!: HTMLElement;
@@ -73,6 +76,8 @@ export class HUD {
   private prevPadOffscreen = false;
   private prevPadLeft = '';
   private prevPadTop = '';
+  private activeMap: MapDefinition | null = null;
+  private prevDistrictKey = '';
   private prevLootPrompt: string | null = null;
 
   public get inventoryOpen(): boolean {
@@ -117,6 +122,7 @@ export class HUD {
         <div class="hud-top-left" id="ne-telemetry">FPS: -- | TICK: --</div>
         <div class="hud-top-center">
           <div class="sector-timer" id="ne-timer">15:00</div>
+          <div class="district-pill hidden" id="ne-district-pill"></div>
           <div class="beacon-alert hidden" id="ne-beacon-alert">EXTRACTION BEACON ACTIVE</div>
           <div class="raid-toast hidden" id="ne-raid-toast"></div>
         </div>
@@ -165,6 +171,7 @@ export class HUD {
 
     this.telemetryEl = this.root.querySelector('#ne-telemetry')!;
     this.timerEl = this.root.querySelector('#ne-timer')!;
+    this.districtPillEl = this.root.querySelector('#ne-district-pill')!;
     this.beaconEl = this.root.querySelector('#ne-beacon-alert')!;
     this.toastEl = this.root.querySelector('#ne-raid-toast')!;
     this.creditsEl = this.root.querySelector('#ne-credits')!;
@@ -197,6 +204,15 @@ export class HUD {
       this.postRaidEl.classList.add('hidden');
       this.onReturnToLobby();
     });
+  }
+
+  public setMap(map: MapDefinition | null): void {
+    this.activeMap = map;
+    this.prevDistrictKey = '';
+    if (!map?.districts || map.districts.length === 0) {
+      this.districtPillEl.classList.add('hidden');
+      this.districtPillEl.textContent = '';
+    }
   }
 
   public showRaidHud(): void {
@@ -266,6 +282,19 @@ export class HUD {
     if (timerTxt !== this.prevTimer) {
       this.prevTimer = timerTxt;
       this.timerEl.textContent = timerTxt;
+    }
+
+    const dist = this.activeMap ? findDistrictAt(this.activeMap, snap.self.x, snap.self.z) : null;
+    const distKey = dist ? `${dist.id}:${dist.dangerTier}` : '';
+    if (distKey !== this.prevDistrictKey) {
+      this.prevDistrictKey = distKey;
+      if (dist) {
+        this.districtPillEl.className = `district-pill tier-${dist.dangerTier}`;
+        this.districtPillEl.textContent = `${dist.name} • T${dist.dangerTier}`;
+      } else {
+        this.districtPillEl.className = 'district-pill hidden';
+        this.districtPillEl.textContent = '';
+      }
     }
 
     const anyBeacon = snap.extractionZones.some((z) => z.beaconActive);
