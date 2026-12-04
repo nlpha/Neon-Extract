@@ -245,6 +245,48 @@ export function isItemValidForSlot(itemId: string, targetSlot: LoadoutSlotKey): 
   return def.slot === (targetSlot as CyberwareSlotKey);
 }
 
+export function createEmptyLoadout(): EquippedLoadout {
+  return {
+    weapons: [null, null],
+    implants: {
+      optics: null,
+      subdermal: null,
+      neural: null,
+      legs: null,
+      arms: null,
+    },
+  };
+}
+
+export function isLoadoutEmpty(loadout: EquippedLoadout): boolean {
+  if (loadout.weapons[0] || loadout.weapons[1]) return false;
+  return Object.values(loadout.implants).every((imp) => imp === null);
+}
+
+export function getLoadoutSlot(
+  loadout: EquippedLoadout,
+  slot: LoadoutSlotKey
+): InventoryItemInstance | null {
+  if (slot === 'weapon0') return loadout.weapons[0];
+  if (slot === 'weapon1') return loadout.weapons[1];
+  return loadout.implants[slot as CyberwareSlotKey];
+}
+
+export function setLoadoutSlot(
+  loadout: EquippedLoadout,
+  slot: LoadoutSlotKey,
+  item: InventoryItemInstance | null
+): void {
+  if (slot === 'weapon0') loadout.weapons[0] = item;
+  else if (slot === 'weapon1') loadout.weapons[1] = item;
+  else loadout.implants[slot as CyberwareSlotKey] = item;
+}
+
+export function stripGridPlacement(item: InventoryItemInstance): InventoryItemInstance {
+  const { gridX: _gx, gridY: _gy, rotated: _rot, ...rest } = item;
+  return rest;
+}
+
 export function getItemSellValue(item: InventoryItemInstance): number {
   if (item.starterBound) return 0;
   const def = ITEM_CATALOG[item.itemId];

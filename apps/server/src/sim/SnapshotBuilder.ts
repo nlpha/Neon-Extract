@@ -1,0 +1,204 @@
+import {
+  SERVER_CULL_FOV_DEG,
+  SERVER_CULL_RANGE_M,
+  SERVER_PROXIMITY_BUBBLE_M,
+  getScaledWeaponStats,
+  hasEntityLOS,
+  isAngleWithinFov,
+  type CombatEventPacket,
+  type EntitySnapshot,
+  type ExtractionZoneState,
+  type ServerSnapshotPacket,
+  type SoundEventPacket,
+  type StatusEffect,
+} from '@neon-extract/shared';
+import type { PlayerSession, SimState } from './SimTypes.js';
+
+const CULL_RANGE_SQ = SERVER_CULL_RANGE_M * SERVER_CULL_RANGE_M;
+const PROX_BUBBLE_SQ = SERVER_PROXIMITY_BUBBLE_M * SERVER_PROXIMITY_BUBBLE_M;
+
+export function isEntityWithinPaddedCull(
+  sim: SimState,
+  p: PlayerSession,
+  ex: number,
+  ez: number
+): boolean {
+  const dx = ex - p.x;
+  const dz = ez - p.z;
+  const distSq = dx * dx + dz * dz;
+  if (distSq > CULL_RANGE_SQ) return false;
+
+  if (distSq > PROX_BUBBLE_SQ) {
+    const hasWide = p.loadout.implants.optics?.itemId === 'wide_angle_lens';
+    const cullFovDeg = SERVER_CULL_FOV_DEG + (hasWide ? 25 : 0);
+    const halfCullFov = ((cullFovDeg * Math.PI) / 180) / 2;
+    if (!isAngleWithinFov(p.x, p.z, p.aimYaw, halfCullFov, ex, ez)) {
+      return false;
+    }
+  }
+
+  return hasEntityLOS(p.x, p.z, ex, ez, 0.55, sim.navGrid.fullWallAABBs);
+}
+
+export function buildPlayerSnapshot(
+  sim: SimState,
+  p: PlayerSession,
+  globalCombatEvents: CombatEventPacket[],
+  globalSoundEvents: SoundEventPacket[],
+  extractionStates: ExtractionZoneState[],
+  sectorTimeRemainingSec: number
+): ServerSnapshotPacket {
+  const visibleEntities: EntitySnapshot[] = [];
+
+  for (const other of sim.players.values()) {
+    if (!other.alive || other.id === p.id) continue;
+    if (!isEntityWithinPaddedCull(sim, p, other.x, other.z)) continue;
+    const statuses: StatusEffect[] = [];
+    if (other.spawnProtectMs > 0) statuses.push('SPAWN_PROTECT');
+    if (other.sandevistanMs > 0) statuses.push('SANDEVISTAN');
+    visibleEntities.push({
+      id: other.id,
+      kind: 'PLAYER',
+      x: other.x,
+      z: other.z,
+      vx: other.vx,
+      vz: other.vz,
+      yaw: other.aimYaw,
+      hp: other.hp,
+      maxHp: other.maxHp,
+      shield: other.shield,
+      maxShield: other.maxShield,
+      activeWeaponId: other.weaponRuntimes[other.activeWeaponSlot].itemId,
+      channelType: other.channelType,
+      statusEffects: statuses,
+      osActive: other.osActiveMs > 0,
+      stealthAlpha: 1.0,
+    });
+  }
+
+  for (const d of sim.drones.values()) {
+    if (!d.alive) continue;
+    if (!isEntityWithinPaddedCull(sim, p, d.x, d.z)) continue;
+    visibleEntities.push({
+      id: d.id,
+      kind: 'AI_DRONE',
+      x: d.x,
+      z: d.z,
+      vx: d.vx,
+      vz: d.vz,
+      yaw: d.yaw,
+      hp: d.hp,
+      maxHp: d.maxHp,
+      shield: d.shield,
+      maxShield: d.maxShield,
+    });
+  }
+
+  for (const loot of sim.loots.values()) {
+    if (!isEntityWithinPaddedCull(sim, p, loot.x, loot.z)) continue;
+    visibleEntities.push({
+      id: loot.id,
+      kind: 'LOOT',
+      x: loot.x,
+      z: loot.z,
+      yaw: 0,
+      itemId: loot.item?.itemId ?? 'cred_stick',
+    });
+  }
+
+  for (const cont of sim.containers.values()) {
+    if (!isEntityWithinPaddedCull(sim, p, cont.x, cont.z)) continue;
+    visibleEntities.push({
+      id: cont.id,
+      kind: 'LOOT_CONTAINER',
+      x: cont.x,
+      z: cont.z,
+      yaw: 0,
+      itemId: cont.kind,
+    });
+  }
+
+  const combatEvents: CombatEventPacket[] = [...p.pendingCombatEvents];
+  p.pendingCombatEvents.length = 0;
+
+  for (const ev of globalCombatEvents) {
+    const nearOrigin = Math.hypot(ev.fromX - p.x, ev.fromZ - p.z) <= SERVER_CULL_RANGE_M;
+    const nearEnd =
+      ev.toX !== undefined &&
+      ev.toZ !== undefined &&
+      Math.hypot(ev.toX - p.x, ev.toZ - p.z) <= SERVER_CULL_RANGE_M;
+    if (nearOrigin || nearEnd) {
+      combatEvents.push(ev);
+    }
+  }
+
+  const soundEvents: SoundEventPacket[] = [];
+  for (const sev of globalSoundEvents) {
+    const d = Math.hypot(sev.x - p.x, sev.z - p.z);
+    let radius = 24;
+    if (sev.type === 'FOOTSTEP') radius = 14;
+    else if (sev.type === 'RELOAD') radius = 12;
+    else if (sev.type === 'OS_PULSE') radius = 22;
+    else if (sev.type === 'GUNSHOT') radius = 42;
+    else if (sev.type === 'EXTRACT_BEACON' || sev.type === 'VAULT_RESTOCK') radius = Infinity;
+    if (d <= radius) {
+      soundEvents.push(sev);
+    }
+  }
+
+  const serverTime = sim.getServerTime();
+  const intelPings = p.pendingIntelPings.filter((ip) => ip.expiresAtServerTime > serverTime);
+  p.pendingIntelPings = intelPings;
+
+  const selfStatuses: StatusEffect[] = [];
+  if (p.spawnProtectMs > 0) selfStatuses.push('SPAWN_PROTECT');
+  if (p.sandevistanMs > 0) selfStatuses.push('SANDEVISTAN');
+
+  const activeRuntime = p.weaponRuntimes[p.activeWeaponSlot];
+  const weaponStats = activeRuntime.itemId
+    ? getScaledWeaponStats(activeRuntime.itemId, activeRuntime.tier)
+    : null;
+  const baseMult = weaponStats ? weaponStats.def.moveSpeedMult : 1.05;
+  const moveSpeedMultiplier = baseMult * (p.sandevistanMs > 0 ? 1.35 : 1.0);
+
+  const channelProgress =
+    p.channelType === 'NONE' || p.channelTotalMs <= 0
+      ? 0
+      : Math.max(0, Math.min(1, 1 - p.channelRemainingMs / p.channelTotalMs));
+
+  return {
+    type: 'SNAPSHOT',
+    tick: sim.getTick(),
+    serverTime,
+    lastProcessedInputSeq: p.lastProcessedInputSeq,
+    sectorTimeRemainingSec,
+    self: {
+      x: p.x,
+      z: p.z,
+      vx: p.vx,
+      vz: p.vz,
+      moveSpeedMultiplier,
+      dashRemainingMs: p.dashRemainingMs,
+      hp: p.hp,
+      shield: p.shield,
+      ammoInMag: activeRuntime.ammo,
+      maxAmmoInMag: activeRuntime.maxAmmo,
+      activeWeaponSlot: p.activeWeaponSlot,
+      reloading: p.reloading,
+      osCooldownMs: p.osCooldownMs,
+      legsCooldownMs: p.legsCooldownMs,
+      channelType: p.channelType,
+      channelProgress,
+      extractProgress: p.extractProgress,
+      extractContested: p.extractContested,
+      extractThreatAngles: p.extractThreatAngles,
+      credits: p.credits,
+      statusEffects: selfStatuses,
+    },
+    visibleEntities,
+    combatEvents,
+    soundEvents,
+    intelPings,
+    extractionZones: extractionStates,
+  };
+}

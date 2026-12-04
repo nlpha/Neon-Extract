@@ -27,6 +27,8 @@ export class LobbyUI {
   private marketRotatesAt = 0;
   private activeTab: StashTab = 'WEAPON';
   private errorMsg = '';
+  private isDeploying = false;
+  private marketRefreshing = false;
 
   constructor(
     container: HTMLElement,
@@ -209,9 +211,15 @@ export class LobbyUI {
     });
 
     this.root.querySelector('#ne-deploy-btn')!.addEventListener('click', () => {
+      if (this.isDeploying) return;
+      this.isDeploying = true;
       const input = this.root.querySelector('#ne-callsign') as HTMLInputElement;
       void this.runAction(async () => {
-        await this.onDeploy(input.value || 'Runner-09');
+        try {
+          await this.onDeploy(input.value || 'Runner-09');
+        } finally {
+          this.isDeploying = false;
+        }
       });
     });
 
@@ -251,7 +259,6 @@ export class LobbyUI {
       this.errorMsg = err instanceof Error ? err.message : String(err);
     }
     this.renderProfile();
-    this.renderMarket();
   }
 
   private renderProfile(): void {
@@ -396,6 +403,21 @@ export class LobbyUI {
     const m = Math.floor(remSec / 60);
     const s = remSec % 60;
     el.textContent = `Rotates ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+
+    if (remSec <= 0 && !this.marketRefreshing) {
+      this.marketRefreshing = true;
+      void this.api
+        .getMarket()
+        .then((market) => {
+          this.marketStock = market.stock;
+          this.marketRotatesAt = market.rotatesAtUnixMs;
+          this.renderMarket();
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.marketRefreshing = false;
+        });
+    }
   }
 
   private renderMarket(): void {

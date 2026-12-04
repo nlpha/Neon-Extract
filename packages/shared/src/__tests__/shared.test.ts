@@ -9,15 +9,21 @@ import {
   canPlaceInGrid,
   castBulletRay,
   computeFalloffDamage,
+  createEmptyLoadout,
   createStarterKit,
   getBlockAABB,
   getItemSellValue,
+  getLoadoutSlot,
   getScaledWeaponStats,
   hasLineOfSight,
   insertIntoGridBackpack,
   isItemValidForSlot,
+  isLoadoutEmpty,
   isWeaponItem,
   moveItemInGrid,
+  normalizeAngle,
+  setLoadoutSlot,
+  stripGridPlacement,
   validateMap,
   type InventoryItemInstance,
   type MapDefinition,
@@ -165,4 +171,120 @@ test('6x5 Tarkov grid inventory supports multi-cell placement, rotation, overlap
   );
   const med = bp.find((i) => i.itemId === 'med_stim')!;
   assert.equal(med.quantity, 3);
+});
+
+test('normalizeAngle runs in O(1) and handles extreme or non-finite inputs', () => {
+  assert.equal(normalizeAngle(0), 0);
+  assert.ok(Math.abs(normalizeAngle(Math.PI) - Math.PI) < 1e-12);
+  assert.ok(Math.abs(normalizeAngle(-Math.PI) - Math.PI) < 1e-12);
+  assert.ok(Math.abs(normalizeAngle(3 * Math.PI) - Math.PI) < 1e-12);
+
+  const largePos = normalizeAngle(1e9);
+  const largeNeg = normalizeAngle(-1e9);
+  assert.ok(largePos > -Math.PI && largePos <= Math.PI);
+  assert.ok(largeNeg > -Math.PI && largeNeg <= Math.PI);
+
+  assert.equal(normalizeAngle(Number.NaN), 0);
+  assert.equal(normalizeAngle(Number.POSITIVE_INFINITY), 0);
+  assert.equal(normalizeAngle(Number.NEGATIVE_INFINITY), 0);
+});
+
+test('insertIntoGridBackpack is atomic on failure (no partial consumable stack mutation)', () => {
+  const bp: InventoryItemInstance[] = [];
+  // Fill 6x5 grid with 7x 2x2 subdermal_plating (28 cells) + 1x 1x1 med_stim (qty 2) + 1x 1x1 shield_cell
+  // Layout: 3 cols of 2x2 in rows 0..3 -> wait: 6 cols = 3 * 2x2 across, 2 rows of 2x2 = 6 items (rows 0..3, cols 0..5 = 24 cells)
+  // Row 4 (6 cells): fill cols 0..4 with 1x1 items and col 5 with med_stim (qty 2)
+  for (let gy = 0; gy < 4; gy += 2) {
+    for (let gx = 0; gx < 6; gx += 2) {
+      assert.equal(
+        insertIntoGridBackpack(
+          bp,
+          BACKPACK_GRID_COLS,
+          BACKPACK_GRID_ROWS,
+          {
+            instanceId: `sub_${gx}_${gy}`,
+            itemId: 'subdermal_plating',
+            tier: 1,
+            quantity: 1,
+            starterBound: false,
+          },
+          { gridX: gx, gridY: gy, rotated: false }
+        ),
+        true
+      );
+    }
+  }
+  for (let gx = 0; gx < 5; gx++) {
+    assert.equal(
+      insertIntoGridBackpack(
+        bp,
+        BACKPACK_GRID_COLS,
+        BACKPACK_GRID_ROWS,
+        {
+          instanceId: `sc_${gx}`,
+          itemId: 'shield_cell',
+          tier: 1,
+          quantity: 3,
+          starterBound: false,
+        },
+        { gridX: gx, gridY: 4, rotated: false }
+      ),
+      true
+    );
+  }
+  assert.equal(
+    insertIntoGridBackpack(
+      bp,
+      BACKPACK_GRID_COLS,
+      BACKPACK_GRID_ROWS,
+      {
+        instanceId: 'med_existing',
+        itemId: 'med_stim',
+        tier: 1,
+        quantity: 2,
+        starterBound: false,
+      },
+      { gridX: 5, gridY: 4, rotated: false }
+    ),
+    true
+  );
+
+  // Attempt to insert 3 med_stims: 1 fits into existing stack, 2 would need a new cell (grid is full!)
+  const inserted = insertIntoGridBackpack(bp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, {
+    instanceId: 'med_incoming',
+    itemId: 'med_stim',
+    tier: 1,
+    quantity: 3,
+    starterBound: false,
+  });
+  assert.equal(inserted, false);
+  const existing = bp.find((i) => i.instanceId === 'med_existing')!;
+  assert.equal(existing.quantity, 2, 'Existing stack must remain untouched on failed insert');
+  assert.equal(moveItemInGrid(bp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, 'med_existing', 1.5, 4, false), false);
+});
+
+test('shared loadout helpers work consistently', () => {
+  const loadout = createEmptyLoadout();
+  assert.equal(isLoadoutEmpty(loadout), true);
+
+  const gun: InventoryItemInstance = {
+    instanceId: 'g_test',
+    itemId: 'vx9_smg',
+    tier: 2,
+    quantity: 1,
+    starterBound: false,
+    gridX: 1,
+    gridY: 2,
+    rotated: true,
+  };
+  const stripped = stripGridPlacement(gun);
+  assert.equal(stripped.gridX, undefined);
+  assert.equal(stripped.gridY, undefined);
+  assert.equal(stripped.rotated, undefined);
+
+  setLoadoutSlot(loadout, 'weapon0', stripped);
+  assert.equal(isLoadoutEmpty(loadout), false);
+  assert.equal(getLoadoutSlot(loadout, 'weapon0')?.instanceId, 'g_test');
+  setLoadoutSlot(loadout, 'weapon0', null);
+  assert.equal(isLoadoutEmpty(loadout), true);
 });

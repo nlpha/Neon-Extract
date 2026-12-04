@@ -2,6 +2,7 @@ import { decode, encode } from '@msgpack/msgpack';
 import {
   CLIENT_INTERP_BUFFER_MS,
   SIM_TICK_MS,
+  normalizeAngle,
   type ClientActionPacket,
   type ClientInputPacket,
   type ClientPacket,
@@ -33,7 +34,10 @@ export class NetClient {
   public rttMs = 0;
 
   private snapshotBuffer: Array<{ receivedPerfMs: number; snapshot: ServerSnapshotPacket }> = [];
+  private readonly interpMapA = new Map<string, EntitySnapshot>();
   private serverTimeOffsetMs = 0;
+  private pendingJoinResolve: (() => void) | null = null;
+  private pendingJoinReject: ((err: Error) => void) | null = null;
 
   public onJoinAck?: (ack: ServerJoinAckPacket) => void;
   public onSnapshot?: (snap: ServerSnapshotPacket) => void;
@@ -62,35 +66,70 @@ export class NetClient {
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
 
-      ws.onopen = () => {
-        this.send({ type: 'JOIN', raidTicket });
+      let settled = false;
+      this.pendingJoinResolve = () => {
+        if (settled) return;
+        settled = true;
+        this.pendingJoinResolve = null;
+        this.pendingJoinReject = null;
         resolve();
       };
+      this.pendingJoinReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        this.pendingJoinResolve = null;
+        this.pendingJoinReject = null;
+        reject(err);
+      };
 
-      ws.onerror = () => reject(new Error('WebSocket connection failed'));
+      ws.onopen = () => {
+        this.send({ type: 'JOIN', raidTicket });
+      };
+
+      ws.onerror = () => {
+        this.pendingJoinReject?.(new Error('WebSocket connection failed'));
+      };
 
       ws.onmessage = (msg) => {
         const pkt = decode(new Uint8Array(msg.data as ArrayBuffer)) as ServerPacket;
         this.handleServerPacket(pkt);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         this.selfEntityId = null;
+        if (!settled) {
+          this.pendingJoinReject?.(
+            new Error(ev.reason || `Raid join rejected (code ${ev.code})`)
+          );
+          return;
+        }
         this.onDisconnect?.();
       };
     });
   }
 
   public close(): void {
+    if (this.pendingJoinReject) {
+      this.pendingJoinReject(new Error('Connection closed'));
+    }
     if (this.ws) {
       this.ws.onclose = null;
+      this.ws.onerror = null;
       this.ws.close();
       this.ws = null;
     }
     this.selfEntityId = null;
     this.latestSnapshot = null;
     this.snapshotBuffer = [];
+    this.interpMapA.clear();
     this.seq = 0;
+    this.latched.firingHeld = false;
+    this.latched.firingLatched = false;
+    this.latched.reloadingLatched = false;
+    this.latched.useOSLatched = false;
+    this.latched.useLegsLatched = false;
+    this.latched.cancelLatched = false;
+    this.latched.activeWeaponSlot = 0;
   }
 
   private send(packet: ClientPacket): void {
@@ -103,6 +142,7 @@ export class NetClient {
     if (pkt.type === 'JOIN_ACK') {
       this.selfEntityId = pkt.selfEntityId;
       this.serverTimeOffsetMs = pkt.serverTime - performance.now();
+      this.pendingJoinResolve?.();
       this.onJoinAck?.(pkt);
       return;
     }
@@ -140,7 +180,7 @@ export class NetClient {
 
   public sendInput(moveX: number, moveZ: number, aimYaw: number): number {
     this.seq++;
-    const renderedTick = this.getInterpolatedEntities().renderedTick;
+    const renderedTick = this.getRenderedTick();
     const pkt: ClientInputPacket = {
       type: 'INPUT',
       seq: this.seq,
@@ -168,6 +208,32 @@ export class NetClient {
 
   public sendAction(pkt: ClientActionPacket): void {
     this.send(pkt);
+  }
+
+  public getRenderedTick(): number {
+    const len = this.snapshotBuffer.length;
+    if (len === 0) return 0;
+    if (len === 1) return this.snapshotBuffer[0].snapshot.tick;
+
+    const renderTime = performance.now() - CLIENT_INTERP_BUFFER_MS;
+    const first = this.snapshotBuffer[0];
+    const last = this.snapshotBuffer[len - 1];
+    if (renderTime <= first.receivedPerfMs) return first.snapshot.tick;
+    if (renderTime >= last.receivedPerfMs) {
+      const extraTicks = Math.min(2, (renderTime - last.receivedPerfMs) / SIM_TICK_MS);
+      return last.snapshot.tick + extraTicks;
+    }
+
+    for (let i = 0; i < len - 1; i++) {
+      const a = this.snapshotBuffer[i];
+      const b = this.snapshotBuffer[i + 1];
+      if (a.receivedPerfMs <= renderTime && b.receivedPerfMs >= renderTime) {
+        const span = Math.max(1, b.receivedPerfMs - a.receivedPerfMs);
+        const t = Math.max(0, Math.min(1, (renderTime - a.receivedPerfMs) / span));
+        return a.snapshot.tick + (b.snapshot.tick - a.snapshot.tick) * t;
+      }
+    }
+    return last.snapshot.tick;
   }
 
   public getInterpolatedEntities(): { entities: EntitySnapshot[]; renderedTick: number } {
@@ -210,20 +276,18 @@ export class NetClient {
     const t = Math.max(0, Math.min(1, (renderTime - a.receivedPerfMs) / span));
     const renderedTick = a.snapshot.tick + (b.snapshot.tick - a.snapshot.tick) * t;
 
-    const mapA = new Map<string, EntitySnapshot>();
+    this.interpMapA.clear();
     for (const e of a.snapshot.visibleEntities) {
-      mapA.set(e.id, e);
+      this.interpMapA.set(e.id, e);
     }
 
     const out: EntitySnapshot[] = [];
     for (const eb of b.snapshot.visibleEntities) {
-      const ea = mapA.get(eb.id);
+      const ea = this.interpMapA.get(eb.id);
       if (!ea || eb.kind === 'LOOT' || eb.kind === 'LOOT_CONTAINER') {
         out.push(eb);
       } else {
-        let dyaw = eb.yaw - ea.yaw;
-        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+        const dyaw = normalizeAngle(eb.yaw - ea.yaw);
         out.push({
           ...eb,
           x: ea.x + (eb.x - ea.x) * t,

@@ -1,13 +1,13 @@
 :root {
-  --bg-dark: #060911;
-  --panel-bg: rgba(9, 14, 24, 0.88);
-  --cyan: #00f0ff;
-  --magenta: #ff2a85;
-  --amber: #ff9d00;
-  --red: #ff3355;
-  --green: #00ff9d;
-  --text: #e6f2ff;
-  --muted: #7a8ba6;
+  --bg-dark: #0c0f14;
+  --panel-bg: rgba(12, 15, 20, 0.90);
+  --cyan: #38bdf8;
+  --magenta: #ff2e4c;
+  --amber: #ff9633;
+  --red: #ff2e4c;
+  --green: #38bdf8;
+  --text: #d2dae2;
+  --muted: #636f7d;
 }
 
 * {
@@ -41,7 +41,7 @@ canvas {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at center, rgba(8, 14, 28, 0.78), rgba(4, 7, 14, 0.94));
+  background: radial-gradient(circle at center, rgba(12, 15, 20, 0.62), rgba(12, 15, 20, 0.88));
   z-index: 30;
   padding: 16px;
 }
@@ -106,9 +106,7 @@ canvas {
   font-size: 26px;
   letter-spacing: 3px;
   font-weight: 800;
-  background: linear-gradient(90deg, var(--cyan), var(--magenta));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--text);
 }
 
 .subtitle {

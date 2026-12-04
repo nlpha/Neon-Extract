@@ -142,6 +142,14 @@ export class PredictionEngine {
     const ackSeq = snapshot.lastProcessedInputSeq;
     this.pendingInputs = this.pendingInputs.filter((p) => p.seq > ackSeq);
 
+    if (
+      this.pendingInputs.length === 0 &&
+      Math.abs(snapshot.self.x - this.currPos.x) < 1e-5 &&
+      Math.abs(snapshot.self.z - this.currPos.z) < 1e-5
+    ) {
+      return;
+    }
+
     // Rewind local collider to authoritative server position, replay unacked inputs
     this.playerBody.setTranslation({ x: snapshot.self.x, y: snapshot.self.z }, true);
     this.world.step();
@@ -177,5 +185,10 @@ export class PredictionEngine {
       x: this.prevPos.x + (this.currPos.x - this.prevPos.x) * alpha + this.visualOffsetX,
       z: this.prevPos.z + (this.currPos.z - this.prevPos.z) * alpha + this.visualOffsetZ,
     };
+  }
+
+  public dispose(): void {
+    this.world.removeCharacterController(this.charController);
+    this.world.free();
   }
 }

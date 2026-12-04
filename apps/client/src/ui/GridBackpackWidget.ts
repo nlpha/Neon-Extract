@@ -255,6 +255,7 @@ export class GridBackpackWidget {
       const gy = item.gridY ?? 0;
 
       const el = document.createElement('div');
+      el.dataset.instId = item.instanceId;
       el.className = `tarkov-item tier-${item.tier}${
         item.instanceId === this.selectedInstanceId ? ' selected' : ''
       }`;
@@ -277,7 +278,9 @@ export class GridBackpackWidget {
         e.stopPropagation();
         this.selectedInstanceId =
           this.selectedInstanceId === item.instanceId ? null : item.instanceId;
-        this.renderItems();
+        this.itemsLayerEl.querySelectorAll<HTMLElement>('[data-inst-id]').forEach((node) => {
+          node.classList.toggle('selected', node.dataset.instId === this.selectedInstanceId);
+        });
         this.renderInspector();
       });
 

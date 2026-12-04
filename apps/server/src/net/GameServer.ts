@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { decode, encode } from '@msgpack/msgpack';
 import {
+  LATE_JOIN_LOCK_SEC,
   PING_INTERVAL_MS,
   SIM_TICK_HZ,
   SIM_TICK_MS,
@@ -19,6 +20,19 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { signGuestToken, verifyGuestToken } from '../api/AuthToken.js';
 import { DbClientError, DbWorkerClient } from '../db/DbWorkerClient.js';
 import { InstanceManager } from '../sim/InstanceManager.js';
+
+const MAX_HTTP_BODY_BYTES = 64 * 1024;
+const MAX_WS_PAYLOAD_BYTES = 64 * 1024;
+const TICKET_TTL_MS = 60_000;
+
+class HttpError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
 
 interface TicketInfo {
   mode: 'NEW_SPAWN' | 'RECONNECT';
@@ -47,6 +61,7 @@ export class GameServer {
   public readonly wss: WebSocketServer;
 
   private tickets = new Map<string, TicketInfo>();
+  private deployingGuests = new Set<string>();
   private clientsByWs = new Map<WebSocket, ConnectedClient>();
   private clientsByPlayerId = new Map<string, ConnectedClient>();
   private clientsByGuestId = new Map<string, ConnectedClient>();
@@ -63,7 +78,11 @@ export class GameServer {
     this.httpServer = http.createServer((req, res) => {
       void this.handleHttp(req, res);
     });
-    this.wss = new WebSocketServer({ server: this.httpServer, path: '/ws' });
+    this.wss = new WebSocketServer({
+      server: this.httpServer,
+      path: '/ws',
+      maxPayload: MAX_WS_PAYLOAD_BYTES,
+    });
     this.wss.on('connection', (ws) => this.handleWsConnection(ws));
   }
 
@@ -105,6 +124,7 @@ export class GameServer {
 
     await new Promise<void>((resolve) => this.wss.close(() => resolve()));
     await new Promise<void>((resolve) => this.httpServer.close(() => resolve()));
+    this.instances.dispose();
     await this.db.close();
   }
 
@@ -165,10 +185,12 @@ export class GameServer {
                   overflowCount: res.overflowCount,
                 });
               }
-              this.cleanupPlayerMapping(ext.playerId, ext.guestId);
             })
             .catch((err) => {
               console.error('[NEON EXTRACT] Failed commitExtract:', err);
+            })
+            .finally(() => {
+              this.cleanupPlayerMapping(ext.playerId, ext.guestId);
             });
         }
 
@@ -213,6 +235,25 @@ export class GameServer {
           client.ws.send(encoded);
         }
       }
+
+      // Expire unclaimed raid tickets and refund committed NEW_SPAWN gear
+      const ticketCutoff = now - TICKET_TTL_MS;
+      for (const [ticketId, ticket] of this.tickets) {
+        if (ticket.createdAt >= ticketCutoff) continue;
+        this.tickets.delete(ticketId);
+        if (
+          ticket.mode === 'NEW_SPAWN' &&
+          ticket.loadout &&
+          ticket.backpack &&
+          !this.instances.findPlayerByGuestId(ticket.guestId)
+        ) {
+          void this.db
+            .refundDeploy(ticket.guestId, ticket.loadout, ticket.backpack)
+            .catch((err) => {
+              console.error('[NEON EXTRACT] Failed refundDeploy on ticket expiry:', err);
+            });
+        }
+      }
     }, PING_INTERVAL_MS);
   }
 
@@ -233,12 +274,28 @@ export class GameServer {
   }
 
   private async readJsonBody<T = Record<string, unknown>>(req: http.IncomingMessage): Promise<T> {
-    let body = '';
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
     for await (const chunk of req) {
-      body += chunk;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_HTTP_BODY_BYTES) {
+        throw new HttpError(413, 'Request body too large');
+      }
+      chunks.push(buf);
     }
+    const body = Buffer.concat(chunks).toString('utf-8');
     if (!body.trim()) return {} as T;
-    return JSON.parse(body) as T;
+    try {
+      const parsed = JSON.parse(body);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new HttpError(400, 'Invalid JSON object body');
+      }
+      return parsed as T;
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'Invalid JSON body');
+    }
   }
 
   private sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
@@ -461,34 +518,70 @@ export class GameServer {
           return;
         }
 
-        const prepared = await this.db.prepareDeploy(guestId);
-        const targetInstance = await this.instances.getDeployableInstance();
-        const raidTicket = crypto.randomUUID();
-        const playerId = `proxy_${crypto.randomUUID().slice(0, 8)}`;
+        if (this.deployingGuests.has(guestId)) {
+          this.sendJson(res, 409, { error: 'Deploy already in progress', code: 'DEPLOY_IN_FLIGHT' });
+          return;
+        }
+        this.deployingGuests.add(guestId);
+        try {
+          // Reuse any unclaimed NEW_SPAWN ticket so double-deploy never forfeits committed gear
+          for (const [oldTicketId, existingTicket] of this.tickets) {
+            if (existingTicket.guestId === guestId && existingTicket.mode === 'NEW_SPAWN') {
+              const prevSim = this.instances.getById(existingTicket.instanceId);
+              const targetInstance =
+                prevSim && !prevSim.expired && prevSim.sectorTimeRemainingSec > LATE_JOIN_LOCK_SEC
+                  ? prevSim
+                  : await this.instances.getDeployableInstance();
+              this.tickets.delete(oldTicketId);
+              const raidTicket = crypto.randomUUID();
+              this.tickets.set(raidTicket, {
+                ...existingTicket,
+                instanceId: targetInstance.instanceId,
+                callsign,
+                createdAt: Date.now(),
+              });
+              this.sendJson(res, 200, {
+                wsUrl: `${proto}://${host}/ws`,
+                raidTicket,
+                instanceId: targetInstance.instanceId,
+              });
+              return;
+            }
+          }
 
-        this.tickets.set(raidTicket, {
-          mode: 'NEW_SPAWN',
-          instanceId: targetInstance.instanceId,
-          playerId,
-          guestId,
-          callsign,
-          loadout: prepared.loadout,
-          backpack: prepared.backpack,
-          createdAt: Date.now(),
-        });
+          const prepared = await this.db.prepareDeploy(guestId);
+          const targetInstance = await this.instances.getDeployableInstance();
+          const raidTicket = crypto.randomUUID();
+          const playerId = `proxy_${crypto.randomUUID().slice(0, 8)}`;
 
-        this.sendJson(res, 200, {
-          wsUrl: `${proto}://${host}/ws`,
-          raidTicket,
-          instanceId: targetInstance.instanceId,
-        });
-        return;
+          this.tickets.set(raidTicket, {
+            mode: 'NEW_SPAWN',
+            instanceId: targetInstance.instanceId,
+            playerId,
+            guestId,
+            callsign,
+            loadout: prepared.loadout,
+            backpack: prepared.backpack,
+            createdAt: Date.now(),
+          });
+
+          this.sendJson(res, 200, {
+            wsUrl: `${proto}://${host}/ws`,
+            raidTicket,
+            instanceId: targetInstance.instanceId,
+          });
+          return;
+        } finally {
+          this.deployingGuests.delete(guestId);
+        }
       }
 
       this.sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
       if (err instanceof DbClientError) {
         this.sendJson(res, err.status, { error: err.message, code: err.code });
+      } else if (err instanceof HttpError) {
+        this.sendJson(res, err.status, { error: err.message });
       } else {
         this.sendJson(res, 500, {
           error: err instanceof Error ? err.message : 'Internal server error',
@@ -515,92 +608,110 @@ export class GameServer {
           : Array.isArray(data)
             ? Buffer.concat(data)
             : Buffer.from(data);
-        pkt = decode(buf) as ClientPacket;
+        const decoded = decode(buf);
+        if (
+          !decoded ||
+          typeof decoded !== 'object' ||
+          typeof (decoded as { type?: unknown }).type !== 'string'
+        ) {
+          return;
+        }
+        pkt = decoded as ClientPacket;
       } catch {
         return;
       }
 
-      if (pkt.type === 'JOIN') {
-        const ticket = this.tickets.get(pkt.raidTicket);
-        if (!ticket) {
-          ws.close(4001, 'Invalid raidTicket');
-          return;
-        }
-        this.tickets.delete(pkt.raidTicket);
-
-        const sim = this.instances.getById(ticket.instanceId);
-        if (!sim) {
-          ws.close(4003, 'Instance unavailable');
-          return;
-        }
-
-        // Kick any existing WS mapped to this guestId
-        const prior = this.clientsByGuestId.get(ticket.guestId);
-        if (prior && prior.ws !== ws) {
-          prior.playerId = null;
-          prior.guestId = null;
-          if (prior.ws.readyState === WebSocket.OPEN) {
-            prior.ws.close(4002, 'Duplicate session');
+      try {
+        if (pkt.type === 'JOIN') {
+          if (typeof pkt.raidTicket !== 'string') {
+            ws.close(4001, 'Invalid raidTicket');
+            return;
           }
-        }
+          const ticket = this.tickets.get(pkt.raidTicket);
+          if (!ticket) {
+            ws.close(4001, 'Invalid raidTicket');
+            return;
+          }
+          this.tickets.delete(pkt.raidTicket);
 
-        let session;
-        if (ticket.mode === 'RECONNECT') {
-          session = sim.resumePlayerSession(ticket.playerId);
-        } else if (ticket.loadout && ticket.backpack) {
-          session = sim.addPlayer(
-            ticket.playerId,
-            ticket.guestId,
-            ticket.callsign,
-            ticket.loadout,
-            ticket.backpack
-          );
-        }
+          const sim = this.instances.getById(ticket.instanceId);
+          if (!sim) {
+            ws.close(4003, 'Instance unavailable');
+            return;
+          }
 
-        if (!session) {
-          ws.close(4004, 'Player session expired');
+          // Kick any existing WS mapped to this guestId
+          const prior = this.clientsByGuestId.get(ticket.guestId);
+          if (prior && prior.ws !== ws) {
+            prior.playerId = null;
+            prior.guestId = null;
+            if (prior.ws.readyState === WebSocket.OPEN) {
+              prior.ws.close(4002, 'Duplicate session');
+            }
+          }
+
+          let session;
+          if (ticket.mode === 'RECONNECT') {
+            session = sim.resumePlayerSession(ticket.playerId);
+          } else if (ticket.loadout && ticket.backpack) {
+            session = sim.addPlayer(
+              ticket.playerId,
+              ticket.guestId,
+              ticket.callsign,
+              ticket.loadout,
+              ticket.backpack
+            );
+          }
+
+          if (!session) {
+            ws.close(4004, 'Player session expired');
+            return;
+          }
+
+          client.playerId = session.id;
+          client.guestId = ticket.guestId;
+          client.instanceId = sim.instanceId;
+          this.clientsByPlayerId.set(session.id, client);
+          this.clientsByGuestId.set(ticket.guestId, client);
+
+          const ack: ServerJoinAckPacket = {
+            type: 'JOIN_ACK',
+            selfEntityId: session.id,
+            instanceId: sim.instanceId,
+            mapId: this.map.id,
+            tickRateHz: SIM_TICK_HZ,
+            serverTime: Date.now(),
+          };
+          this.sendPacket(ws, ack);
+          this.sendPacket(ws, sim.getInventorySyncForPlayer(session));
           return;
         }
 
-        client.playerId = session.id;
-        client.guestId = ticket.guestId;
-        client.instanceId = sim.instanceId;
-        this.clientsByPlayerId.set(session.id, client);
-        this.clientsByGuestId.set(ticket.guestId, client);
+        if (!client.playerId || !client.instanceId) return;
+        const sim = this.instances.getById(client.instanceId);
+        if (!sim) return;
 
-        const ack: ServerJoinAckPacket = {
-          type: 'JOIN_ACK',
-          selfEntityId: session.id,
-          instanceId: sim.instanceId,
-          mapId: this.map.id,
-          tickRateHz: SIM_TICK_HZ,
-          serverTime: Date.now(),
-        };
-        this.sendPacket(ws, ack);
-        this.sendPacket(ws, sim.getInventorySyncForPlayer(session));
-        return;
-      }
-
-      if (!client.playerId || !client.instanceId) return;
-      const sim = this.instances.getById(client.instanceId);
-      if (!sim) return;
-
-      if (pkt.type === 'PONG') {
-        const sentAt = client.pendingPings.get(pkt.pingId);
-        if (sentAt !== undefined) {
-          client.pendingPings.delete(pkt.pingId);
-          sim.updatePlayerRtt(client.playerId, performance.now() - sentAt);
+        if (pkt.type === 'PONG') {
+          if (typeof pkt.pingId !== 'number') return;
+          const sentAt = client.pendingPings.get(pkt.pingId);
+          if (sentAt !== undefined) {
+            client.pendingPings.delete(pkt.pingId);
+            sim.updatePlayerRtt(client.playerId, performance.now() - sentAt);
+          }
+          return;
         }
-        return;
-      }
 
-      if (pkt.type === 'INPUT') {
-        sim.enqueueInput(client.playerId, pkt);
-        return;
-      }
+        if (pkt.type === 'INPUT') {
+          sim.enqueueInput(client.playerId, pkt);
+          return;
+        }
 
-      if (pkt.type === 'ACTION') {
-        sim.handleAction(client.playerId, pkt);
+        if (pkt.type === 'ACTION') {
+          if (typeof pkt.action !== 'string') return;
+          sim.handleAction(client.playerId, pkt);
+        }
+      } catch (err) {
+        console.error('[NEON EXTRACT] WS message error:', err);
       }
     });
 

@@ -64,6 +64,15 @@ export class DbWorkerClient {
       }
       this.pending.clear();
     });
+
+    this.worker.on('exit', (code) => {
+      if (this.pending.size === 0) return;
+      const err = new Error(`DB worker exited unexpectedly with code ${code}`);
+      for (const entry of this.pending.values()) {
+        entry.reject(err);
+      }
+      this.pending.clear();
+    });
   }
 
   private call<T>(op: string, payload: Record<string, unknown>): Promise<T> {
@@ -169,6 +178,14 @@ export class DbWorkerClient {
     backpack: Array<InventoryItemInstance | null>;
   }> {
     return this.call('PREPARE_DEPLOY', { guestId });
+  }
+
+  public refundDeploy(
+    guestId: string,
+    loadout: EquippedLoadout,
+    backpack: Array<InventoryItemInstance | null>
+  ): Promise<PlayerProfileDTO> {
+    return this.call('REFUND_DEPLOY', { guestId, loadout, backpack });
   }
 
   public commitExtract(

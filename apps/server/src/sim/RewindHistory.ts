@@ -16,10 +16,17 @@ export interface RewindTickFrame {
 
 export class RewindHistory {
   private readonly maxFrames: number;
-  private frames: RewindTickFrame[] = [];
+  private readonly frames: Array<RewindTickFrame | undefined>;
+  private head = 0;
+  private count = 0;
 
   constructor(maxFrames = 30) {
-    this.maxFrames = maxFrames;
+    this.maxFrames = Math.max(1, maxFrames);
+    this.frames = new Array<RewindTickFrame | undefined>(this.maxFrames);
+  }
+
+  private getFrame(offset: number): RewindTickFrame {
+    return this.frames[(this.head + offset) % this.maxFrames]!;
   }
 
   public record(tick: number, serverTime: number, entities: RewindEntityState[]): void {
@@ -27,9 +34,13 @@ export class RewindHistory {
     for (const e of entities) {
       map.set(e.id, { ...e });
     }
-    this.frames.push({ tick, serverTime, entities: map });
-    if (this.frames.length > this.maxFrames) {
-      this.frames.shift();
+    const frame: RewindTickFrame = { tick, serverTime, entities: map };
+    if (this.count < this.maxFrames) {
+      this.frames[(this.head + this.count) % this.maxFrames] = frame;
+      this.count++;
+    } else {
+      this.frames[this.head] = frame;
+      this.head = (this.head + 1) % this.maxFrames;
     }
   }
 
@@ -37,13 +48,13 @@ export class RewindHistory {
    * Samples interpolated entity hitboxes at an arbitrary float tick.
    */
   public sampleAtTick(targetFloatTick: number): Map<string, RewindEntityState> {
-    if (this.frames.length === 0) return new Map();
+    if (this.count === 0) return new Map();
 
-    const first = this.frames[0];
-    const last = this.frames[this.frames.length - 1];
+    const first = this.getFrame(0);
+    const last = this.getFrame(this.count - 1);
 
+    if (!Number.isFinite(targetFloatTick) || targetFloatTick >= last.tick) return last.entities;
     if (targetFloatTick <= first.tick) return first.entities;
-    if (targetFloatTick >= last.tick) return last.entities;
 
     const lowerTick = Math.floor(targetFloatTick);
     const upperTick = Math.ceil(targetFloatTick);
@@ -52,9 +63,10 @@ export class RewindHistory {
     let lowerFrame = first;
     let upperFrame = last;
 
-    for (let i = 0; i < this.frames.length; i++) {
-      if (this.frames[i].tick === lowerTick) lowerFrame = this.frames[i];
-      if (this.frames[i].tick === upperTick) upperFrame = this.frames[i];
+    for (let i = 0; i < this.count; i++) {
+      const f = this.getFrame(i);
+      if (f.tick === lowerTick) lowerFrame = f;
+      if (f.tick === upperTick) upperFrame = f;
     }
 
     if (lowerFrame === upperFrame || alpha <= 1e-4) {
