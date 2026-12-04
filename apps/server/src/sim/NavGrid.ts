@@ -1,6 +1,6 @@
 import {
+  SpatialRaycastGrid,
   getBlockAABB,
-  hasLineOfSight,
   rasterizeNavGrid,
   worldToGrid,
   gridToWorld,
@@ -23,7 +23,11 @@ const DIRS: ReadonlyArray<readonly [number, number, number]> = [
 export class NavGrid {
   public readonly map: MapDefinition;
   public readonly fullWallAABBs: AABB2D[];
+  public readonly losAABBs: AABB2D[];
   public readonly allSolidAABBs: AABB2D[];
+  public readonly fullWallGrid: SpatialRaycastGrid;
+  public readonly losGrid: SpatialRaycastGrid;
+  public readonly solidGrid: SpatialRaycastGrid;
   public readonly walkableGrid: RasterizedGrid;
 
   private readonly gScore: Float32Array;
@@ -39,6 +43,7 @@ export class NavGrid {
   constructor(map: MapDefinition) {
     this.map = map;
     this.fullWallAABBs = [];
+    this.losAABBs = [];
     this.allSolidAABBs = [];
 
     for (const block of map.blocks) {
@@ -47,8 +52,15 @@ export class NavGrid {
       this.allSolidAABBs.push(aabb);
       if (block.coverType === 'FULL_WALL') {
         this.fullWallAABBs.push(aabb);
+        this.losAABBs.push(aabb);
+      } else if (block.coverType === 'MID_COVER') {
+        this.losAABBs.push(aabb);
       }
     }
+
+    this.fullWallGrid = new SpatialRaycastGrid(this.fullWallAABBs, map.bounds, 8);
+    this.losGrid = new SpatialRaycastGrid(this.losAABBs, map.bounds, 8);
+    this.solidGrid = new SpatialRaycastGrid(this.allSolidAABBs, map.bounds, 8);
 
     this.walkableGrid = rasterizeNavGrid(map, 0.55, true);
     const total = this.walkableGrid.cols * this.walkableGrid.rows;
@@ -117,7 +129,7 @@ export class NavGrid {
   }
 
   public hasWallLOS(x1: number, z1: number, x2: number, z2: number): boolean {
-    return hasLineOfSight(x1, z1, x2, z2, this.fullWallAABBs);
+    return this.losGrid.hasLineOfSight(x1, z1, x2, z2);
   }
 
   public isWalkableWorld(x: number, z: number): boolean {
@@ -175,12 +187,13 @@ export class NavGrid {
 
     const goalCol = goalIdx % g.cols;
     const goalRow = (goalIdx - goalCol) / g.cols;
+    const octileK = Math.SQRT2 - 2;
 
-    const heuristic = (idx: number): number => {
-      const c = idx % g.cols;
-      const r = (idx - c) / g.cols;
-      return Math.hypot(goalCol - c, goalRow - r);
-    };
+    const startCol = startIdx % g.cols;
+    const startRow = (startIdx - startCol) / g.cols;
+    const sdx = Math.abs(goalCol - startCol);
+    const sdy = Math.abs(goalRow - startRow);
+    const startH = sdx + sdy + octileK * (sdx < sdy ? sdx : sdy);
 
     seenVersion[startIdx] = sid;
     gScore[startIdx] = 0;
@@ -188,14 +201,13 @@ export class NavGrid {
     closed[startIdx] = 0;
 
     this.heapSize = 0;
-    const startH = heuristic(startIdx);
     this.heapPush(startIdx, startH);
 
     let bestNodeIdx = startIdx;
     let bestH = startH;
 
     let iterations = 0;
-    const maxIterations = 2500;
+    const maxIterations = 1500;
 
     while (this.heapSize > 0 && iterations++ < maxIterations) {
       const currentIdx = this.heapPopIdx();
@@ -206,14 +218,15 @@ export class NavGrid {
       if (seenVersion[currentIdx] === sid && closed[currentIdx] === 1) continue;
       closed[currentIdx] = 1;
 
-      const curH = heuristic(currentIdx);
+      const col = currentIdx % g.cols;
+      const row = (currentIdx - col) / g.cols;
+      const cdx = Math.abs(goalCol - col);
+      const cdy = Math.abs(goalRow - row);
+      const curH = cdx + cdy + octileK * (cdx < cdy ? cdx : cdy);
       if (curH < bestH) {
         bestH = curH;
         bestNodeIdx = currentIdx;
       }
-
-      const col = currentIdx % g.cols;
-      const row = (currentIdx - col) / g.cols;
 
       for (let d = 0; d < DIRS.length; d++) {
         const dc = DIRS[d][0];
@@ -242,7 +255,10 @@ export class NavGrid {
           closed[nIdx] = 0;
           cameFrom[nIdx] = currentIdx;
           gScore[nIdx] = tentativeG;
-          this.heapPush(nIdx, tentativeG + heuristic(nIdx));
+          const ndx = Math.abs(goalCol - nc);
+          const ndy = Math.abs(goalRow - nr);
+          const nH = ndx + ndy + octileK * (ndx < ndy ? ndx : ndy);
+          this.heapPush(nIdx, tentativeG + nH);
         }
       }
     }

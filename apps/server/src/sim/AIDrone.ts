@@ -220,7 +220,7 @@ export class AIDrone {
       }
 
       this.repathTimerSec -= dtSec;
-      if (this.repathTimerSec <= 0 || this.path.length === 0) {
+      if (this.repathTimerSec <= 0) {
         this.path = navGrid.findPath(this.x, this.z, goal.x, goal.z);
         this.repathTimerSec = 0.75;
       }
@@ -232,6 +232,7 @@ export class AIDrone {
         const dist = Math.hypot(dx, dz);
         if (dist < 0.8) {
           this.path.shift();
+          if (this.path.length === 0) this.repathTimerSec = 0;
         } else {
           this.yaw = dirToYaw(dx, dz);
           const step = Math.min(dist, speed * 0.78 * dtSec);

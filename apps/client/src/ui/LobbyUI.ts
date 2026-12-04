@@ -18,6 +18,7 @@ export class LobbyUI {
   private readonly root: HTMLElement;
   private readonly api: ApiClient;
   private readonly onDeploy: (callsign: string) => Promise<void>;
+  private readonly onOpenShowcase?: () => void;
 
   private overlayEl!: HTMLElement;
   private dollWidget!: EquipmentDollWidget;
@@ -33,7 +34,8 @@ export class LobbyUI {
   constructor(
     container: HTMLElement,
     api: ApiClient,
-    onDeploy: (callsign: string) => Promise<void>
+    onDeploy: (callsign: string) => Promise<void>,
+    onOpenShowcase?: () => void
   ) {
     const wrapper = document.createElement('div');
     wrapper.id = 'ne-lobby-root';
@@ -41,6 +43,7 @@ export class LobbyUI {
     this.root = wrapper;
     this.api = api;
     this.onDeploy = onDeploy;
+    this.onOpenShowcase = onOpenShowcase;
     this.buildShell();
   }
 
@@ -59,6 +62,7 @@ export class LobbyUI {
                 <div style="font-size:10px; color:var(--muted);">CREDITS</div>
                 <div class="credits-val" id="ne-hub-credits">0 Cr</div>
               </div>
+              <button type="button" class="btn-small" id="ne-showcase-btn" style="padding:8px 12px;">ASSET SHOWCASE</button>
               <button type="button" class="btn-primary" id="ne-deploy-btn">DEPLOY</button>
             </div>
           </div>
@@ -208,6 +212,10 @@ export class LobbyUI {
         this.profile = res.profile;
         this.errorMsg = res.creditsAdded > 0 ? `Sold valuables for +${res.creditsAdded} Cr.` : '';
       });
+    });
+
+    this.root.querySelector('#ne-showcase-btn')!.addEventListener('click', () => {
+      this.onOpenShowcase?.();
     });
 
     this.root.querySelector('#ne-deploy-btn')!.addEventListener('click', () => {

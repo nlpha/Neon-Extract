@@ -6,7 +6,6 @@ import {
   PLAYER_RADIUS_M,
   SIM_TICK_MS,
   WEAPON_MUZZLE_OFFSET_M,
-  castBulletRay,
   computeFalloffDamage,
   isAngleWithinFov,
   rayIntersectCircle,
@@ -264,13 +263,12 @@ export function resolvePlayerShot(
   const baseDx = Math.cos(shooter.aimYaw);
   const baseDz = Math.sin(shooter.aimYaw);
 
-  const muzzleBlock = castBulletRay(
+  const muzzleBlock = sim.navGrid.solidGrid.castBulletRay(
     shooter.x,
     shooter.z,
     baseDx,
     baseDz,
-    WEAPON_MUZZLE_OFFSET_M,
-    sim.navGrid.allSolidAABBs
+    WEAPON_MUZZLE_OFFSET_M
   );
   const startX = muzzleBlock
     ? muzzleBlock.x - baseDx * 0.05
@@ -293,7 +291,7 @@ export function resolvePlayerShot(
     const dx = Math.cos(yaw);
     const dz = Math.sin(yaw);
 
-    const coverHit = castBulletRay(startX, startZ, dx, dz, maxRange, sim.navGrid.allSolidAABBs);
+    const coverHit = sim.navGrid.solidGrid.castBulletRay(startX, startZ, dx, dz, maxRange);
     let bestDist = coverHit ? coverHit.dist : maxRange;
     let hitTarget: RewindEntityState | null = null;
 
@@ -354,19 +352,18 @@ export function resolveDroneShot(
   const dx = Math.cos(yaw);
   const dz = Math.sin(yaw);
   const muzzleOffset = 0.45;
-  const muzzleBlock = castBulletRay(
+  const muzzleBlock = sim.navGrid.solidGrid.castBulletRay(
     drone.x,
     drone.z,
     dx,
     dz,
-    muzzleOffset,
-    sim.navGrid.allSolidAABBs
+    muzzleOffset
   );
   const startX = muzzleBlock ? muzzleBlock.x - dx * 0.05 : drone.x + dx * muzzleOffset;
   const startZ = muzzleBlock ? muzzleBlock.z - dz * 0.05 : drone.z + dz * muzzleOffset;
   const maxRange = effRangeM * FALLOFF_MAX_MULTIPLIER;
 
-  const coverHit = castBulletRay(startX, startZ, dx, dz, maxRange, sim.navGrid.allSolidAABBs);
+  const coverHit = sim.navGrid.solidGrid.castBulletRay(startX, startZ, dx, dz, maxRange);
   let bestDist = coverHit ? coverHit.dist : maxRange;
   let hitPlayer: PlayerSession | null = null;
 

@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import {
   DEFAULT_FOV_DEG,
   DEFAULT_FOV_RANGE_M,
+  SpatialRaycastGrid,
   angleDiff,
   getBlockAABB,
-  hasEntityLOS,
   isAngleWithinFov,
   normalizeAngle,
   type AABB2D,
@@ -29,7 +29,7 @@ interface Corner2D {
 
 /**
  * Exact CPU 2D Visibility Polygon rendered into a 384x384 offscreen CanvasTexture
- * centered on the player. Only FULL_WALL blocks cast FOV shadows (LOW_COVER does not).
+ * centered on the player. FULL_WALL and MID_COVER blocks cast FOV shadows; LOW_COVER does not.
  */
 export class VisibilitySystem {
   public readonly maskHalfSize = 38;
@@ -38,6 +38,7 @@ export class VisibilitySystem {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fullWallAABBs: AABB2D[] = [];
+  private readonly fullWallGrid: SpatialRaycastGrid;
   private readonly wallSegments: Segment2D[] = [];
   private readonly wallCorners: Corner2D[] = [];
 
@@ -74,7 +75,7 @@ export class VisibilitySystem {
     this.maskTexture.wrapT = THREE.ClampToEdgeWrapping;
 
     for (const block of map.blocks) {
-      if (block.coverType !== 'FULL_WALL') continue;
+      if (block.coverType !== 'FULL_WALL' && block.coverType !== 'MID_COVER') continue;
       const b = getBlockAABB(block);
       this.fullWallAABBs.push(b);
 
@@ -103,6 +104,8 @@ export class VisibilitySystem {
         { x: b.minX, z: b.maxZ }
       );
     }
+
+    this.fullWallGrid = new SpatialRaycastGrid(this.fullWallAABBs, map.bounds, 8);
   }
 
   private raycastWallsDist(
@@ -295,13 +298,12 @@ export class VisibilitySystem {
     ) {
       return false;
     }
-    return hasEntityLOS(
+    return this.fullWallGrid.hasEntityLOS(
       this.lastOriginX,
       this.lastOriginZ,
       wx,
       wz,
-      0.42,
-      this.fullWallAABBs
+      0.42
     );
   }
 

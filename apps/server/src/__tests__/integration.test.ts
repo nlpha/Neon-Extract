@@ -216,12 +216,12 @@ test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & 
     pA.spawnProtectMs = 0;
     pB.spawnProtectMs = 0;
 
-    pA.body.setTranslation({ x: 0, y: -35 }, true);
-    pA.x = 0;
-    pA.z = -35;
-    pB.body.setTranslation({ x: 0, y: -29 }, true);
-    pB.x = 0;
-    pB.z = -29;
+    pA.body.setTranslation({ x: 56, y: -46 }, true);
+    pA.x = 56;
+    pA.z = -46;
+    pB.body.setTranslation({ x: 56, y: -40 }, true);
+    pB.x = 56;
+    pB.z = -40;
     await sleep(120);
 
     const hpBeforeCover = pB.hp;
@@ -231,13 +231,13 @@ test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & 
     assert.equal(pB.hp, hpBeforeCover, 'LOW_COVER should block bullets');
     assert.equal(pB.shield, shieldBeforeCover, 'LOW_COVER should block shield damage');
 
-    // Open lane
-    pA.body.setTranslation({ x: -4, y: -25 }, true);
+    // Open lane in Central Plaza
+    pA.body.setTranslation({ x: -4, y: 0 }, true);
     pA.x = -4;
-    pA.z = -25;
-    pB.body.setTranslation({ x: 4, y: -25 }, true);
+    pA.z = 0;
+    pB.body.setTranslation({ x: 4, y: 0 }, true);
     pB.x = 4;
-    pB.z = -25;
+    pB.z = 0;
     clientA.combatEvents.length = 0;
     clientB.combatEvents.length = 0;
     await sleep(160);
@@ -259,21 +259,22 @@ test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & 
     assert.ok(pB.shield < 50 || pB.hp < 100, 'Client B should take shield/HP damage');
 
     // 4. Extraction Pad
-    pA.body.setTranslation({ x: 0, y: -4 }, true);
-    pA.x = 0;
-    pA.z = -4;
-    pB.body.setTranslation({ x: 1, y: -4 }, true);
-    pB.x = 1;
-    pB.z = -4;
+    const extractPad = map.zones.find((z) => z.type === 'EXTRACTION_PAD')!;
+    pA.body.setTranslation({ x: extractPad.x, y: extractPad.z }, true);
+    pA.x = extractPad.x;
+    pA.z = extractPad.z;
+    pB.body.setTranslation({ x: extractPad.x + 1, y: extractPad.z }, true);
+    pB.x = extractPad.x + 1;
+    pB.z = extractPad.z;
     await sleep(250);
 
     assert.equal(clientA.latestSnap.self.extractContested, true);
     assert.ok(clientA.latestSnap.self.extractThreatAngles.length >= 1);
 
     pB.extractProgress = 0.5;
-    pB.body.setTranslation({ x: 0, y: 6 }, true);
-    pB.x = 0;
-    pB.z = 6;
+    pB.body.setTranslation({ x: extractPad.x, y: extractPad.z + extractPad.radius + 4.5 }, true);
+    pB.x = extractPad.x;
+    pB.z = extractPad.z + extractPad.radius + 4.5;
     await sleep(1100);
 
     assert.ok(pB.extractProgress > 0.25 && pB.extractProgress < 0.5);
@@ -295,7 +296,7 @@ test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & 
       maxTickMs: number;
     };
     assert.equal(health.ok, true);
-    assert.ok(health.avgTickMs < 20, `avgTickMs=${health.avgTickMs} exceeded 20ms`);
+    assert.ok(health.avgTickMs < 5, `avgTickMs=${health.avgTickMs} exceeded 5ms Phase 4 budget`);
     assert.ok(health.maxTickMs < 20, `maxTickMs=${health.maxTickMs} exceeded 20ms`);
     assert.ok(clientB.pingsReceived >= 1);
   } finally {

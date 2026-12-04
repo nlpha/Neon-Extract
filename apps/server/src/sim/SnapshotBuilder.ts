@@ -3,7 +3,6 @@ import {
   SERVER_CULL_RANGE_M,
   SERVER_PROXIMITY_BUBBLE_M,
   getScaledWeaponStats,
-  hasEntityLOS,
   isAngleWithinFov,
   type CombatEventPacket,
   type EntitySnapshot,
@@ -37,7 +36,7 @@ export function isEntityWithinPaddedCull(
     }
   }
 
-  return hasEntityLOS(p.x, p.z, ex, ez, 0.55, sim.navGrid.fullWallAABBs);
+  return sim.navGrid.losGrid.hasEntityLOS(p.x, p.z, ex, ez, 0.55);
 }
 
 export function buildPlayerSnapshot(

@@ -372,10 +372,10 @@ test('Phase 2: Worker SQLite Stash, Overflow, Market, Vaults, Neural Cache, Deat
     sendAction(c1, { type: 'ACTION', action: 'TAKE_FROM_CONTAINER', fromSlot: 1 });
     await sleep(150);
 
-    // Move p1 to safe alcove behind b_pad_n so patrolling drones don't interrupt channel
-    p1.body.setTranslation({ x: 0, y: -24 }, true);
-    p1.x = 0;
-    p1.z = -24;
+    // Move p1 to safe alcove behind b_n_1 so patrolling drones don't interrupt channel
+    p1.body.setTranslation({ x: -16, y: -57 }, true);
+    p1.x = -16;
+    p1.z = -57;
     p1.hp = 60;
     await sleep(120);
 

@@ -1,8 +1,5 @@
 import type RAPIER from '@dimforge/rapier2d-compat';
 import {
-  AIRLOCK_CAMP_GRACE_SEC,
-  AIRLOCK_CAMP_RADIUS_M,
-  AIRLOCK_SPAWN_GRACE_SEC,
   DEFAULT_FOV_DEG,
   NEURAL_OS_CHIPS,
   SHIELD_REGEN_DELAY_SEC,
@@ -10,7 +7,6 @@ import {
   BASE_PLAYER_SPEED_MPS,
   clampMoveInput,
   getScaledWeaponStats,
-  hasEntityLOS,
   isAngleWithinFov,
   normalizeAngle,
   type CombatEventPacket,
@@ -56,7 +52,7 @@ export interface StepPlayersParams {
 
 export function stepPlayers({
   sim,
-  spawnZones,
+  spawnZones: _spawnZones,
   dtSec,
   dtMs,
   moveWithController,
@@ -185,7 +181,7 @@ export function stepPlayers({
           if (
             Math.hypot(other.x - p.x, other.z - p.z) <= chip.pulseRangeM &&
             isAngleWithinFov(p.x, p.z, p.aimYaw, halfFov, other.x, other.z) &&
-            hasEntityLOS(p.x, p.z, other.x, other.z, 0.55, sim.navGrid.fullWallAABBs)
+            sim.navGrid.losGrid.hasEntityLOS(p.x, p.z, other.x, other.z, 0.55)
           ) {
             p.pendingIntelPings.push({
               kind: 'ORACLE_OUTLINE',
@@ -201,7 +197,7 @@ export function stepPlayers({
           if (
             Math.hypot(d.x - p.x, d.z - p.z) <= chip.pulseRangeM &&
             isAngleWithinFov(p.x, p.z, p.aimYaw, halfFov, d.x, d.z) &&
-            hasEntityLOS(p.x, p.z, d.x, d.z, 0.55, sim.navGrid.fullWallAABBs)
+            sim.navGrid.losGrid.hasEntityLOS(p.x, p.z, d.x, d.z, 0.55)
           ) {
             p.pendingIntelPings.push({
               kind: 'ORACLE_OUTLINE',
@@ -265,24 +261,6 @@ export function stepPlayers({
       if (p.channelRemainingMs === 0) {
         completePlayerChannel(sim, p);
       }
-    }
-
-    // Anti-airlock camp turret
-    const timeSinceSpawnSec = (serverTime - p.spawnedAtServerTime) / 1000;
-    const nearAirlock = spawnZones.some(
-      (sz) => Math.hypot(p.x - sz.x, p.z - sz.z) <= AIRLOCK_CAMP_RADIUS_M
-    );
-    if (timeSinceSpawnSec > AIRLOCK_SPAWN_GRACE_SEC && nearAirlock) {
-      p.airlockCampMs += dtMs;
-      if (p.airlockCampMs > AIRLOCK_CAMP_GRACE_SEC * 1000) {
-        p.airlockTurretCooldownMs -= dtMs;
-        if (p.airlockTurretCooldownMs <= 0) {
-          p.airlockTurretCooldownMs = 800;
-          applyDamage(sim, 'airlock_turret', p.id, 15, p.x, p.z, diedPlayers);
-        }
-      }
-    } else {
-      p.airlockCampMs = 0;
     }
 
     if (!p.alive) continue;

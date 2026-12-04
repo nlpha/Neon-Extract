@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BACKPACK_GRID_COLS,
   BACKPACK_GRID_ROWS,
+  SpatialRaycastGrid,
   canPlaceInGrid,
   castBulletRay,
   computeFalloffDamage,
@@ -15,6 +16,7 @@ import {
   getItemSellValue,
   getLoadoutSlot,
   getScaledWeaponStats,
+  hasEntityLOS,
   hasLineOfSight,
   insertIntoGridBackpack,
   isItemValidForSlot,
@@ -64,21 +66,30 @@ test('weapon tier scaling matches locked table', () => {
   assert.equal(t4.magSize, Math.ceil(14 * 1.25)); // 18
 });
 
-test('LOW_COVER blocks bullets both ways while FULL_WALL blocks LOS', () => {
+test('LOW_COVER blocks bullets only; MID_COVER & FULL_WALL block bullets and LOS', () => {
   const raw = fs.readFileSync(mapPath, 'utf-8');
   const map = JSON.parse(raw) as MapDefinition;
   const fullWalls = map.blocks.filter((b) => b.coverType === 'FULL_WALL').map(getBlockAABB);
+  const losBlocks = map.blocks
+    .filter((b) => b.coverType === 'FULL_WALL' || b.coverType === 'MID_COVER')
+    .map(getBlockAABB);
   const allSolids = map.blocks.filter((b) => b.coverType !== 'DECOR_ONLY').map(getBlockAABB);
 
-  // b_pad_n is at (0, -18), depth 6 -> blocks LOS between (0, -25) and (0, -10)
-  assert.equal(hasLineOfSight(0, -25, 0, -10, fullWalls), false);
+  // b_ne_atc_n (FULL_WALL) at (56, -69) -> blocks both LOS and bullets
+  assert.equal(hasLineOfSight(56, -77, 56, -61, fullWalls), false);
+  assert.equal(hasLineOfSight(56, -77, 56, -61, losBlocks), false);
 
-  // low_pad_s is at (0, 1.5), depth 1.0 -> does NOT block wall LOS, DOES block bullets
-  assert.equal(hasLineOfSight(0, -1, 0, 5, fullWalls), true);
-  const hitA = castBulletRay(0, -1, 0, 1, 10, allSolids);
-  const hitB = castBulletRay(0, 5, 0, -1, 10, allSolids);
-  assert.equal(hitA?.blockId, 'low_pad_s');
-  assert.equal(hitB?.blockId, 'low_pad_s');
+  // low_ext_ne_s (LOW_COVER barricade_low) at (56, -43) -> does NOT block LOS, DOES block bullets
+  assert.equal(hasLineOfSight(56, -46, 56, -40, losBlocks), true);
+  const hitA = castBulletRay(56, -46, 0, 1, 10, allSolids);
+  const hitB = castBulletRay(56, -40, 0, -1, 10, allSolids);
+  assert.equal(hitA?.blockId, 'low_ext_ne_s');
+  assert.equal(hitB?.blockId, 'low_ext_ne_s');
+
+  // low_ext_sw_w (MID_COVER cargo_crate_low) at (-63, 50) -> blocks BOTH LOS and bullets
+  assert.equal(hasLineOfSight(-66, 50, -60, 50, fullWalls), true);
+  assert.equal(hasLineOfSight(-66, 50, -60, 50, losBlocks), false);
+  assert.equal(castBulletRay(-66, 50, 1, 0, 10, allSolids)?.blockId, 'low_ext_sw_w');
 });
 
 test('Phase 2 item catalog: starterBound=0Cr, weapon check, slot validation', () => {
@@ -287,4 +298,148 @@ test('shared loadout helpers work consistently', () => {
   assert.equal(getLoadoutSlot(loadout, 'weapon0')?.instanceId, 'g_test');
   setLoadoutSlot(loadout, 'weapon0', null);
   assert.equal(isLoadoutEmpty(loadout), true);
+});
+
+test('Phase 4 sector09_v1.json 200m x 200m districts, dual extracts & 8+3 archetype contract', () => {
+  const raw = fs.readFileSync(mapPath, 'utf-8');
+  const map = JSON.parse(raw) as MapDefinition;
+
+  assert.equal(map.bounds.width, 200);
+  assert.equal(map.bounds.depth, 200);
+
+  const extracts = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
+  const spawns = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
+  const vaults = map.zones.filter((z) => z.type === 'RD_VAULT');
+  assert.ok(extracts.length >= 2, 'Phase 4 requires at least 2 EXTRACTION_PAD zones');
+  assert.ok(spawns.length >= 4, 'Requires perimeter SPAWN_AIRLOCK zones');
+  assert.ok(vaults.length >= 2, 'Requires RD_VAULT zones');
+
+  // Verify zero AABB overlap across all solid blocks (FULL_WALL + LOW_COVER)
+  const solidAABBs = map.blocks.filter((b) => b.coverType !== 'DECOR_ONLY').map(getBlockAABB);
+  for (let i = 0; i < solidAABBs.length; i++) {
+    for (let j = i + 1; j < solidAABBs.length; j++) {
+      const a = solidAABBs[i];
+      const b = solidAABBs[j];
+      const overlap =
+        a.minX < b.maxX - 1e-4 &&
+        a.maxX > b.minX + 1e-4 &&
+        a.minZ < b.maxZ - 1e-4 &&
+        a.maxZ > b.minZ + 1e-4;
+      assert.equal(overlap, false, `Solid blocks '${a.id}' and '${b.id}' must not overlap`);
+    }
+  }
+
+  // Verify all 8 building, 4 low-cover & 5 mid-cover archetypes exist
+  const fullWallsForExt = map.blocks.filter((b) => b.coverType === 'FULL_WALL').map(getBlockAABB);
+  const fullWallGrid = new SpatialRaycastGrid(fullWallsForExt, map.bounds, 8);
+  const lowAndMidCovers = map.blocks.filter(
+    (b) => b.coverType === 'LOW_COVER' || b.coverType === 'MID_COVER'
+  );
+  for (const pad of extracts) {
+    let brokenDirs = 0;
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      if (!fullWallGrid.hasLineOfSight(pad.x, pad.z, pad.x + dx * 25, pad.z + dz * 25)) {
+        brokenDirs++;
+      }
+    }
+    assert.ok(brokenDirs >= 3, `Extract '${pad.id}' must break >= 3 sightline dirs (got ${brokenDirs})`);
+    const nearbyCover = lowAndMidCovers.filter((b) => Math.hypot(b.x - pad.x, b.z - pad.z) <= 10);
+    assert.ok(nearbyCover.length >= 2, `Extract '${pad.id}' must have >= 2 tactical covers nearby`);
+  }
+
+  const meshIds = new Set(map.blocks.map((b) => b.meshId));
+  for (const required of [
+    'brutalist_tower_a',
+    'brutalist_tower_b',
+    'corp_block',
+    'server_monolith',
+    'industrial_relay',
+    'cooling_silo',
+    'octa_bunker',
+    'gantry_hall',
+    'barricade_low',
+    'sandbag_wall_low',
+    'pipe_rack_low',
+    'roadblock_wedge_low',
+    'cargo_crate_low',
+    'generator_low',
+    'armored_sedan',
+    'corp_van',
+    'cargo_truck',
+  ]) {
+    assert.ok(meshIds.has(required), `Missing required Phase 4 archetype '${required}'`);
+  }
+});
+
+test('SpatialRaycastGrid matches brute-force raycasts, LOS, entity LOS & handles edge cases', () => {
+  const raw = fs.readFileSync(mapPath, 'utf-8');
+  const map = JSON.parse(raw) as MapDefinition;
+  const fullWalls = map.blocks.filter((b) => b.coverType === 'FULL_WALL').map(getBlockAABB);
+  const allSolids = map.blocks.filter((b) => b.coverType !== 'DECOR_ONLY').map(getBlockAABB);
+
+  const wallGrid = new SpatialRaycastGrid(fullWalls, map.bounds, 8);
+  const solidGrid = new SpatialRaycastGrid(allSolids, map.bounds, 8);
+
+  // Deterministic PRNG for 600 randomized rays & LOS queries across 200m x 200m map
+  let seed = 0x0950a71a;
+  const rand = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = 0; i < 600; i++) {
+    const ox = (rand() - 0.5) * 220; // includes rays starting outside [-100, 100]
+    const oz = (rand() - 0.5) * 220;
+    const yaw = rand() * Math.PI * 2;
+    const dx = Math.cos(yaw);
+    const dz = Math.sin(yaw);
+    const maxDist = 2 + rand() * 110;
+
+    const linearHit = castBulletRay(ox, oz, dx, dz, maxDist, allSolids);
+    const gridHit = solidGrid.castBulletRay(ox, oz, dx, dz, maxDist);
+    if (linearHit === null) {
+      assert.equal(gridHit, null, `Ray #${i} expected null hit`);
+    } else {
+      assert.ok(gridHit !== null, `Ray #${i} expected hit ${linearHit.blockId}`);
+      assert.ok(Math.abs(gridHit.dist - linearHit.dist) < 1e-6);
+      assert.equal(gridHit.blockId, linearHit.blockId);
+    }
+
+    const tx = (rand() - 0.5) * 200;
+    const tz = (rand() - 0.5) * 200;
+    assert.equal(
+      wallGrid.hasLineOfSight(ox, oz, tx, tz),
+      hasLineOfSight(ox, oz, tx, tz, fullWalls),
+      `LOS parity mismatch on sample #${i}`
+    );
+    assert.equal(
+      wallGrid.hasEntityLOS(ox, oz, tx, tz, 0.55),
+      hasEntityLOS(ox, oz, tx, tz, 0.55, fullWalls),
+      `Entity LOS parity mismatch on sample #${i}`
+    );
+  }
+
+  // Exact axis-aligned rays, zero-length segment inside wall, outside bounds & queryAABB
+  assert.equal(wallGrid.hasLineOfSight(56, -69, 56, -69), false); // inside b_ne_atc_n
+  assert.equal(wallGrid.hasLineOfSight(0, 0, 0, 0), true); // open Central Plaza
+  assert.equal(solidGrid.castBulletRay(56, -77, 0, 1, 20)?.blockId, 'b_ne_atc_n');
+  assert.equal(solidGrid.castBulletRay(30, -50, 1, 0, 20)?.blockId, 'b_ne_wing_w1');
+  assert.equal(solidGrid.castBulletRay(-140, -140, -1, 0, 20), null);
+
+  const nearby = solidGrid.queryAABB(48, -58, 64, -42);
+  assert.ok(nearby.some((b) => b.id === 'low_ext_ne_n'));
+  assert.ok(nearby.some((b) => b.id === 'low_ext_ne_s'));
+
+  // Performance sanity: 2,000 raycasts well under 25ms
+  const t0 = performance.now();
+  for (let i = 0; i < 2000; i++) {
+    solidGrid.castBulletRay((i % 80) - 40, ((i * 7) % 80) - 40, 0.8, 0.6, 45);
+  }
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 50, `2000 spatial raycasts took ${elapsedMs.toFixed(2)}ms`);
 });

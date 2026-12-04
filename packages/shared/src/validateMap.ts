@@ -117,11 +117,19 @@ export function validateMap(map: MapDefinition): MapValidationResult {
       errors.push(`FULL_WALL block '${block.id}' has visualHeight ${block.visualHeight} < 3.0m`);
     }
     if (
-      block.coverType === 'LOW_COVER' &&
-      (block.visualHeight < 1.4 || block.visualHeight > 1.6)
+      block.coverType === 'MID_COVER' &&
+      (block.visualHeight < 1.5 || block.visualHeight > 2.8)
     ) {
       errors.push(
-        `LOW_COVER block '${block.id}' has visualHeight ${block.visualHeight} outside [1.4, 1.6]`
+        `MID_COVER block '${block.id}' has visualHeight ${block.visualHeight} outside [1.5, 2.8]`
+      );
+    }
+    if (
+      block.coverType === 'LOW_COVER' &&
+      (block.visualHeight < 0.85 || block.visualHeight > 1.35)
+    ) {
+      errors.push(
+        `LOW_COVER block '${block.id}' has visualHeight ${block.visualHeight} outside [0.85, 1.35]`
       );
     }
 

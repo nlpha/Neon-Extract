@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
+  SpatialRaycastGrid,
   WEAPON_MUZZLE_OFFSET_M,
-  castBulletRay,
   getBlockAABB,
   type AABB2D,
   type MapDefinition,
@@ -15,7 +15,7 @@ import { AIM_PLANE_Y } from './CameraController.js';
  */
 export class AimIndicator {
   public readonly group = new THREE.Group();
-  private readonly solidAABBs: AABB2D[] = [];
+  private readonly solidGrid: SpatialRaycastGrid;
 
   private readonly clearLine: THREE.Mesh;
   private readonly blockedLine: THREE.Mesh;
@@ -23,11 +23,13 @@ export class AimIndicator {
   private readonly obstructX: THREE.Group;
 
   constructor(map: MapDefinition) {
+    const solidAABBs: AABB2D[] = [];
     for (const b of map.blocks) {
       if (b.coverType !== 'DECOR_ONLY') {
-        this.solidAABBs.push(getBlockAABB(b));
+        solidAABBs.push(getBlockAABB(b));
       }
     }
+    this.solidGrid = new SpatialRaycastGrid(solidAABBs, map.bounds, 8);
 
     const clearGeo = new THREE.PlaneGeometry(1, 0.04);
     clearGeo.rotateX(-Math.PI / 2);
@@ -112,18 +114,17 @@ export class AimIndicator {
     const playerToCursorDist = Math.hypot(cursorX - playerX, cursorZ - playerZ);
     const rayDist = Math.max(0, playerToCursorDist - WEAPON_MUZZLE_OFFSET_M);
 
-    const muzzleBlocked = castBulletRay(
+    const muzzleBlocked = this.solidGrid.castBulletRay(
       playerX,
       playerZ,
       dx,
       dz,
-      WEAPON_MUZZLE_OFFSET_M,
-      this.solidAABBs
+      WEAPON_MUZZLE_OFFSET_M
     );
     const hit =
       muzzleBlocked ??
       (rayDist > 1e-4
-        ? castBulletRay(muzzleX, muzzleZ, dx, dz, rayDist, this.solidAABBs)
+        ? this.solidGrid.castBulletRay(muzzleX, muzzleZ, dx, dz, rayDist)
         : null);
 
     const y = AIM_PLANE_Y;

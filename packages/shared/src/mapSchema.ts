@@ -1,4 +1,4 @@
-export type CoverType = 'FULL_WALL' | 'LOW_COVER' | 'DECOR_ONLY';
+export type CoverType = 'FULL_WALL' | 'MID_COVER' | 'LOW_COVER' | 'DECOR_ONLY';
 
 /** Locked to axis-aligned rotations in v1.0 to keep AABB overlap & nav-grid rasterization exact. */
 export type AxisRotationY = 0 | 1.5707963267948966; // 0 or Math.PI / 2
@@ -10,9 +10,9 @@ export interface MapColliderBlock {
   z: number; // Center Z on y=0 plane
   width: number; // X extent (before rotation)
   depth: number; // Z extent (before rotation)
-  visualHeight: number; // >= 3.0m for FULL_WALL; 1.4m-1.6m for LOW_COVER
+  visualHeight: number; // >= 3.0m FULL_WALL; 1.5-2.8m MID_COVER; 0.85-1.35m LOW_COVER
   rotationY: AxisRotationY; // Axis-aligned in v1.0
-  coverType: CoverType; // FULL_WALL blocks FOV + bullets; LOW_COVER blocks bullets both ways
+  coverType: CoverType; // FULL_WALL blocks FOV+bullets+cutaway; MID_COVER blocks FOV+bullets; LOW_COVER blocks bullets only
 }
 
 export interface MapZone {

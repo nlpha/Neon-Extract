@@ -797,3 +797,1030 @@ export function createDustWispTexture(): THREE.CanvasTexture {
 
   return finalizeSmoothAtmosphereTexture(canvas);
 }
+
+/**
+ * 64x64 NearestFilter corrugated freight-container steel ribs (#4e5a68 base, #323b46 grooves, #6a7888 crests).
+ */
+export function createCorrugatedMetalTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09c04411);
+
+  ctx.fillStyle = '#4e5a68';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let x = 0; x < size; x += 4) {
+    ctx.fillStyle = '#323b46';
+    ctx.fillRect(x, 4, 1, size - 8);
+    ctx.fillStyle = '#6a7888';
+    ctx.fillRect(x + 2, 4, 1, size - 8);
+  }
+
+  // Horizontal steel framing bands
+  ctx.fillStyle = '#3c4653';
+  ctx.fillRect(0, 0, size, 4);
+  ctx.fillRect(0, size - 4, size, 4);
+
+  for (let i = 0; i < 160; i++) {
+    const px = Math.floor(rng() * size);
+    const py = Math.floor(rng() * size);
+    ctx.fillStyle = rng() < 0.5 ? '#434f5d' : '#5e6c7c';
+    ctx.fillRect(px, py, 1, 1);
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter bump map aligned to createCorrugatedMetalTexture().
+ */
+export function createCorrugatedMetalBumpMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let x = 0; x < size; x += 4) {
+    ctx.fillStyle = '#242424';
+    ctx.fillRect(x, 4, 1, size - 8);
+    ctx.fillStyle = '#d4d4d4';
+    ctx.fillRect(x + 2, 4, 1, size - 8);
+  }
+
+  ctx.fillStyle = '#a8a8a8';
+  ctx.fillRect(0, 0, size, 4);
+  ctx.fillRect(0, size - 4, size, 4);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter roughness map aligned to createCorrugatedMetalTexture().
+ */
+export function createCorrugatedMetalRoughnessMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#c8c8c8';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let x = 0; x < size; x += 4) {
+    ctx.fillStyle = '#efefef';
+    ctx.fillRect(x, 4, 1, size - 8);
+    ctx.fillStyle = '#9a9a9a';
+    ctx.fillRect(x + 2, 4, 1, size - 8);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter armored industrial server/louver cabinet (#3b4554 chassis, #1c222b vents, #7b8a99 frame).
+ */
+export function createServerRackTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#3b4554';
+  ctx.fillRect(0, 0, size, size);
+
+  // Titanium perimeter frame & center mullion
+  ctx.fillStyle = '#7b8a99';
+  ctx.fillRect(0, 0, size, 3);
+  ctx.fillRect(0, size - 3, size, 3);
+  ctx.fillRect(0, 0, 3, size);
+  ctx.fillRect(size - 3, 0, 3, size);
+  ctx.fillRect(31, 3, 2, size - 6);
+
+  // Louvered intake slots
+  ctx.fillStyle = '#1c222b';
+  for (let y = 7; y < size - 7; y += 5) {
+    ctx.fillRect(6, y, 22, 3);
+    ctx.fillRect(36, y, 22, 3);
+  }
+
+  // Subtle non-blooming diagnostic LED pixels (#38bdf8 / #ff9633)
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(7, 8, 2, 1);
+  ctx.fillRect(7, 18, 2, 1);
+  ctx.fillStyle = '#ff9633';
+  ctx.fillRect(37, 13, 2, 1);
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter bump map aligned to createServerRackTexture().
+ */
+export function createServerRackBumpMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#888888';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#d0d0d0';
+  ctx.fillRect(0, 0, size, 3);
+  ctx.fillRect(0, size - 3, size, 3);
+  ctx.fillRect(0, 0, 3, size);
+  ctx.fillRect(size - 3, 0, 3, size);
+  ctx.fillRect(31, 3, 2, size - 6);
+
+  ctx.fillStyle = '#161616';
+  for (let y = 7; y < size - 7; y += 5) {
+    ctx.fillRect(6, y, 22, 3);
+    ctx.fillRect(36, y, 22, 3);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter roughness map aligned to createServerRackTexture().
+ */
+export function createServerRackRoughnessMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#c4c4c4';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#888888';
+  ctx.fillRect(0, 0, size, 3);
+  ctx.fillRect(0, size - 3, size, 3);
+  ctx.fillRect(0, 0, 3, size);
+  ctx.fillRect(size - 3, 0, 3, size);
+
+  ctx.fillStyle = '#f0f0f0';
+  for (let y = 7; y < size - 7; y += 5) {
+    ctx.fillRect(6, y, 22, 3);
+    ctx.fillRect(36, y, 22, 3);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter dark brutalist tar/gravel roof slab (#3b4450) for recessed rooftops.
+ */
+export function createRoofDeckTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09400f09);
+
+  ctx.fillStyle = '#3b4450';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rng();
+      if (r < 0.35) {
+        ctx.fillStyle = r < 0.17 ? '#323a45' : '#444e5c';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#29303a';
+  for (let i = 0; i < size; i += 16) {
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x64 transparent bone-steel (#d2dae2) industrial "09" facade stencil decal.
+ */
+export function createWallStencil09Texture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(210, 218, 226, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  ctx.fillStyle = 'rgba(210, 218, 226, 0.72)';
+  ctx.font = 'bold 34px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('09', 42, 34);
+
+  ctx.fillStyle = 'rgba(154, 169, 184, 0.65)';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText('SEC-09', 94, 24);
+  ctx.fillStyle = 'rgba(255, 150, 51, 0.65)';
+  ctx.fillRect(76, 36, 36, 4);
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x256 muted concrete foundation pad decal for Phase 4.5 reserved mega-building footprints.
+ */
+export function createReservedPadTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0945b1d0);
+
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.fillStyle = 'rgba(46, 54, 65, 0.52)';
+  ctx.fillRect(6, 6, size - 12, size - 12);
+
+  for (let i = 0; i < 480; i++) {
+    const px = 8 + Math.floor(rng() * (size - 16));
+    const py = 8 + Math.floor(rng() * (size - 16));
+    ctx.fillStyle = rng() < 0.5 ? 'rgba(66, 77, 92, 0.35)' : 'rgba(34, 40, 49, 0.35)';
+    ctx.fillRect(px, py, 2, 2);
+  }
+
+  // Dashed expansion perimeter
+  ctx.strokeStyle = 'rgba(130, 145, 162, 0.48)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([12, 8]);
+  ctx.strokeRect(12, 12, size - 24, size - 24);
+  ctx.setLineDash([]);
+
+  drawCornerBrackets(ctx, size, 'rgba(210, 218, 226, 0.52)', 6, 26, 3);
+
+  ctx.fillStyle = 'rgba(210, 218, 226, 0.36)';
+  ctx.font = 'bold 14px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SEC-09 // ARCOLOGY PAD', size * 0.5, size * 0.5);
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 128x128 NearestFilter dark gunmetal bolted armor plates (#303946 base)
+ * for brutalist monoliths and steel towers.
+ */
+export function createDarkSteelCladdingTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09d4257e);
+
+  ctx.fillStyle = '#303946';
+  ctx.fillRect(0, 0, size, size);
+
+  // Brushed gunmetal grain
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rng();
+      if (r < 0.28) {
+        ctx.fillStyle = r < 0.14 ? '#2b333f' : '#36404e';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Armor plate seams (32x32 grid)
+  ctx.fillStyle = '#232a34';
+  for (let i = 0; i < size; i += 32) {
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  // Subtle beveled top/left highlights & corner rivets
+  for (let py = 0; py < size; py += 32) {
+    for (let px = 0; px < size; px += 32) {
+      ctx.fillStyle = '#404c5d';
+      ctx.fillRect(px + 1, py + 1, 30, 1);
+      ctx.fillRect(px + 1, py + 1, 1, 30);
+
+      for (const [rx, ry] of [
+        [4, 4],
+        [26, 4],
+        [4, 26],
+        [26, 26],
+      ]) {
+        ctx.fillStyle = '#404c5d';
+        ctx.fillRect(px + rx, py + ry, 2, 2);
+        ctx.fillStyle = '#1d232b';
+        ctx.fillRect(px + rx + 1, py + ry + 1, 1, 1);
+      }
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear bump map aligned to createDarkSteelCladdingTexture().
+ */
+export function createDarkSteelCladdingBumpMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09d4257f);
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.2) {
+        ctx.fillStyle = rng() < 0.5 ? '#787878' : '#888888';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#383838';
+  for (let i = 0; i < size; i += 32) {
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  ctx.fillStyle = '#c4c4c4';
+  for (let py = 0; py < size; py += 32) {
+    for (let px = 0; px < size; px += 32) {
+      ctx.fillRect(px + 4, py + 4, 2, 2);
+      ctx.fillRect(px + 26, py + 4, 2, 2);
+      ctx.fillRect(px + 4, py + 26, 2, 2);
+      ctx.fillRect(px + 26, py + 26, 2, 2);
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear roughness map (~0.68 avg) for dark gunmetal armor plates.
+ */
+export function createDarkSteelCladdingRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09d42580);
+
+  ctx.fillStyle = '#aeaeae';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.25) {
+        ctx.fillStyle = rng() < 0.5 ? '#a2a2a2' : '#bcbcbc';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#d4d4d4';
+  for (let i = 0; i < size; i += 32) {
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter pale weathered precast bone-concrete (#7b8590 base)
+ * with vertical fluted grooves and aggregate speckle.
+ */
+export function createPrecastBoneConcreteTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09b04e10);
+
+  ctx.fillStyle = '#7b8590';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle vertical precast fluting
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#656f7b';
+    ctx.fillRect(x, 0, 1, size);
+    ctx.fillStyle = '#8a949f';
+    ctx.fillRect(x + 1, 0, 1, size);
+  }
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rng();
+      if (r < 0.26) {
+        ctx.fillStyle = r < 0.13 ? '#6f7984' : '#8a949f';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Horizontal precast panel joints
+  ctx.fillStyle = '#58626e';
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillRect(0, y, size, 2);
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear bump map aligned to createPrecastBoneConcreteTexture().
+ */
+export function createPrecastBoneConcreteBumpMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09b04e11);
+
+  ctx.fillStyle = '#888888';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#565656';
+    ctx.fillRect(x, 0, 1, size);
+    ctx.fillStyle = '#9a9a9a';
+    ctx.fillRect(x + 1, 0, 1, size);
+  }
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.2) {
+        ctx.fillStyle = rng() < 0.5 ? '#7c7c7c' : '#949494';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#363636';
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillRect(0, y, size, 2);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter matte roughness map (~0.90 avg) for precast bone-concrete.
+ */
+export function createPrecastBoneConcreteRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09b04e12);
+
+  ctx.fillStyle = '#e4e4e4';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.22) {
+        ctx.fillStyle = rng() < 0.5 ? '#dcdcdc' : '#efefef';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter desaturated oxidized iron-slate corrugated siding (#5c4b44 base)
+ * for refinery halls, substations, and gantry warehouses.
+ */
+export function createWeatheredRustAlloyTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x095157a0);
+
+  ctx.fillStyle = '#5c4b44';
+  ctx.fillRect(0, 0, size, size);
+
+  // Corrugated ribs + soot weathering
+  for (let x = 0; x < size; x += 4) {
+    ctx.fillStyle = '#453833';
+    ctx.fillRect(x, 0, 1, size);
+    ctx.fillStyle = '#6e5c54';
+    ctx.fillRect(x + 2, 0, 1, size);
+  }
+
+  // Oxidized dry patches and soot streaks
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rng();
+      if (r < 0.2) {
+        ctx.fillStyle = r < 0.08 ? '#3c434d' : '#6e5c54';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Horizontal steel strapping bands + rivets
+  for (const by of [0, 64]) {
+    ctx.fillStyle = '#3c434d';
+    ctx.fillRect(0, by, size, 4);
+    ctx.fillStyle = '#2d333b';
+    for (let x = 4; x < size; x += 12) {
+      ctx.fillRect(x, by + 1, 2, 2);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear bump map aligned to createWeatheredRustAlloyTexture().
+ */
+export function createWeatheredRustAlloyBumpMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let x = 0; x < size; x += 4) {
+    ctx.fillStyle = '#4c4c4c';
+    ctx.fillRect(x, 0, 1, size);
+    ctx.fillStyle = '#acacac';
+    ctx.fillRect(x + 2, 0, 1, size);
+  }
+
+  ctx.fillStyle = '#c4c4c4';
+  ctx.fillRect(0, 0, size, 4);
+  ctx.fillRect(0, 64, size, 4);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter roughness map (~0.82 avg) for weathered oxidized alloy siding.
+ */
+export function createWeatheredRustAlloyRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x095157a1);
+
+  ctx.fillStyle = '#d1d1d1';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.2) {
+        ctx.fillStyle = rng() < 0.5 ? '#c2c2c2' : '#dedede';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Slightly smoother steel strap bands
+  ctx.fillStyle = '#9e9e9e';
+  ctx.fillRect(0, 0, size, 4);
+  ctx.fillRect(0, 64, size, 4);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter armored industrial backup generator texture (#4a525c steel casing,
+ * #1e242c radiator louvers, #38404a service hatches, #c87e34 hazard stripe).
+ */
+export function createGeneratorTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x096e4e70);
+
+  ctx.fillStyle = '#4a525c';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.16) {
+        ctx.fillStyle = rng() < 0.5 ? '#434b54' : '#535c67';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Service doors & recessed borders
+  ctx.fillStyle = '#38404a';
+  ctx.fillRect(3, 4, 26, size - 14);
+  ctx.fillRect(33, 4, 28, size - 14);
+  ctx.strokeStyle = '#262c34';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(3.5, 4.5, 25, size - 15);
+  ctx.strokeRect(33.5, 4.5, 27, size - 15);
+
+  // Horizontal radiator louver slats on upper half
+  ctx.fillStyle = '#1e242c';
+  for (let y = 8; y < 30; y += 4) {
+    ctx.fillRect(6, y, 20, 2);
+    ctx.fillRect(37, y, 20, 2);
+  }
+
+  // Recessed latch handles
+  ctx.fillStyle = '#7e8b99';
+  ctx.fillRect(24, 34, 2, 6);
+  ctx.fillRect(36, 34, 2, 6);
+
+  // Bottom #c87e34 weathered sodium caution band
+  ctx.fillStyle = '#c87e34';
+  ctx.fillRect(0, size - 7, size, 4);
+  ctx.fillStyle = '#232830';
+  for (let x = 2; x < size; x += 8) {
+    ctx.fillRect(x, size - 7, 3, 4);
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter linear bump map aligned to createGeneratorTexture().
+ */
+export function createGeneratorBumpMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#888888';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#303030';
+  for (let y = 8; y < 30; y += 4) {
+    ctx.fillRect(6, y, 20, 2);
+    ctx.fillRect(37, y, 20, 2);
+  }
+
+  ctx.strokeStyle = '#404040';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(3.5, 4.5, 25, size - 15);
+  ctx.strokeRect(33.5, 4.5, 27, size - 15);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter linear roughness map aligned to createGeneratorTexture().
+ */
+export function createGeneratorRoughnessMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#b4b4b4';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#ececec';
+  for (let y = 8; y < 30; y += 4) {
+    ctx.fillRect(6, y, 20, 2);
+    ctx.fillRect(37, y, 20, 2);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter stacked polymer-cement industrial ballast/sandbags (#50565c base)
+ * with woven seams and dry grit speckling for sandbag_wall_low.
+ */
+export function createBallastBagTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09ba11a5);
+
+  ctx.fillStyle = '#50565c';
+  ctx.fillRect(0, 0, size, size);
+
+  // Woven burlap/polymer weave grain
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rng();
+      if (r < 0.32) {
+        ctx.fillStyle = r < 0.16 ? '#454a50' : '#5e656c';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Stacked bag courses (staggered brick-like joints)
+  const rowH = 16;
+  for (let ry = 0; ry < size; ry += rowH) {
+    ctx.fillStyle = '#2d3238';
+    ctx.fillRect(0, ry, size, 2);
+    ctx.fillStyle = '#6a727a';
+    ctx.fillRect(0, ry + 2, size, 1);
+
+    const stagger = ((ry / rowH) % 2) * 16;
+    for (let rx = stagger; rx < size; rx += 32) {
+      ctx.fillStyle = '#2d3238';
+      ctx.fillRect(rx, ry, 2, rowH);
+      // Stitched end seam
+      ctx.fillStyle = '#3a4047';
+      ctx.fillRect(rx + 4, ry + 5, 2, 6);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter linear bump map aligned to createBallastBagTexture().
+ */
+export function createBallastBagBumpMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09ba11a6);
+
+  ctx.fillStyle = '#909090';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.25) {
+        ctx.fillStyle = (x + y) % 2 === 0 ? '#a2a2a2' : '#7e7e7e';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  const rowH = 16;
+  for (let ry = 0; ry < size; ry += rowH) {
+    ctx.fillStyle = '#282828';
+    ctx.fillRect(0, ry, size, 2);
+    const stagger = ((ry / rowH) % 2) * 16;
+    for (let rx = stagger; rx < size; rx += 32) {
+      ctx.fillStyle = '#282828';
+      ctx.fillRect(rx, ry, 2, rowH);
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter matte roughness map (~0.92 avg) for ballast sandbags.
+ */
+export function createBallastBagRoughnessMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x09ba11a7);
+
+  ctx.fillStyle = '#ebebeb';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.22) {
+        ctx.fillStyle = rng() < 0.5 ? '#dedede' : '#f4f4f4';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter dark-steel anti-vehicle roadblock armor (#353d47)
+ * with weathered #c97d32 diagonal hazard chevrons along the face.
+ */
+export function createRoadblockTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0940ad11);
+
+  ctx.fillStyle = '#353d47';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.2) {
+        ctx.fillStyle = rng() < 0.5 ? '#2d343d' : '#404a56';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Diagonal hazard stripe band across upper half
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 10, size, 18);
+  ctx.clip();
+  ctx.fillStyle = '#20262e';
+  ctx.fillRect(0, 10, size, 18);
+  ctx.fillStyle = '#c97d32';
+  for (let i = -32; i < size + 32; i += 14) {
+    ctx.beginPath();
+    ctx.moveTo(i, 10);
+    ctx.lineTo(i + 7, 10);
+    ctx.lineTo(i - 3, 28);
+    ctx.lineTo(i - 10, 28);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Heavy plate border & rivets
+  ctx.strokeStyle = '#1e242c';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+  ctx.fillStyle = '#627080';
+  for (const [rx, ry] of [
+    [6, 6],
+    [size - 8, 6],
+    [6, size - 8],
+    [size - 8, size - 8],
+  ]) {
+    ctx.fillRect(rx, ry, 2, 2);
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter linear bump map aligned to createRoadblockTexture().
+ */
+export function createRoadblockBumpMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = '#383838';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+  ctx.fillStyle = '#5c5c5c';
+  ctx.fillRect(0, 10, size, 1);
+  ctx.fillRect(0, 28, size, 1);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter linear roughness map (~0.72 avg) for roadblock wedge armor.
+ */
+export function createRoadblockRoughnessMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#b8b8b8';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#d4d4d4';
+  ctx.fillRect(0, 10, size, 18);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter bolted industrial vehicle armor paneling (#3b4552 base)
+ * for armored_sedan, corp_van, and cargo_truck chassis panels.
+ */
+export function createVehicleArmorTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x097e41c1);
+
+  ctx.fillStyle = '#3b4552';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.18) {
+        ctx.fillStyle = rng() < 0.5 ? '#343d48' : '#434f5e';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Armor panel seams & hood louvre vents
+  ctx.fillStyle = '#242b34';
+  ctx.fillRect(0, 24, size, 2);
+  ctx.fillRect(31, 0, 2, size);
+  ctx.fillStyle = '#526070';
+  ctx.fillRect(0, 26, size, 1);
+
+  ctx.fillStyle = '#1f252d';
+  for (let y = 6; y < 20; y += 4) {
+    ctx.fillRect(8, y, 16, 2);
+  }
+  ctx.fillStyle = '#6c7c8e';
+  ctx.fillRect(26, 32, 3, 2);
+  ctx.fillRect(35, 32, 3, 2);
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter linear bump map aligned to createVehicleArmorTexture().
+ */
+export function createVehicleArmorBumpMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#343434';
+  ctx.fillRect(0, 24, size, 2);
+  ctx.fillRect(31, 0, 2, size);
+  for (let y = 6; y < 20; y += 4) {
+    ctx.fillRect(8, y, 16, 2);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 64x64 NearestFilter linear roughness map (~0.66 avg) for armored vehicle bodies.
+ */
+export function createVehicleArmorRoughnessMap(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#a8a8a8';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#d0d0d0';
+  ctx.fillRect(0, 24, size, 2);
+  ctx.fillRect(31, 0, 2, size);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}

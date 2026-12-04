@@ -20,6 +20,7 @@ import { AIM_PLANE_Y, CameraController } from './engine/CameraController.js';
 import { EntityRenderer } from './engine/EntityRenderer.js';
 import { MapRenderer } from './engine/MapRenderer.js';
 import { createSharedShaderUniforms, NoirGradeShader } from './engine/Shaders.js';
+import { createShowcaseSceneData, type ShowcaseSceneData } from './engine/ShowcaseMap.js';
 import { VfxManager } from './engine/VfxManager.js';
 import { VisibilitySystem } from './engine/VisibilitySystem.js';
 import { ApiClient } from './net/ApiClient.js';
@@ -113,17 +114,17 @@ async function bootstrap(): Promise<void> {
     dirLight.position.copy(snappedTarget).add(LIGHT_OFFSET);
     dirLight.target.updateMatrixWorld();
   };
-  updateShadowFocus(0, -4);
+  updateShadowFocus(0, 0);
 
   const camCtrl = new CameraController(window.innerWidth / window.innerHeight);
-  const visibility = new VisibilitySystem(mapDef);
+  let visibility = new VisibilitySystem(mapDef);
   const sharedUniforms = createSharedShaderUniforms(visibility.maskTexture);
   sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;
 
-  const mapRenderer = new MapRenderer(mapDef, sharedUniforms);
+  let mapRenderer = new MapRenderer(mapDef, sharedUniforms);
   const entityRenderer = new EntityRenderer();
   const vfx = new VfxManager();
-  const aimIndicator = new AimIndicator(mapDef);
+  let aimIndicator = new AimIndicator(mapDef);
   scene.add(mapRenderer.group, entityRenderer.group, vfx.group, aimIndicator.group);
 
   const { loW: initLoW, loH: initLoH } = computeLoFiSize(window.innerWidth, window.innerHeight);
@@ -152,11 +153,14 @@ async function bootstrap(): Promise<void> {
   const audio = new SpatialAudio();
   const api = new ApiClient();
   const net = new NetClient();
-  const prediction = await PredictionEngine.create(mapDef);
+  let prediction = await PredictionEngine.create(mapDef);
 
-  const extractPad = mapDef.zones.find((z) => z.type === 'EXTRACTION_PAD') ?? null;
+  const extractPads = mapDef.zones.filter((z) => z.type === 'EXTRACTION_PAD');
 
   let activeRaid = false;
+  let showcaseMode = false;
+  let showcaseFullBright = true;
+  let showcaseData: ShowcaseSceneData | null = null;
   let latestSnap: ServerSnapshotPacket | null = null;
   let currentInv: InventorySyncPacket | null = null;
   let needInitialSnapReset = true;
@@ -169,6 +173,111 @@ async function bootstrap(): Promise<void> {
 
   let lobby!: LobbyUI;
 
+  const showcaseOverlay = document.createElement('div');
+  showcaseOverlay.style.cssText =
+    'position:fixed;inset:0;pointer-events:none;z-index:45;display:none;font-family:monospace;';
+  showcaseOverlay.innerHTML = `
+    <div style="position:absolute;top:12px;left:12px;pointer-events:auto;background:rgba(12,15,20,0.88);border:1px solid #4a5566;padding:10px 14px;color:#d2dae2;display:flex;align-items:center;gap:12px;">
+      <div>
+        <div style="font-size:13px;font-weight:700;color:#ff9633;">SECTOR 09 // ASSET &amp; ENTITY SHOWCASE</div>
+        <div id="ne-sc-meta" style="font-size:11px;color:#9aa9b8;margin-top:2px;">WASD Move &bull; Q/E or MMB Rotate &bull; V Toggle FOV/Full-Bright &bull; Mode: FULL-BRIGHT</div>
+      </div>
+      <button type="button" id="ne-sc-toggle-fov" class="btn-small">Toggle FOV [V]</button>
+      <button type="button" id="ne-sc-exit" class="btn-small amber">EXIT SHOWCASE</button>
+    </div>
+    <div id="ne-sc-labels"></div>
+  `;
+  appEl.appendChild(showcaseOverlay);
+  const showcaseMetaEl = showcaseOverlay.querySelector('#ne-sc-meta') as HTMLElement;
+  const showcaseLabelsHost = showcaseOverlay.querySelector('#ne-sc-labels') as HTMLElement;
+  const showcaseLabelEls: HTMLElement[] = [];
+
+  const disposeAimIndicator = (ind: AimIndicator): void => {
+    const mats = new Set<THREE.Material>();
+    const geos = new Set<THREE.BufferGeometry>();
+    ind.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else if (obj.material) mats.add(obj.material);
+      }
+    });
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+  };
+
+  const swapSceneMap = async (nextMap: MapDefinition): Promise<void> => {
+    scene.remove(mapRenderer.group, aimIndicator.group);
+    mapRenderer.dispose();
+    disposeAimIndicator(aimIndicator);
+    visibility.maskTexture.dispose();
+    prediction.dispose();
+    entityRenderer.clearRemoteEntities();
+    vfx.clear();
+
+    visibility = new VisibilitySystem(nextMap);
+    sharedUniforms.uFovMaskTex.value = visibility.maskTexture;
+    sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;
+    mapRenderer = new MapRenderer(nextMap, sharedUniforms);
+    aimIndicator = new AimIndicator(nextMap);
+    scene.add(mapRenderer.group, aimIndicator.group);
+    prediction = await PredictionEngine.create(nextMap);
+  };
+
+  const updateShowcaseMeta = (): void => {
+    showcaseMetaEl.textContent = `WASD Move \u2022 Q/E or MMB Rotate \u2022 V Toggle FOV/Full-Bright \u2022 Mode: ${
+      showcaseFullBright ? 'FULL-BRIGHT' : 'FOV CONE (115\u00B0 / 30m)'
+    }`;
+  };
+
+  const enterShowcaseMode = async (): Promise<void> => {
+    if (showcaseMode || activeRaid) return;
+    showcaseData = createShowcaseSceneData();
+    await swapSceneMap(showcaseData.map);
+    const spawn = showcaseData.map.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
+    prediction.resetPosition(spawn?.x ?? 0, spawn?.z ?? 12);
+    camCtrl.yaw = 0;
+
+    showcaseLabelsHost.innerHTML = '';
+    showcaseLabelEls.length = 0;
+    for (const lbl of showcaseData.labels) {
+      const el = document.createElement('div');
+      el.textContent = lbl.text;
+      el.style.cssText =
+        'position:absolute;transform:translate(-50%,-100%);background:rgba(12,15,20,0.82);border:1px solid rgba(140,155,170,0.55);color:#d2dae2;padding:2px 6px;font-size:10px;white-space:nowrap;pointer-events:none;';
+      showcaseLabelsHost.appendChild(el);
+      showcaseLabelEls.push(el);
+    }
+
+    showcaseMode = true;
+    showcaseFullBright = true;
+    updateShowcaseMeta();
+    lobby.hide();
+    showcaseOverlay.style.display = 'block';
+  };
+
+  const exitShowcaseMode = async (): Promise<void> => {
+    if (!showcaseMode) return;
+    showcaseMode = false;
+    showcaseData = null;
+    showcaseOverlay.style.display = 'none';
+    showcaseLabelsHost.innerHTML = '';
+    showcaseLabelEls.length = 0;
+    keys.clear();
+    middleDragging = false;
+    await swapSceneMap(mapDef);
+    lobby.show();
+    void lobby.refresh();
+  };
+
+  showcaseOverlay.querySelector('#ne-sc-toggle-fov')!.addEventListener('click', () => {
+    showcaseFullBright = !showcaseFullBright;
+    updateShowcaseMeta();
+  });
+  showcaseOverlay.querySelector('#ne-sc-exit')!.addEventListener('click', () => {
+    void exitShowcaseMode();
+  });
+
   const hud = new HUD(
     appEl,
     (pkt) => net.sendAction(pkt),
@@ -178,15 +287,22 @@ async function bootstrap(): Promise<void> {
     }
   );
 
-  lobby = new LobbyUI(appEl, api, async (callsign) => {
-    audio.unlock();
-    const { raidTicket, wsUrl } = await api.deploy(callsign);
-    needInitialSnapReset = true;
-    await net.connectWithTicket(raidTicket, wsUrl);
-    lobby.hide();
-    activeRaid = true;
-    hud.showRaidHud();
-  });
+  lobby = new LobbyUI(
+    appEl,
+    api,
+    async (callsign) => {
+      audio.unlock();
+      const { raidTicket, wsUrl } = await api.deploy(callsign);
+      needInitialSnapReset = true;
+      await net.connectWithTicket(raidTicket, wsUrl);
+      lobby.hide();
+      activeRaid = true;
+      hud.showRaidHud();
+    },
+    () => {
+      void enterShowcaseMode();
+    }
+  );
 
   const resetRaidSession = (): void => {
     keys.clear();
@@ -200,6 +316,9 @@ async function bootstrap(): Promise<void> {
 
   await api.ensureGuestAuth();
   await lobby.refresh();
+  if (new URLSearchParams(window.location.search).get('showcase') === '1') {
+    await enterShowcaseMode();
+  }
 
   net.onJoinAck = () => {
     needInitialSnapReset = true;
@@ -275,6 +394,16 @@ async function bootstrap(): Promise<void> {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (showcaseMode) {
+      keys.add(e.code);
+      if (e.code === 'KeyV') {
+        showcaseFullBright = !showcaseFullBright;
+        updateShowcaseMeta();
+      } else if (e.code === 'Escape') {
+        void exitShowcaseMode();
+      }
+      return;
+    }
     if (!activeRaid) return;
     const code = e.code;
     keys.add(code);
@@ -348,6 +477,14 @@ async function bootstrap(): Promise<void> {
   });
 
   window.addEventListener('mousedown', (e) => {
+    if (showcaseMode) {
+      if (e.button === 1) {
+        e.preventDefault();
+        middleDragging = true;
+        lastDragX = e.clientX;
+      }
+      return;
+    }
     if (!activeRaid) return;
     const target = e.target as HTMLElement | null;
     if (target && target.closest('.raid-modal')) return;
@@ -490,21 +627,112 @@ async function bootstrap(): Promise<void> {
       );
       aimIndicator.update(updatedPos.x, updatedPos.z, lastAimYaw, renderCursor.x, renderCursor.z);
 
-      const padScreenPos = extractPad
-        ? camCtrl.projectToScreen(extractPad.x, 0.5, extractPad.z, window.innerWidth, window.innerHeight)
+      let targetExtract = extractPads[0] ?? null;
+      if (extractPads.length > 1) {
+        const activeZone = latestSnap.extractionZones.find((ez) => ez.beaconActive);
+        if (activeZone) {
+          const matched = extractPads.find((p) => p.id === activeZone.zoneId);
+          if (matched) targetExtract = matched;
+        } else {
+          let bestDistSq = Infinity;
+          for (const pad of extractPads) {
+            const dx = pad.x - updatedPos.x;
+            const dz = pad.z - updatedPos.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              targetExtract = pad;
+            }
+          }
+        }
+      }
+
+      const padScreenPos = targetExtract
+        ? camCtrl.projectToScreen(
+            targetExtract.x,
+            0.5,
+            targetExtract.z,
+            window.innerWidth,
+            window.innerHeight
+          )
         : null;
       hud.update(latestSnap, fpsAvg, camCtrl.yaw, padScreenPos, promptText);
+    } else if (showcaseMode && showcaseData) {
+      if (keys.has('KeyQ')) camCtrl.rotateYaw(2.1 * dtSec);
+      if (keys.has('KeyE')) camCtrl.rotateYaw(-2.1 * dtSec);
+
+      const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+      const right = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+      const { moveX, moveZ } = camCtrl.transformWASD(forward, right);
+
+      const playerPos = prediction.getInterpolatedPosition();
+      const cursor = camCtrl.screenToAimPlane(mouseX, mouseY, window.innerWidth, window.innerHeight);
+      lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
+      prediction.advanceFrame(dtMs, moveX, moveZ, () => 0);
+
+      const updatedPos = prediction.getInterpolatedPosition();
+      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
+      updateShadowFocus(updatedPos.x, updatedPos.z);
+      const renderCursor = camCtrl.screenToAimPlane(mouseX, mouseY, window.innerWidth, window.innerHeight);
+      lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
+
+      if (showcaseFullBright) {
+        visibility.update(updatedPos.x, updatedPos.z, lastAimYaw, 360, 120);
+        sharedUniforms.uFovHalfSize.value = 140;
+      } else {
+        visibility.update(updatedPos.x, updatedPos.z, lastAimYaw, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
+        sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;
+      }
+      sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
+      sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
+      sharedUniforms.uPlayerPos.value.set(updatedPos.x, 1.0, updatedPos.z);
+
+      entityRenderer.updateLocal(updatedPos.x, updatedPos.z, lastAimYaw, false, false);
+      entityRenderer.updateRemoteEntities(
+        showcaseData.sampleEntities,
+        (ex, ez) => showcaseFullBright || visibility.isPointInVisualFov(ex, ez),
+        now * 0.001
+      );
+      mapRenderer.updateExtractionZones([], now * 0.001);
+      mapRenderer.updateAtmosphere(dtSec, updatedPos.x, updatedPos.z);
+      cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
+      mapRenderer.updateCutaway(
+        dtSec,
+        camCtrl.camera.position,
+        sharedUniforms.uPlayerPos.value,
+        cursorVec
+      );
+      aimIndicator.update(updatedPos.x, updatedPos.z, lastAimYaw, renderCursor.x, renderCursor.z);
+
+      for (let i = 0; i < showcaseData.labels.length; i++) {
+        const lbl = showcaseData.labels[i];
+        const el = showcaseLabelEls[i];
+        const proj = camCtrl.projectToScreen(
+          lbl.x,
+          lbl.y,
+          lbl.z,
+          window.innerWidth,
+          window.innerHeight
+        );
+        if (proj.inFront) {
+          el.style.display = 'block';
+          el.style.left = `${Math.round(proj.x)}px`;
+          el.style.top = `${Math.round(proj.y)}px`;
+        } else {
+          el.style.display = 'none';
+        }
+      }
     } else {
       camCtrl.rotateYaw(0.18 * dtSec);
-      camCtrl.update(dtSec, 0, -4, 0, -4);
-      updateShadowFocus(0, -4);
-      visibility.update(0, -4, now * 0.0004, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
-      sharedUniforms.uFovCenter.value.set(0, -4);
+      camCtrl.update(dtSec, 0, 0, 0, 0);
+      updateShadowFocus(0, 0);
+      visibility.update(0, 0, now * 0.0004, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
+      sharedUniforms.uFovCenter.value.set(0, 0);
       sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
-      sharedUniforms.uPlayerPos.value.set(0, 1.0, -4);
+      sharedUniforms.uPlayerPos.value.set(0, 1.0, 0);
       mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, sharedUniforms.uPlayerPos.value);
       mapRenderer.updateExtractionZones([], now * 0.001);
-      mapRenderer.updateAtmosphere(dtSec, 0, -4);
+      mapRenderer.updateAtmosphere(dtSec, 0, 0);
     }
 
     vfx.update(dtSec);

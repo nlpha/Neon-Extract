@@ -48,7 +48,10 @@ export class VfxManager {
       const dx = ev.toX - ev.fromX;
       const dz = ev.toZ - ev.fromZ;
       const len = Math.max(Math.hypot(dx, dz), 1e-4);
-      const color = ev.weaponId === 'drone_pulse' ? 0xff2e4c : 0xff9633;
+      const color =
+        ev.weaponId === 'drone_pulse' || ev.weaponId === 'airlock_turret'
+          ? 0xff2e4c
+          : 0xff9633;
       const mat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
