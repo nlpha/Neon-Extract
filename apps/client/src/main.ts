@@ -15,7 +15,7 @@ import {
 } from '@neon-extract/shared';
 import { SpatialAudio } from './audio/SpatialAudio.js';
 import { AimIndicator } from './engine/AimIndicator.js';
-import { AssetLoader } from './engine/AssetLoader.js';
+import { AssetLoader, CLIENT_ASSET_MANIFEST } from './engine/AssetLoader.js';
 import { AIM_PLANE_Y, CameraController } from './engine/CameraController.js';
 import { EntityRenderer } from './engine/EntityRenderer.js';
 import { MapRenderer } from './engine/MapRenderer.js';
@@ -58,7 +58,10 @@ async function bootstrap(): Promise<void> {
   const mapDef = (await mapRes.json()) as MapDefinition;
 
   const assetLoader = new AssetLoader();
-  await assetLoader.preloadManifest([]);
+  const budgetReport = await assetLoader.preloadManifest(CLIENT_ASSET_MANIFEST);
+  console.info(
+    `[AssetLoader] Preloaded ${CLIENT_ASSET_MANIFEST.length} CC0 GLB models (${budgetReport.totalBytes} / ${budgetReport.budgetBytes} bytes)`
+  );
 
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -121,7 +124,7 @@ async function bootstrap(): Promise<void> {
   const sharedUniforms = createSharedShaderUniforms(visibility.maskTexture);
   sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;
 
-  let mapRenderer = new MapRenderer(mapDef, sharedUniforms);
+  let mapRenderer = new MapRenderer(mapDef, sharedUniforms, assetLoader);
   const entityRenderer = new EntityRenderer();
   const vfx = new VfxManager();
   let aimIndicator = new AimIndicator(mapDef);
@@ -218,7 +221,7 @@ async function bootstrap(): Promise<void> {
     visibility = new VisibilitySystem(nextMap);
     sharedUniforms.uFovMaskTex.value = visibility.maskTexture;
     sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;
-    mapRenderer = new MapRenderer(nextMap, sharedUniforms);
+    mapRenderer = new MapRenderer(nextMap, sharedUniforms, assetLoader);
     aimIndicator = new AimIndicator(nextMap);
     scene.add(mapRenderer.group, aimIndicator.group);
     prediction = await PredictionEngine.create(nextMap);
@@ -677,8 +680,8 @@ async function bootstrap(): Promise<void> {
       lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
 
       if (showcaseFullBright) {
-        visibility.update(updatedPos.x, updatedPos.z, lastAimYaw, 360, 120);
-        sharedUniforms.uFovHalfSize.value = 140;
+        visibility.setFullBright();
+        sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;
       } else {
         visibility.update(updatedPos.x, updatedPos.z, lastAimYaw, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
         sharedUniforms.uFovHalfSize.value = visibility.maskHalfSize;

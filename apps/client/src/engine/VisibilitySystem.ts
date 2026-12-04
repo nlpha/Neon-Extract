@@ -38,6 +38,7 @@ export class VisibilitySystem {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fullWallAABBs: AABB2D[] = [];
+  private readonly midCoverAABBs: AABB2D[] = [];
   private readonly fullWallGrid: SpatialRaycastGrid;
   private readonly wallSegments: Segment2D[] = [];
   private readonly wallCorners: Corner2D[] = [];
@@ -50,6 +51,7 @@ export class VisibilitySystem {
   private readonly polyZ: number[] = [];
 
   private hasRendered = false;
+  private isFullBright = false;
   private lastOriginX = 0;
   private lastOriginZ = 0;
   private lastAimYaw = 0;
@@ -78,6 +80,9 @@ export class VisibilitySystem {
       if (block.coverType !== 'FULL_WALL' && block.coverType !== 'MID_COVER') continue;
       const b = getBlockAABB(block);
       this.fullWallAABBs.push(b);
+      if (block.coverType === 'MID_COVER') {
+        this.midCoverAABBs.push(b);
+      }
 
       const addSeg = (ax: number, az: number, bx: number, bz: number) => {
         this.wallSegments.push({
@@ -136,6 +141,16 @@ export class VisibilitySystem {
     return bestT;
   }
 
+  public setFullBright(): void {
+    if (this.isFullBright) return;
+    const size = this.canvas.width;
+    this.ctx.fillStyle = '#ffffff';
+    this.ctx.fillRect(0, 0, size, size);
+    this.maskTexture.needsUpdate = true;
+    this.isFullBright = true;
+    this.hasRendered = false;
+  }
+
   public update(
     originX: number,
     originZ: number,
@@ -154,6 +169,7 @@ export class VisibilitySystem {
       return;
     }
 
+    this.isFullBright = false;
     this.hasRendered = true;
     this.lastOriginX = originX;
     this.lastOriginZ = originZ;
@@ -273,6 +289,74 @@ export class VisibilitySystem {
     ctx.beginPath();
     ctx.arc(halfCanvas, halfCanvas, selfRadPx, 0, Math.PI * 2);
     ctx.fill();
+
+    // Illuminate visible MID_COVER prop footprints (clipped to FOV wedge + 2.2m self-feet circle)
+    // so cover props render in full color while the ground behind them stays in dark FOV shadow.
+    ctx.save();
+    ctx.filter = 'none';
+    ctx.beginPath();
+    ctx.moveTo(halfCanvas, halfCanvas);
+    const wedgeRadiusPx = (rangeM + 1.0) * invMaskSpan;
+    ctx.arc(
+      halfCanvas,
+      halfCanvas,
+      wedgeRadiusPx,
+      aimYaw - halfFov - 0.04,
+      aimYaw + halfFov + 0.04
+    );
+    ctx.closePath();
+    ctx.moveTo(halfCanvas + selfRadPx, halfCanvas);
+    ctx.arc(halfCanvas, halfCanvas, selfRadPx, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.fillStyle = this.cachedGrad;
+    const padM = 0.08;
+    for (let i = 0; i < this.midCoverAABBs.length; i++) {
+      const b = this.midCoverAABBs[i];
+      const clx = Math.max(b.minX, Math.min(originX, b.maxX));
+      const clz = Math.max(b.minZ, Math.min(originZ, b.maxZ));
+      const clDist = Math.hypot(clx - originX, clz - originZ);
+      if (clDist > rangeM + 0.5) continue;
+
+      const testPts: Array<[number, number]> = [
+        [clx, clz],
+        [b.minX, b.minZ],
+        [b.maxX, b.minZ],
+        [b.maxX, b.maxZ],
+        [b.minX, b.maxZ],
+      ];
+      let visible = false;
+      for (let p = 0; p < testPts.length; p++) {
+        const px = testPts[p][0];
+        const pz = testPts[p][1];
+        const dx = px - originX;
+        const dz = pz - originZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 1e-4) {
+          visible = true;
+          break;
+        }
+        const inCone =
+          dist <= 2.2 ||
+          (dist <= rangeM &&
+            isAngleWithinFov(originX, originZ, aimYaw, halfFov + 0.04, px, pz));
+        if (!inCone) continue;
+        const hitDist = this.raycastWallsDist(originX, originZ, dx / dist, dz / dist, dist + 0.05);
+        if (hitDist >= dist - 0.14) {
+          visible = true;
+          break;
+        }
+      }
+
+      if (visible) {
+        const rx = (b.minX - padM - originX) * invMaskSpan + halfCanvas;
+        const rz = (b.minZ - padM - originZ) * invMaskSpan + halfCanvas;
+        const rw = (b.maxX - b.minX + padM * 2) * invMaskSpan;
+        const rh = (b.maxZ - b.minZ + padM * 2) * invMaskSpan;
+        ctx.fillRect(rx, rz, rw, rh);
+      }
+    }
+    ctx.restore();
     ctx.restore();
 
     this.maskTexture.needsUpdate = true;

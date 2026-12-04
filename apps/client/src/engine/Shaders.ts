@@ -65,13 +65,13 @@ float neValueNoise(vec2 p) {
 
 const FOV_SAMPLING_GLSL = `
 // Clean Solid Noir World-Space FOV Mask Sampling
-vec2 fovUv = (vNeWorldPos.xz - uFovCenter) / (2.0 * uFovHalfSize) + 0.5;
+vec2 fovUv = (fovSampleXZ - uFovCenter) / (2.0 * uFovHalfSize) + 0.5;
 float fovVis = 0.0;
 if (fovUv.x >= 0.0 && fovUv.x <= 1.0 && fovUv.y >= 0.0 && fovUv.y <= 1.0) {
   fovVis = texture2D(uFovMaskTex, vec2(fovUv.x, 1.0 - fovUv.y)).r;
 }
 float luma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-vec3 coolDesat = mix(vec3(luma), gl_FragColor.rgb, 0.28) * vec3(0.84, 0.92, 1.04);
+vec3 coolDesat = mix(vec3(luma), gl_FragColor.rgb, 0.55) * vec3(0.86, 0.93, 1.04);
 vec3 outsideColor = max(uShadowTint * 0.85, coolDesat * uDimFactor + uShadowTint * 0.45);
 gl_FragColor.rgb = mix(outsideColor, gl_FragColor.rgb, fovVis);
 `;
@@ -140,6 +140,7 @@ export function createCyberpunkWorldMaterial(
     shader.uniforms.uFovMaskTex = u.uFovMaskTex;
     shader.uniforms.uFovCenter = u.uFovCenter;
     shader.uniforms.uFovHalfSize = u.uFovHalfSize;
+    shader.uniforms.uPlayerPos = u.uPlayerPos;
     shader.uniforms.uShadowTint = u.uShadowTint;
     shader.uniforms.uDimFactor = { value: dimFactor };
 
@@ -154,6 +155,7 @@ export function createCyberpunkWorldMaterial(
         uniform sampler2D uFovMaskTex;
         uniform vec2 uFovCenter;
         uniform float uFovHalfSize;
+        uniform vec3 uPlayerPos;
         uniform vec3 uShadowTint;
         uniform float uDimFactor;
         ${groundVariation ? GROUND_NOISE_GLSL : ''}`
@@ -164,15 +166,10 @@ export function createCyberpunkWorldMaterial(
         ${
           groundVariation
             ? `
-        vec2 slabIdx = floor(vNeWorldPos.xz / 4.0);
-        float slabShift = (neHash21(slabIdx) - 0.5) * 0.16;
-        vec2 slabUv = fract(vNeWorldPos.xz / 4.0);
-        float slabEdge = min(min(slabUv.x, 1.0 - slabUv.x), min(slabUv.y, 1.0 - slabUv.y));
-        float slabSeam = smoothstep(0.0, 0.022, slabEdge);
-        float macroGrime = neValueNoise(vNeWorldPos.xz / 20.0) * 0.65 + neValueNoise(vNeWorldPos.xz / 10.5 + 17.3) * 0.35;
-        float grimeShade = mix(0.84, 1.10, macroGrime);
-        vec3 dustTint = mix(vec3(0.95, 0.97, 1.02), vec3(1.04, 1.00, 0.95), macroGrime);
-        gl_FragColor.rgb *= (1.0 + slabShift) * grimeShade * mix(0.76, 1.0, slabSeam) * dustTint;
+        float macroGrime = neValueNoise(vNeWorldPos.xz / 18.0) * 0.62 + neValueNoise(vNeWorldPos.xz / 7.0 + 17.3) * 0.38;
+        float grimeShade = mix(0.86, 1.08, macroGrime);
+        vec3 dustTint = mix(vec3(0.95, 0.97, 1.02), vec3(1.03, 1.00, 0.96), macroGrime);
+        gl_FragColor.rgb *= grimeShade * dustTint;
         `
             : ''
         }
@@ -189,10 +186,22 @@ export function createCyberpunkWorldMaterial(
         ${
           contactAO
             ? `
-        float ao = mix(0.52, 1.0, smoothstep(0.0, 1.3, vNeWorldPos.y));
+        float ao = mix(0.68, 1.0, smoothstep(0.0, 0.8, vNeWorldPos.y));
         gl_FragColor.rgb *= ao;
         `
             : ''
+        }
+
+        vec2 fovSampleXZ = vNeWorldPos.xz;
+        vec2 toPlayerXZ = uPlayerPos.xz - vNeWorldPos.xz;
+        float toPlayerLen = length(toPlayerXZ);
+        float horNormLen = length(vNeWorldNormal.xz);
+        if (vNeWorldPos.y > 0.08 && toPlayerLen > 0.001 && horNormLen > 0.25) {
+          vec2 toPlayerDir = toPlayerXZ / toPlayerLen;
+          float facingPlayer = dot(vNeWorldNormal.xz / horNormLen, toPlayerDir);
+          if (facingPlayer > 0.05) {
+            fovSampleXZ += toPlayerDir * 0.30;
+          }
         }
 
         ${FOV_SAMPLING_GLSL}
@@ -202,7 +211,7 @@ export function createCyberpunkWorldMaterial(
   };
 
   mat.customProgramCacheKey = () =>
-    `ne-noir-v5-${topSideContrast ? 'tsc' : 'notsc'}-${groundVariation ? 'gv' : 'nogv'}-${contactAO ? 'ao' : 'noao'}-${dimFactor}`;
+    `ne-noir-v7-${topSideContrast ? 'tsc' : 'notsc'}-${groundVariation ? 'gv' : 'nogv'}-${contactAO ? 'ao' : 'noao'}-${dimFactor}`;
   return mat;
 }
 
@@ -272,6 +281,7 @@ export function createNoirDecalMaterial(
       .replace(
         '#include <dithering_fragment>',
         `
+        vec2 fovSampleXZ = vNeWorldPos.xz;
         ${FOV_SAMPLING_GLSL}
         #include <dithering_fragment>`
       );
