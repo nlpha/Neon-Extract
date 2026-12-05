@@ -2,6 +2,9 @@ import * as THREE from 'three';
 
 export const AIM_PLANE_Y = 0.9;
 
+const MAX_KICK_OFFSET_M = 0.26;
+const KICK_DECAY_RATE = 22;
+
 export class CameraController {
   public readonly camera: THREE.PerspectiveCamera;
   public yaw = 0;
@@ -14,6 +17,9 @@ export class CameraController {
   private readonly ndcVec = new THREE.Vector2();
   private readonly hitVec = new THREE.Vector3();
   private readonly projVec = new THREE.Vector3();
+
+  private kickX = 0;
+  private kickZ = 0;
 
   private readonly height = 20.5;
   private readonly horizontalDist = 14.0; // ~55.7 deg pitch, above tallest 19m rooftops
@@ -30,6 +36,34 @@ export class CameraController {
 
   public rotateYaw(deltaRad: number): void {
     this.yaw += deltaRad;
+  }
+
+  /**
+   * Applies a brief, clamped directional recoil impulse opposite the shot vector.
+   * Decays smoothly in ~80ms without drifting the underlying aim anchor.
+   */
+  public addRecoilKick(shotDirX: number, shotDirZ: number, magnitude: number): void {
+    const len = Math.hypot(shotDirX, shotDirZ);
+    if (len < 1e-4) return;
+    this.kickX -= (shotDirX / len) * magnitude;
+    this.kickZ -= (shotDirZ / len) * magnitude;
+    this.clampKick();
+  }
+
+  public addDamageJolt(magnitude: number): void {
+    const angle = Math.random() * Math.PI * 2;
+    this.kickX += Math.cos(angle) * magnitude;
+    this.kickZ += Math.sin(angle) * magnitude;
+    this.clampKick();
+  }
+
+  private clampKick(): void {
+    const len = Math.hypot(this.kickX, this.kickZ);
+    if (len > MAX_KICK_OFFSET_M) {
+      const scale = MAX_KICK_OFFSET_M / len;
+      this.kickX *= scale;
+      this.kickZ *= scale;
+    }
   }
 
   public update(
@@ -51,18 +85,23 @@ export class CameraController {
     this.targetPos.set(playerX + lookDx, 0, playerZ + lookDz);
     const alpha = 1 - Math.exp(-12 * dtSec);
     this.currentAnchor.lerp(this.targetPos, alpha);
+
+    const kickDecay = Math.exp(-KICK_DECAY_RATE * dtSec);
+    this.kickX *= kickDecay;
+    this.kickZ *= kickDecay;
+    if (Math.abs(this.kickX) < 1e-4) this.kickX = 0;
+    if (Math.abs(this.kickZ) < 1e-4) this.kickZ = 0;
+
     this.updateCameraTransform(alpha);
   }
 
   private updateCameraTransform(_alpha: number): void {
     const offsetX = Math.sin(this.yaw) * this.horizontalDist;
     const offsetZ = Math.cos(this.yaw) * this.horizontalDist;
-    this.camera.position.set(
-      this.currentAnchor.x + offsetX,
-      this.height,
-      this.currentAnchor.z + offsetZ
-    );
-    this.camera.lookAt(this.currentAnchor.x, 0.8, this.currentAnchor.z);
+    const ax = this.currentAnchor.x + this.kickX;
+    const az = this.currentAnchor.z + this.kickZ;
+    this.camera.position.set(ax + offsetX, this.height, az + offsetZ);
+    this.camera.lookAt(ax, 0.8, az);
   }
 
   public screenToAimPlane(clientX: number, clientY: number, width: number, height: number): { x: number; z: number } {
