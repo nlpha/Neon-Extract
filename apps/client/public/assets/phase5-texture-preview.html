@@ -110,7 +110,7 @@
       <p class="subtitle">Dark Brutalist NearestFilter Surfaces, Combat/Grime Decals, Big 3, External Arms Exporters &amp; Quarantine Lore</p>
     </div>
     <div class="budget-pill">
-      <strong>28 CanvasTextures</strong> &middot; 19 Assets + 9 PBR Maps &middot; <strong>1.78 MB</strong> Uncompressed VRAM &middot; Zero Mipmaps
+      <strong>27 CanvasTextures</strong> &middot; 18 Assets + 9 PBR Maps &middot; <strong>1.75 MB</strong> Uncompressed VRAM &middot; Zero Mipmaps
     </div>
   </header>
 
@@ -166,7 +166,7 @@
   <h2>4. External Arms Exporters — Crates &amp; Street Billboards (Kombinat, Helios Dynamics, Tianhe Arms)</h2>
   <div class="grid" id="exporters-grid"></div>
 
-  <h2>5. Quarantine, Evacuation &amp; Rogue AI Sweep Signage</h2>
+  <h2>5. Quarantine &amp; Evacuation Signage</h2>
   <div class="grid" id="lore-grid"></div>
 
   <h2>6. In-Context Top-Down Composite Check (Live Scale Preview)</h2>
@@ -558,8 +558,8 @@ function genKurogane() {
   ctx.beginPath(); ctx.moveTo(12, 44); ctx.lineTo(20, 18); ctx.lineTo(25, 18); ctx.lineTo(17, 44); ctx.closePath(); ctx.fill();
   ctx.fillRect(26, 18, 3, 26);
   ctx.fillStyle = '#d8e2ec'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('KUROGANE', 35, 29);
-  ctx.fillStyle = '#7cc4e8'; ctx.font = 'bold 9px monospace'; ctx.fillText('K-07 // PRECISION', 35, 43);
+  ctx.fillText('KUROGANE', 35, 29, 82);
+  ctx.fillStyle = '#7cc4e8'; ctx.font = 'bold 9px monospace'; ctx.fillText('PRECISION', 35, 43, 80);
   quantizeStencilAlpha(ctx, w, h, 90, 232);
   for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -575,9 +575,9 @@ function genVanguard() {
     ctx.lineTo(ox + 6, 47); ctx.lineTo(ox, 47); ctx.lineTo(ox + 6, 32); ctx.closePath(); ctx.fill();
   }
   ctx.fillStyle = '#d4dce4'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('VANGUARD', 38, 28);
+  ctx.fillText('VANGUARD', 38, 28, 78);
   ctx.fillStyle = '#d9483b'; ctx.fillRect(38, 38, 76, 2);
-  ctx.fillStyle = '#adb8c4'; ctx.font = 'bold 9px monospace'; ctx.fillText('SEC-TAC // 04', 38, 46);
+  ctx.fillStyle = '#adb8c4'; ctx.font = 'bold 9px monospace'; ctx.fillText('SECURITY', 38, 46, 76);
   quantizeStencilAlpha(ctx, w, h, 96, 224);
   for (let y = 8; y < 56; y++) for (let x = 6; x < 122; x++) if (rng() < 0.15) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -592,8 +592,8 @@ function genAegis() {
   ctx.strokeStyle = '#e69138'; ctx.lineWidth = 2; ctx.strokeRect(12, 24, 16, 22);
   ctx.fillStyle = '#e69138'; ctx.fillRect(16, 30, 8, 3); ctx.fillRect(16, 36, 8, 3);
   ctx.fillStyle = '#d0d8e0'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('AEGIS GRID', 34, 31);
-  ctx.fillStyle = '#9aa8b6'; ctx.font = 'bold 9px monospace'; ctx.fillText('PWR-DIST // 09', 34, 44);
+  ctx.fillText('AEGIS', 36, 30, 80);
+  ctx.fillStyle = '#9aa8b6'; ctx.font = 'bold 9px monospace'; ctx.fillText('CIVIC GRID', 36, 44, 80);
   quantizeStencilAlpha(ctx, w, h, 96, 228);
   for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.14) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -605,9 +605,9 @@ function genKombinatCrate() {
   ctx.fillStyle = '#c8c2b0';
   ctx.fillRect(12, 20, 14, 4); ctx.fillRect(15, 24, 8, 10); ctx.fillRect(11, 34, 16, 5);
   ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('KOMBINAT', 36, 26);
+  ctx.fillText('KOMBINAT', 36, 26, 80);
   ctx.fillStyle = '#a85a32'; ctx.fillRect(36, 35, 82, 2);
-  ctx.fillStyle = '#b4ae9c'; ctx.font = 'bold 10px monospace'; ctx.fillText('7.62 // LOT-44', 36, 45);
+  ctx.fillStyle = '#b4ae9c'; ctx.font = 'bold 10px monospace'; ctx.fillText('STREET ARMS', 36, 45, 80);
   ctx.clearRect(56, 16, 1, 18); ctx.clearRect(88, 16, 1, 18);
   quantizeStencilAlpha(ctx, w, h, 96, 218);
   for (let y = 12; y < 52; y++) for (let x = 8; x < 120; x++) if (rng() < 0.2) ctx.clearRect(x, y, 1, 1);
@@ -655,8 +655,8 @@ function genHeliosCrate() {
   ctx.fillRect(14, 22, 8, 3); ctx.fillRect(14, 30, 8, 3); ctx.fillRect(14, 38, 8, 3);
   ctx.fillRect(6, 10, 116, 2);
   ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('HELIOS DYN', 32, 27);
-  ctx.fillStyle = '#e5b94c'; ctx.font = 'bold 9px monospace'; ctx.fillText('HV-RAIL // CAP-88', 32, 42);
+  ctx.fillText('HELIOS', 34, 27, 82);
+  ctx.fillStyle = '#e5b94c'; ctx.font = 'bold 9px monospace'; ctx.fillText('RAIL & ENERGY', 34, 42, 82);
   quantizeStencilAlpha(ctx, w, h, 92, 232);
   for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.11) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -694,9 +694,9 @@ function genTianheCrate() {
   ctx.fillRect(20, 15, 2, 5); ctx.fillRect(20, 38, 2, 5);
   ctx.fillRect(7, 28, 5, 2); ctx.fillRect(30, 28, 5, 2); ctx.fillRect(19, 27, 4, 4);
   ctx.fillStyle = '#dce4ec'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('TIANHE', 40, 26);
-  ctx.fillStyle = '#2dd4a4'; ctx.fillRect(40, 35, 76, 2);
-  ctx.fillStyle = '#9ac8bc'; ctx.font = 'bold 9px monospace'; ctx.fillText('SMART-OPT // TH-09', 40, 44);
+  ctx.fillText('TIANHE', 38, 26, 78);
+  ctx.fillStyle = '#2dd4a4'; ctx.fillRect(38, 35, 76, 2);
+  ctx.fillStyle = '#9ac8bc'; ctx.font = 'bold 9px monospace'; ctx.fillText('SMART ARMS', 38, 44, 78);
   quantizeStencilAlpha(ctx, w, h, 90, 234);
   for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.07) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -734,8 +734,8 @@ function genQuarantineSeal() {
   ctx.fillStyle = '#181c22';
   for (let x = 10; x < 118; x += 14) ctx.fillRect(x, 10, 6, 10);
   ctx.fillStyle = '#d4dce4'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('QUARANTINE', 64, 31);
-  ctx.fillStyle = '#c94038'; ctx.font = 'bold 9px monospace'; ctx.fillText('CASCADE LOCK // Z-04', 64, 42);
+  ctx.fillText('QUARANTINE', 64, 31, 108);
+  ctx.fillStyle = '#c94038'; ctx.font = 'bold 9px monospace'; ctx.fillText('LOCKDOWN', 64, 42, 108);
   quantizeStencilAlpha(ctx, w, h, 94, 224);
   for (let y = 8; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.17) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -748,8 +748,8 @@ function genShelterTunnel() {
   ctx.fillRect(18, 22, 14, 6);
   ctx.beginPath(); ctx.moveTo(32, 16); ctx.lineTo(42, 25); ctx.lineTo(32, 34); ctx.closePath(); ctx.fill();
   ctx.fillStyle = '#d0dbe2'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('SHIELDED', 48, 24); ctx.fillText('TUNNEL', 48, 38);
-  ctx.fillStyle = '#58a882'; ctx.font = 'bold 8px monospace'; ctx.fillText('SWEEP SHELTER // B2', 18, 48);
+  ctx.fillText('SHIELDED', 48, 24, 68); ctx.fillText('TUNNEL', 48, 38, 68);
+  ctx.fillStyle = '#58a882'; ctx.font = 'bold 8px monospace'; ctx.fillText('SHELTER', 48, 48, 68);
   quantizeStencilAlpha(ctx, w, h, 92, 226);
   for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.14) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -776,17 +776,6 @@ function genBulkheadWarning() {
     ctx.fillStyle = '#181d24';
     ctx.fillRect(6 + Math.floor(rng() * (size - 12)), 6 + Math.floor(rng() * (size - 12)), 1, 1);
   }
-  return c;
-}
-function genRogueAiTag() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
-  const rng = createSeededRng(0x055eee15);
-  ctx.fillStyle = '#c6ced6'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('SWEEP 15:00', 10, 24);
-  ctx.fillStyle = '#c94038'; ctx.font = 'bold 11px monospace'; ctx.fillText('NO SIGNAL // DUCK', 10, 44);
-  ctx.fillRect(8, 33, 110, 2); ctx.fillRect(102, 12, 3, 18); ctx.fillRect(108, 14, 3, 16);
-  quantizeStencilAlpha(ctx, w, h, 88, 210);
-  for (let y = 10; y < 56; y++) for (let x = 6; x < 122; x++) if (rng() < 0.24) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 
@@ -821,7 +810,6 @@ const ASSETS = {
     { title: 'Quarantine Seal', tag: '<span class="tag tag-lore">LORE</span>', meta: '128×64 · 32 KB', fn: 'createQuarantineSealStencilTexture()', canvas: genQuarantineSeal(), transparent: true },
     { title: 'Shielded Tunnel Sign', tag: '<span class="tag tag-lore">LORE</span>', meta: '128×64 · 32 KB', fn: 'createShelterTunnelStencilTexture()', canvas: genShelterTunnel(), transparent: true },
     { title: 'Inner-City Bulkhead Sign', tag: '<span class="tag tag-lore">LORE</span>', meta: '128×128 · 64 KB', fn: 'createBulkheadWarningTexture()', canvas: genBulkheadWarning(), transparent: false },
-    { title: '15-Min Sweep Scav Tag', tag: '<span class="tag tag-lore">LORE</span>', meta: '128×64 · 32 KB', fn: 'createRogueAiGlitchTagTexture()', canvas: genRogueAiTag(), transparent: true },
   ],
 };
 
@@ -937,7 +925,7 @@ function renderComposite() {
   ctx.drawImage(ASSETS.big3[1].canvas, 130, 16, 112, 56);
   ctx.drawImage(ASSETS.big3[2].canvas, 250, 16, 112, 56);
   ctx.drawImage(ASSETS.lore[2].canvas, 376, 8, 94, 94);
-  ctx.drawImage(ASSETS.lore[3].canvas, 14, 72, 96, 48);
+  ctx.drawImage(ASSETS.lore[0].canvas, 14, 68, 100, 46);
   ctx.drawImage(ASSETS.exporters[4].canvas, 490, 10, 124, 62);
   ctx.drawImage(ASSETS.exporters[5].canvas, 622, 10, 124, 62);
   ctx.drawImage(ASSETS.lore[1].canvas, 556, 70, 112, 46);
