@@ -1,9 +1,41 @@
+import type { Vec2 } from './geometry.js';
+
 export type CoverType = 'FULL_WALL' | 'MID_COVER' | 'LOW_COVER' | 'DECOR_ONLY';
 
-/** Locked to axis-aligned rotations for FULL_WALL to keep structural walls orthogonal. */
+export const OUTER_LAYER_MAP_SIZE_M = 540;
+
+export type CorpTheme = 'KUROGANE' | 'VANGUARD' | 'AEGIS';
+export const CORP_THEMES: readonly CorpTheme[] = ['KUROGANE', 'VANGUARD', 'AEGIS'];
+
+export type MapOrientationDeg = 0 | 90 | 180 | 270;
+export const MAP_ORIENTATIONS: readonly MapOrientationDeg[] = [0, 90, 180, 270];
+
+export type BlockArchetype = 'STREET' | 'COMPOUND';
+export type ArteryKind = 'HIGHWAY' | 'FREIGHT_RAIL';
+export type CrossingKind = 'INTERSECTION' | 'GRADE_CROSSING';
+export type BoundaryKind =
+  | 'BULKHEAD'
+  | 'COLLAPSE_BLOCKADE'
+  | 'JACKKNIFED_CONVOY'
+  | 'QUARANTINE_WALL';
+
+export type CityUtilityKind =
+  | 'VENTILATION_SHAFT'
+  | 'TURBINE_WELL'
+  | 'INCINERATOR_PIT'
+  | 'SINKHOLE_CHASM'
+  | 'SUBSTATION_YARD'
+  | 'PIPE_MANIFOLD_HUB'
+  | 'CARGO_GANTRY_YARD'
+  | 'COOLING_BASIN';
+
+export type CompoundEntryKind = 'GATE' | 'BREACH';
+export type ObjectiveAnchorKind = 'COMPOUND_CORE' | 'UTILITY_HUB' | 'CHECKPOINT' | 'TRANSIT';
+
+/** Locked to axis-aligned rotations for legacy FULL_WALL blocks. */
 export type AxisRotationY = 0 | 1.5707963267948966; // 0 or Math.PI / 2
 
-/** 8-direction octant rotations (k * Math.PI / 4, k = 0..7) for cover and decor. */
+/** 8-direction octant rotations (k * Math.PI / 4, k = 0..7) for legacy cover/editor tools. */
 export type OctantRotationY =
   | 0
   | 0.7853981633974483
@@ -33,7 +65,7 @@ function normalizePositiveAngle(rad: number): number {
   return Math.abs(mod - TWO_PI) < 1e-4 ? 0 : mod;
 }
 
-/** True if rotation matches 0 or Math.PI / 2 (strict FULL_WALL axis alignment). */
+/** True if rotation matches 0 or Math.PI / 2 (strict legacy FULL_WALL axis alignment). */
 export function isAxisAlignedRotation(rad: number): boolean {
   const norm = normalizePositiveAngle(rad);
   if (!Number.isFinite(norm)) return false;
@@ -79,16 +111,109 @@ export interface ReservedBuildingPad {
   visualHeight?: number;
 }
 
+export interface MapArtery {
+  id: string;
+  kind: ArteryKind;
+  width: number;
+  elevationY: number; // 0 for open at-grade ruined highways & railbeds
+  points: Vec2[];
+}
+
+export interface ArteryCrossing {
+  id: string;
+  arteryId: string;
+  kind: CrossingKind;
+  x: number;
+  z: number;
+  width: number; // Clear debris-free crossing width
+  length: number; // Span across artery
+  rotationY: number;
+}
+
+export interface CompoundGate {
+  id: string;
+  kind: CompoundEntryKind; // Intact GATE or blown-out rubble BREACH
+  x: number;
+  z: number;
+  width: number;
+  normalX: number;
+  normalZ: number;
+}
+
+export interface CityBlock {
+  id: string;
+  archetype: BlockArchetype;
+  polygon: Vec2[];
+  centroid: Vec2;
+  area: number;
+  corpTheme?: CorpTheme;
+  gates?: CompoundGate[];
+}
+
+export interface CityUtilitySite {
+  id: string;
+  kind: CityUtilityKind;
+  x: number;
+  z: number;
+  radius: number; // Outer reserved clearing radius
+  pitRadius: number; // Impassable y<0 shaft/chasm radius (0 for walkable utility yards)
+  depthY: number; // Visual depth below y=0 (negative for pits, 0 for at-grade yards)
+  bladeCount?: number; // Turbine blades for VENTILATION_SHAFT / TURBINE_WELL
+  polygon?: Vec2[]; // Reserved open parcel polygon
+}
+
+export interface OverheadPipeRun {
+  id: string;
+  kind: 'STEAM_CONDUIT' | 'COOLANT_MAIN' | 'POWER_TRUSS';
+  elevationY: number; // > 4.0m visual-only overhead infrastructure (zero y=0 collision)
+  width: number;
+  points: Vec2[];
+}
+
+export interface EvacCheckpoint {
+  id: string;
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  rotationY: number;
+  edge: CardinalSide;
+}
+
+export interface ObjectiveAnchor {
+  id: string;
+  kind: ObjectiveAnchorKind;
+  x: number;
+  z: number;
+  radius: number;
+  blockId?: string;
+}
+
+export interface MapLayoutMetadata {
+  seed: string;
+  corpTheme: CorpTheme;
+  orientationDeg: MapOrientationDeg;
+  bulkheadEdge: CardinalSide | null;
+  boundaries: Record<CardinalSide, BoundaryKind>;
+  arteries: MapArtery[];
+  crossings: ArteryCrossing[];
+  cityBlocks: CityBlock[];
+  cityUtilities: CityUtilitySite[];
+  overheadPipes: OverheadPipeRun[];
+  evacCheckpoint?: EvacCheckpoint;
+  objectiveAnchors: ObjectiveAnchor[];
+}
+
 export interface MapColliderBlock {
   id: string;
-  meshId: string; // InstancedMesh key (e.g., "brutalist_tower_a")
-  x: number; // Center X on y=0 plane
-  z: number; // Center Z on y=0 plane
-  width: number; // X extent (before rotation)
-  depth: number; // Z extent (before rotation)
-  visualHeight: number; // >= 3.0m FULL_WALL; 1.5-2.8m MID_COVER; 0.85-1.35m LOW_COVER
-  rotationY: OctantRotationY; // FULL_WALL restricted to 0 | Math.PI / 2; cover/decor support 8 octants
-  coverType: CoverType; // FULL_WALL blocks FOV+bullets+cutaway; MID_COVER blocks FOV+bullets; LOW_COVER blocks bullets only
+  meshId: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  visualHeight: number;
+  rotationY: number;
+  coverType: CoverType;
 }
 
 export interface MapZone {
@@ -99,17 +224,12 @@ export interface MapZone {
   radius: number;
 }
 
-/**
- * Coordinate convention (Locked v1.5):
- * The playable ground plane y=0 is centered at (0, 0),
- * spanning x in [-bounds.width / 2, +bounds.width / 2]
- * and z in [-bounds.depth / 2, +bounds.depth / 2].
- */
 export interface MapDefinition {
   id: string;
   version: number;
-  bounds: { width: number; depth: number }; // 200m x 200m current; 400m x 400m Phase 4B
-  navGridCellSize: number; // 1.0m or 2.0m; server rasterizes blocks -> A* & LOS grid
+  bounds: { width: number; depth: number };
+  navGridCellSize: number;
+  layout?: MapLayoutMetadata;
   districts?: MapDistrict[];
   reservedMegaBuildings?: ReservedBuildingPad[];
   blocks: MapColliderBlock[];
@@ -117,10 +237,6 @@ export interface MapDefinition {
   lootSpawns: Array<{ x: number; z: number; tier: 1 | 2 | 3 }>;
 }
 
-/**
- * Resolves the most specific (smallest-area) district containing (x, z),
- * tie-breaking by highest dangerTier.
- */
 export function findDistrictAt(map: MapDefinition, x: number, z: number): MapDistrict | null {
   if (!map.districts || map.districts.length === 0) return null;
   let best: MapDistrict | null = null;
@@ -141,12 +257,6 @@ export function findDistrictAt(map: MapDefinition, x: number, z: number): MapDis
   return best;
 }
 
-/**
- * Required startup validator in packages/shared/src/validateMap.ts:
- * 1. All blocks, zones, and lootSpawns lie inside bounds.
- * 2. No overlapping FULL_WALL colliders (AABB check).
- * 3. Every SPAWN_AIRLOCK has a walkable nav-grid path to every EXTRACTION_PAD (min 2.0m clearance).
- */
 export interface MapValidationResult {
   valid: boolean;
   errors: string[];

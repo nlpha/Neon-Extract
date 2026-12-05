@@ -1,5 +1,17 @@
-import { circleIntersectsOBB, getBlockAABB, type AABB2D } from './geometry.js';
 import {
+  circleIntersectsOBB,
+  getBlockAABB,
+  getBlockOBB,
+  getPolygonAABB,
+  isConvexPolygon,
+  obbsStrictOverlap,
+  polygonArea,
+  polygonsStrictOverlap,
+  type AABB2D,
+  type OBB2D,
+} from './geometry.js';
+import {
+  OUTER_LAYER_MAP_SIZE_M,
   isAxisAlignedRotation,
   isOctantRotation,
   type MapDefinition,
@@ -48,7 +60,6 @@ export function rasterizeNavGrid(
   const halfD = map.bounds.depth * 0.5;
   const blocked = new Uint8Array(cols * rows);
 
-  // 1. Perimeter clearance against map bounds (O(cols + rows) border strips)
   const minValidCol = Math.ceil((clearanceRadius - cellSize * 0.5) / cellSize);
   const maxValidCol = Math.floor((map.bounds.width - clearanceRadius - cellSize * 0.5) / cellSize);
   const minValidRow = Math.ceil((clearanceRadius - cellSize * 0.5) / cellSize);
@@ -73,7 +84,6 @@ export function rasterizeNavGrid(
       if (cx + clearanceRadius > halfW) blocked[rowOffset + col] = 1;
     }
   }
-  // Ensure top/bottom strips beyond minValidRow/maxValidRow are checked accurately
   for (let row = 0; row < clampInt(minValidRow, 0, rows); row++) {
     const cz = -halfD + (row + 0.5) * cellSize;
     if (cz - clearanceRadius < -halfD) blocked.fill(1, row * cols, (row + 1) * cols);
@@ -83,33 +93,16 @@ export function rasterizeNavGrid(
     if (cz + clearanceRadius > halfD) blocked.fill(1, row * cols, (row + 1) * cols);
   }
 
-  // 2. Rasterize each solid block strictly inside its conservative outer-AABB cell span
   const invCell = 1 / cellSize;
   for (const block of map.blocks) {
     if (block.coverType === 'DECOR_ONLY') continue;
     if (!includeLowCover && block.coverType === 'LOW_COVER') continue;
     const b = getBlockAABB(block);
 
-    const c0 = clampInt(
-      Math.floor((b.minX - clearanceRadius + halfW) * invCell - 0.5),
-      0,
-      cols - 1
-    );
-    const c1 = clampInt(
-      Math.ceil((b.maxX + clearanceRadius + halfW) * invCell - 0.5),
-      0,
-      cols - 1
-    );
-    const r0 = clampInt(
-      Math.floor((b.minZ - clearanceRadius + halfD) * invCell - 0.5),
-      0,
-      rows - 1
-    );
-    const r1 = clampInt(
-      Math.ceil((b.maxZ + clearanceRadius + halfD) * invCell - 0.5),
-      0,
-      rows - 1
-    );
+    const c0 = clampInt(Math.floor((b.minX - clearanceRadius + halfW) * invCell - 0.5), 0, cols - 1);
+    const c1 = clampInt(Math.ceil((b.maxX + clearanceRadius + halfW) * invCell - 0.5), 0, cols - 1);
+    const r0 = clampInt(Math.floor((b.minZ - clearanceRadius + halfD) * invCell - 0.5), 0, rows - 1);
+    const r1 = clampInt(Math.ceil((b.maxZ + clearanceRadius + halfD) * invCell - 0.5), 0, rows - 1);
 
     if (b.obb) {
       const obb = b.obb;
@@ -153,41 +146,45 @@ function aabbStrictOverlap(a: AABB2D, b: AABB2D): boolean {
   );
 }
 
-const VALID_ENTRY_SIDES = new Set(['N', 'S', 'E', 'W']);
+const VALID_ENTRY_SIDES = new Set<string>(['N', 'S', 'E', 'W']);
+const VALID_CORP_THEMES = new Set<string>(['KUROGANE', 'VANGUARD', 'AEGIS']);
+const VALID_ARCHETYPES = new Set<string>(['STREET', 'COMPOUND']);
+const VALID_ARTERY_KINDS = new Set<string>(['HIGHWAY', 'FREIGHT_RAIL']);
+const VALID_CROSSING_KINDS = new Set<string>(['INTERSECTION', 'GRADE_CROSSING']);
 
-/**
- * Validates map bounds, block rotations, cover heights, non-overlapping FULL_WALL colliders,
- * optional districts & reservedMegaBuildings, and walkable path connectivity with >= 2.0m clearance
- * (1.0m radius) between every SPAWN_AIRLOCK and every EXTRACTION_PAD.
- */
 export function validateMap(map: MapDefinition): MapValidationResult {
   const errors: string[] = [];
   const halfW = map.bounds.width * 0.5;
   const halfD = map.bounds.depth * 0.5;
+  const isOrganicLayout = Boolean(map.layout);
 
-  const fullWallAABBs: Array<{ id: string; aabb: AABB2D }> = [];
+  const fullWalls: Array<{ id: string; aabb: AABB2D; obb: OBB2D }> = [];
 
   for (const block of map.blocks) {
     const aabb = getBlockAABB(block);
     if (
-      aabb.minX < -halfW - 1e-4 ||
-      aabb.maxX > halfW + 1e-4 ||
-      aabb.minZ < -halfD - 1e-4 ||
-      aabb.maxZ > halfD + 1e-4
+      aabb.minX < -halfW - 1e-3 ||
+      aabb.maxX > halfW + 1e-3 ||
+      aabb.minZ < -halfD - 1e-3 ||
+      aabb.maxZ > halfD + 1e-3
     ) {
       errors.push(`Block '${block.id}' lies outside map bounds`);
     }
 
-    if (block.coverType === 'FULL_WALL') {
-      if (!isAxisAlignedRotation(block.rotationY)) {
+    if (!Number.isFinite(block.rotationY)) {
+      errors.push(`Block '${block.id}' has non-finite rotationY`);
+    } else if (!isOrganicLayout) {
+      if (block.coverType === 'FULL_WALL') {
+        if (!isAxisAlignedRotation(block.rotationY)) {
+          errors.push(
+            `FULL_WALL block '${block.id}' rotationY=${block.rotationY} must be axis-aligned (0 or Math.PI/2)`
+          );
+        }
+      } else if (!isOctantRotation(block.rotationY)) {
         errors.push(
-          `FULL_WALL block '${block.id}' rotationY=${block.rotationY} must be axis-aligned (0 or Math.PI/2)`
+          `Block '${block.id}' rotationY=${block.rotationY} must align to 8 octant directions (k * Math.PI/4)`
         );
       }
-    } else if (!isOctantRotation(block.rotationY)) {
-      errors.push(
-        `Block '${block.id}' rotationY=${block.rotationY} must align to 8 octant directions (k * Math.PI/4)`
-      );
     }
 
     if (block.coverType === 'FULL_WALL' && block.visualHeight < 3.0) {
@@ -211,17 +208,138 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
 
     if (block.coverType === 'FULL_WALL') {
-      fullWallAABBs.push({ id: block.id, aabb });
+      fullWalls.push({ id: block.id, aabb, obb: getBlockOBB(block) });
     }
   }
 
-  // Check overlapping FULL_WALL colliders
-  for (let i = 0; i < fullWallAABBs.length; i++) {
-    for (let j = i + 1; j < fullWallAABBs.length; j++) {
-      if (aabbStrictOverlap(fullWallAABBs[i].aabb, fullWallAABBs[j].aabb)) {
-        errors.push(
-          `FULL_WALL blocks '${fullWallAABBs[i].id}' and '${fullWallAABBs[j].id}' overlap`
-        );
+  for (let i = 0; i < fullWalls.length; i++) {
+    for (let j = i + 1; j < fullWalls.length; j++) {
+      if (!aabbStrictOverlap(fullWalls[i].aabb, fullWalls[j].aabb)) continue;
+      if (!isOrganicLayout || obbsStrictOverlap(fullWalls[i].obb, fullWalls[j].obb, 1e-2)) {
+        errors.push(`FULL_WALL blocks '${fullWalls[i].id}' and '${fullWalls[j].id}' overlap`);
+      }
+    }
+  }
+
+  // Phase 4A/4B Organic Layout validation
+  if (map.layout) {
+    const layout = map.layout;
+    if (
+      map.bounds.width !== OUTER_LAYER_MAP_SIZE_M ||
+      map.bounds.depth !== OUTER_LAYER_MAP_SIZE_M
+    ) {
+      errors.push(
+        `Organic layout map bounds must be ${OUTER_LAYER_MAP_SIZE_M}m x ${OUTER_LAYER_MAP_SIZE_M}m`
+      );
+    }
+    if (!VALID_CORP_THEMES.has(layout.corpTheme)) {
+      errors.push(`Invalid layout corpTheme '${layout.corpTheme}'`);
+    }
+    if (layout.bulkheadEdge !== null && layout.boundaries[layout.bulkheadEdge] !== 'BULKHEAD') {
+      errors.push(`bulkheadEdge '${layout.bulkheadEdge}' must have boundary kind 'BULKHEAD'`);
+    }
+    if (layout.arteries.length < 1 || layout.arteries.length > 2) {
+      errors.push(`Layout must define 1-2 major arteries (got ${layout.arteries.length})`);
+    }
+    for (const art of layout.arteries) {
+      if (!VALID_ARTERY_KINDS.has(art.kind)) {
+        errors.push(`Artery '${art.id}' has invalid kind '${art.kind}'`);
+      }
+    }
+    for (const cr of layout.crossings) {
+      if (!VALID_CROSSING_KINDS.has(cr.kind)) {
+        errors.push(`Crossing '${cr.id}' has invalid kind '${cr.kind}'`);
+      }
+    }
+    if (layout.objectiveAnchors.length < 2 || layout.objectiveAnchors.length > 4) {
+      errors.push(
+        `Layout must reserve 2-4 objective anchors (got ${layout.objectiveAnchors.length})`
+      );
+    }
+
+    const blockPolys: Array<{
+      id: string;
+      aabb: AABB2D;
+      poly: (typeof layout.cityBlocks)[number]['polygon'];
+    }> = [];
+    const blockIds = new Set<string>();
+    let compoundCount = 0;
+
+    for (const cb of layout.cityBlocks) {
+      if (blockIds.has(cb.id)) {
+        errors.push(`Duplicate cityBlock id '${cb.id}'`);
+      }
+      blockIds.add(cb.id);
+      if (!VALID_ARCHETYPES.has(cb.archetype)) {
+        errors.push(`CityBlock '${cb.id}' has invalid archetype '${cb.archetype}'`);
+      }
+      if (!isConvexPolygon(cb.polygon) || polygonArea(cb.polygon) < 50) {
+        errors.push(`CityBlock '${cb.id}' must be a valid non-degenerate convex polygon`);
+        continue;
+      }
+      const aabb = getPolygonAABB(cb.polygon);
+      if (
+        aabb.minX < -halfW - 1e-3 ||
+        aabb.maxX > halfW + 1e-3 ||
+        aabb.minZ < -halfD - 1e-3 ||
+        aabb.maxZ > halfD + 1e-3
+      ) {
+        errors.push(`CityBlock '${cb.id}' lies outside map bounds`);
+      }
+      if (cb.archetype === 'COMPOUND') {
+        compoundCount++;
+        if (cb.corpTheme !== layout.corpTheme) {
+          errors.push(`COMPOUND '${cb.id}' corpTheme must match map corpTheme '${layout.corpTheme}'`);
+        }
+        const gateCount = cb.gates?.length ?? 0;
+        if (gateCount < 1 || gateCount > 3) {
+          errors.push(`COMPOUND '${cb.id}' must have 1-3 gates/breaches (got ${gateCount})`);
+        }
+      }
+      blockPolys.push({ id: cb.id, aabb, poly: cb.polygon });
+    }
+
+    if (compoundCount < 2) {
+      errors.push(`Layout must contain at least 2 COMPOUND cityBlocks (got ${compoundCount})`);
+    }
+
+    for (let i = 0; i < blockPolys.length; i++) {
+      for (let j = i + 1; j < blockPolys.length; j++) {
+        if (!aabbStrictOverlap(blockPolys[i].aabb, blockPolys[j].aabb)) continue;
+        if (polygonsStrictOverlap(blockPolys[i].poly, blockPolys[j].poly, 1e-2)) {
+          errors.push(`CityBlocks '${blockPolys[i].id}' and '${blockPolys[j].id}' overlap`);
+        }
+      }
+    }
+
+    for (const util of layout.cityUtilities) {
+      if (
+        util.x - util.radius < -halfW - 1e-3 ||
+        util.x + util.radius > halfW + 1e-3 ||
+        util.z - util.radius < -halfD - 1e-3 ||
+        util.z + util.radius > halfD + 1e-3
+      ) {
+        errors.push(`CityUtility '${util.id}' lies outside map bounds`);
+      }
+    }
+
+    for (const pipe of layout.overheadPipes) {
+      if (pipe.elevationY <= 4.0) {
+        errors.push(`OverheadPipe '${pipe.id}' must have elevationY > 4.0m (got ${pipe.elevationY})`);
+      }
+      if (pipe.points.length < 2) {
+        errors.push(`OverheadPipe '${pipe.id}' must have at least 2 points`);
+      }
+    }
+
+    for (const anchor of layout.objectiveAnchors) {
+      if (
+        anchor.x - anchor.radius < -halfW ||
+        anchor.x + anchor.radius > halfW ||
+        anchor.z - anchor.radius < -halfD ||
+        anchor.z + anchor.radius > halfD
+      ) {
+        errors.push(`ObjectiveAnchor '${anchor.id}' lies outside map bounds`);
       }
     }
   }
@@ -230,9 +348,7 @@ export function validateMap(map: MapDefinition): MapValidationResult {
   const districtIds = new Set<string>();
   if (map.districts) {
     for (const dist of map.districts) {
-      if (districtIds.has(dist.id)) {
-        errors.push(`Duplicate district id '${dist.id}'`);
-      }
+      if (districtIds.has(dist.id)) errors.push(`Duplicate district id '${dist.id}'`);
       districtIds.add(dist.id);
       if (
         dist.dangerTier !== 1 &&
@@ -243,9 +359,7 @@ export function validateMap(map: MapDefinition): MapValidationResult {
         errors.push(`District '${dist.id}' has invalid dangerTier ${dist.dangerTier}`);
       }
       const { minX, maxX, minZ, maxZ } = dist.bounds;
-      if (!(minX < maxX && minZ < maxZ)) {
-        errors.push(`District '${dist.id}' has degenerate bounds`);
-      }
+      if (!(minX < maxX && minZ < maxZ)) errors.push(`District '${dist.id}' has degenerate bounds`);
       if (
         minX < -halfW - 1e-4 ||
         maxX > halfW + 1e-4 ||
@@ -293,7 +407,6 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
   }
 
-  // Zones bounds
   const spawns = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
   const extracts = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
 
@@ -318,17 +431,17 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
   }
 
-  // Connectivity BFS with 1.0m clearance radius (min 2.0m passage), single component pass per spawn component
+  // Connectivity BFS with 1.0m clearance radius (min 2.0m passage)
   const navGrid = rasterizeNavGrid(map, 1.0, true);
   const totalCells = navGrid.cols * navGrid.rows;
   const compId = new Int32Array(totalCells);
   const queue = new Int32Array(totalCells);
 
-  const findNearestWalkable = (wx: number, wz: number): number | null => {
+  const findNearestWalkable = (wx: number, wz: number, maxRadiusCells = 3): number | null => {
     const start = worldToGrid(wx, wz, navGrid);
     const startIdx = start.row * navGrid.cols + start.col;
     if (navGrid.blocked[startIdx] === 0) return startIdx;
-    for (let r = 1; r <= 3; r++) {
+    for (let r = 1; r <= maxRadiusCells; r++) {
       for (let dr = -r; dr <= r; dr++) {
         for (let dc = -r; dc <= r; dc++) {
           const nc = start.col + dc;
@@ -352,6 +465,7 @@ export function validateMap(map: MapDefinition): MapValidationResult {
   const cols = navGrid.cols;
   const rows = navGrid.rows;
   const blocked = navGrid.blocked;
+  let primaryComp = 0;
 
   for (const spawn of spawns) {
     const startIdx = findNearestWalkable(spawn.x, spawn.z);
@@ -404,10 +518,37 @@ export function validateMap(map: MapDefinition): MapValidationResult {
       }
     }
 
+    if (primaryComp === 0) primaryComp = spawnComp;
+
     for (const extract of extractIndices) {
       if (extract.idx === null || compId[extract.idx] !== spawnComp) {
         errors.push(
           `SPAWN_AIRLOCK '${spawn.id}' has no >=2.0m clearance path to EXTRACTION_PAD '${extract.id}'`
+        );
+      }
+    }
+  }
+
+  if (map.layout && primaryComp !== 0) {
+    for (const cr of map.layout.crossings) {
+      const idx = findNearestWalkable(cr.x, cr.z, 2);
+      if (idx === null || compId[idx] !== primaryComp) {
+        errors.push(`Crossing '${cr.id}' is not walkable/connected to primary map component`);
+      }
+    }
+    for (const anchor of map.layout.objectiveAnchors) {
+      const idx = findNearestWalkable(anchor.x, anchor.z, 2);
+      if (idx === null || compId[idx] !== primaryComp) {
+        errors.push(
+          `ObjectiveAnchor '${anchor.id}' is not reachable from spawns (>=2.0m clearance)`
+        );
+      }
+    }
+    for (const cb of map.layout.cityBlocks) {
+      const idx = findNearestWalkable(cb.centroid.x, cb.centroid.z, 3);
+      if (idx === null || compId[idx] !== primaryComp) {
+        errors.push(
+          `CityBlock '${cb.id}' (${cb.archetype}) is isolated from primary walkable component`
         );
       }
     }

@@ -1,4 +1,9 @@
-import type { CoverType, MapColliderBlock } from './mapSchema.js';
+import type { CoverType, MapColliderBlock, MapOrientationDeg } from './mapSchema.js';
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
 
 export interface OBB2D {
   id?: string;
@@ -64,7 +69,7 @@ export function getBlockOBB(block: MapColliderBlock): OBB2D {
  */
 export function getBlockCorners2D(
   block: Pick<MapColliderBlock, 'x' | 'z' | 'width' | 'depth' | 'rotationY'>
-): Array<{ x: number; z: number }> {
+): Vec2[] {
   const hw = block.width * 0.5;
   const hd = block.depth * 0.5;
   const cos = Math.cos(block.rotationY);
@@ -101,7 +106,7 @@ export function dirToYaw(dx: number, dz: number): number {
   return Math.atan2(dz, dx);
 }
 
-export function yawToDir(yaw: number): { x: number; z: number } {
+export function yawToDir(yaw: number): Vec2 {
   return { x: Math.cos(yaw), z: Math.sin(yaw) };
 }
 
@@ -142,6 +147,305 @@ export function clampMoveInput(moveX: number, moveZ: number): { moveX: number; m
   }
   const len = Math.sqrt(lenSq);
   return { moveX: moveX / len, moveZ: moveZ / len };
+}
+
+/**
+ * Exact 90-degree clockwise rotation in XZ (top-down where +X is East, +Z is South):
+ * 0°: N->N, 90°: N->E, 180°: N->S, 270°: N->W.
+ */
+export function rotatePoint90(x: number, z: number, deg: MapOrientationDeg): Vec2 {
+  if (deg === 90) return { x: -z, z: x };
+  if (deg === 180) return { x: -x, z: -z };
+  if (deg === 270) return { x: z, z: -x };
+  return { x, z };
+}
+
+/**
+ * Returns the Three.js +Y rotationY delta corresponding to rotatePoint90(x, z, deg).
+ */
+export function orientationDeltaRotationY(deg: MapOrientationDeg): number {
+  if (deg === 90) return -Math.PI / 2;
+  if (deg === 180) return Math.PI;
+  if (deg === 270) return Math.PI / 2;
+  return 0;
+}
+
+/** Signed polygon area in XZ plane (positive for positive orientation). */
+export function signedPolygonArea(poly: readonly Vec2[]): number {
+  const n = poly.length;
+  if (n < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    sum += a.x * b.z - b.x * a.z;
+  }
+  return sum * 0.5;
+}
+
+export function polygonArea(poly: readonly Vec2[]): number {
+  return Math.abs(signedPolygonArea(poly));
+}
+
+export function ensurePositiveWinding(poly: readonly Vec2[]): Vec2[] {
+  const copy = poly.map((p) => ({ x: p.x, z: p.z }));
+  if (signedPolygonArea(copy) < 0) {
+    copy.reverse();
+  }
+  return copy;
+}
+
+export function polygonCentroid(poly: readonly Vec2[]): Vec2 {
+  const n = poly.length;
+  if (n === 0) return { x: 0, z: 0 };
+  const area2 = signedPolygonArea(poly) * 2;
+  if (Math.abs(area2) < 1e-8) {
+    let sx = 0;
+    let sz = 0;
+    for (const p of poly) {
+      sx += p.x;
+      sz += p.z;
+    }
+    return { x: sx / n, z: sz / n };
+  }
+  let cx = 0;
+  let cz = 0;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const cross = a.x * b.z - b.x * a.z;
+    cx += (a.x + b.x) * cross;
+    cz += (a.z + b.z) * cross;
+  }
+  const inv = 1 / (3 * area2);
+  return { x: cx * inv, z: cz * inv };
+}
+
+export function getPolygonAABB(poly: readonly Vec2[]): AABB2D {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of poly) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+export function isConvexPolygon(poly: readonly Vec2[], eps = 1e-4): boolean {
+  const n = poly.length;
+  if (n < 3) return false;
+  let sign = 0;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const c = poly[(i + 2) % n];
+    const cross = (b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x);
+    if (Math.abs(cross) <= eps) continue;
+    const s = cross > 0 ? 1 : -1;
+    if (sign === 0) {
+      sign = s;
+    } else if (sign !== s) {
+      return false;
+    }
+  }
+  return sign !== 0;
+}
+
+/**
+ * Clips a convex polygon against the half-plane nx * x + nz * z >= offset
+ * (Sutherland-Hodgman). Returns [] if completely clipped away.
+ */
+export function clipPolygonHalfPlane(
+  poly: readonly Vec2[],
+  nx: number,
+  nz: number,
+  offset: number
+): Vec2[] {
+  const n = poly.length;
+  if (n < 3) return [];
+  const out: Vec2[] = [];
+  const eps = 1e-7;
+
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const da = nx * a.x + nz * a.z - offset;
+    const db = nx * b.x + nz * b.z - offset;
+    const aIn = da >= -eps;
+    const bIn = db >= -eps;
+
+    if (aIn && bIn) {
+      out.push({ x: b.x, z: b.z });
+    } else if (aIn && !bIn) {
+      const denom = da - db;
+      if (Math.abs(denom) > 1e-12) {
+        const t = da / denom;
+        out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+    } else if (!aIn && bIn) {
+      const denom = da - db;
+      if (Math.abs(denom) > 1e-12) {
+        const t = da / denom;
+        out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+      out.push({ x: b.x, z: b.z });
+    }
+  }
+
+  // Deduplicate near-identical consecutive vertices
+  const cleaned: Vec2[] = [];
+  for (const p of out) {
+    const prev = cleaned[cleaned.length - 1];
+    if (!prev || Math.hypot(p.x - prev.x, p.z - prev.z) > 1e-4) {
+      cleaned.push(p);
+    }
+  }
+  if (
+    cleaned.length >= 2 &&
+    Math.hypot(
+      cleaned[0].x - cleaned[cleaned.length - 1].x,
+      cleaned[0].z - cleaned[cleaned.length - 1].z
+    ) <= 1e-4
+  ) {
+    cleaned.pop();
+  }
+  return cleaned.length >= 3 ? cleaned : [];
+}
+
+/**
+ * Insets a convex polygon inward by `inset` meters along every edge normal.
+ */
+export function insetConvexPolygon(poly: readonly Vec2[], inset: number): Vec2[] {
+  if (poly.length < 3) return [];
+  if (inset <= 0) return ensurePositiveWinding(poly);
+  let cur = ensurePositiveWinding(poly);
+  const orig = cur;
+  for (let i = 0; i < orig.length; i++) {
+    const a = orig[i];
+    const b = orig[(i + 1) % orig.length];
+    const ex = b.x - a.x;
+    const ez = b.z - a.z;
+    const len = Math.hypot(ex, ez);
+    if (len < 1e-6) continue;
+    // For positive signed area (x_i*z_{i+1} - x_{i+1}*z_i > 0), inward normal is (-ez, ex) / len
+    const nx = -ez / len;
+    const nz = ex / len;
+    const offset = nx * a.x + nz * a.z + inset;
+    cur = clipPolygonHalfPlane(cur, nx, nz, offset);
+    if (cur.length < 3) return [];
+  }
+  return cur;
+}
+
+export function pointInConvexPolygon(
+  px: number,
+  pz: number,
+  poly: readonly Vec2[],
+  margin = 0
+): boolean {
+  const n = poly.length;
+  if (n < 3) return false;
+  const sign = signedPolygonArea(poly) >= 0 ? 1 : -1;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const ex = b.x - a.x;
+    const ez = b.z - a.z;
+    const len = Math.hypot(ex, ez);
+    if (len < 1e-8) continue;
+    const nx = (-ez / len) * sign;
+    const nz = (ex / len) * sign;
+    const dist = (px - a.x) * nx + (pz - a.z) * nz;
+    if (dist < -margin) return false;
+  }
+  return true;
+}
+
+/**
+ * 2D Separating Axis Theorem (SAT) strict overlap test for two convex polygons.
+ * Returns true if their interiors overlap by more than `eps` meters.
+ */
+export function polygonsStrictOverlap(
+  polyA: readonly Vec2[],
+  polyB: readonly Vec2[],
+  eps = 1e-3
+): boolean {
+  if (polyA.length < 3 || polyB.length < 3) return false;
+
+  const testAxes = (poly: readonly Vec2[]): boolean => {
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % n];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const len = Math.hypot(ex, ez);
+      if (len < 1e-8) continue;
+      const ax = -ez / len;
+      const az = ex / len;
+
+      let minA = Infinity;
+      let maxA = -Infinity;
+      for (const p of polyA) {
+        const proj = p.x * ax + p.z * az;
+        if (proj < minA) minA = proj;
+        if (proj > maxA) maxA = proj;
+      }
+
+      let minB = Infinity;
+      let maxB = -Infinity;
+      for (const p of polyB) {
+        const proj = p.x * ax + p.z * az;
+        if (proj < minB) minB = proj;
+        if (proj > maxB) maxB = proj;
+      }
+
+      if (maxA <= minB + eps || maxB <= minA + eps) {
+        return false; // Separating axis found
+      }
+    }
+    return true;
+  };
+
+  return testAxes(polyA) && testAxes(polyB);
+}
+
+export function obbsStrictOverlap(a: OBB2D, b: OBB2D, eps = 1e-3): boolean {
+  const cornersA = getBlockCorners2D({
+    x: a.cx,
+    z: a.cz,
+    width: a.halfW * 2,
+    depth: a.halfD * 2,
+    rotationY: a.rotationY,
+  });
+  const cornersB = getBlockCorners2D({
+    x: b.cx,
+    z: b.cz,
+    width: b.halfW * 2,
+    depth: b.halfD * 2,
+    rotationY: b.rotationY,
+  });
+  return polygonsStrictOverlap(cornersA, cornersB, eps);
+}
+
+export function distancePointToSegment(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-10) return Math.hypot(px - ax, pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq));
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
 }
 
 /**
