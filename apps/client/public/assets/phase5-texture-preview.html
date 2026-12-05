@@ -549,6 +549,48 @@ function genTireSkid() {
     }
   return c;
 }
+function drawKombinatLogo(ctx, cx, cy, s) {
+  ctx.fillStyle = '#c8c2b0';
+  ctx.fillRect(cx - 20 * s, cy - 22 * s, 40 * s, 8 * s);
+  ctx.fillRect(cx - 20 * s, cy + 14 * s, 40 * s, 8 * s);
+  ctx.fillRect(cx - 20 * s, cy - 14 * s, 10 * s, 28 * s);
+  ctx.fillStyle = '#a85a32';
+  ctx.beginPath();
+  ctx.moveTo(cx - 6 * s, cy);
+  ctx.lineTo(cx + 12 * s, cy - 12 * s);
+  ctx.lineTo(cx + 20 * s, cy - 12 * s);
+  ctx.lineTo(cx + 4 * s, cy);
+  ctx.lineTo(cx + 20 * s, cy + 12 * s);
+  ctx.lineTo(cx + 12 * s, cy + 12 * s);
+  ctx.closePath();
+  ctx.fill();
+}
+function drawHeliosLogo(ctx, cx, cy, s) {
+  ctx.fillStyle = '#e5b94c';
+  ctx.fillRect(cx - 18 * s, cy - 24 * s, 6 * s, 48 * s);
+  ctx.fillRect(cx + 12 * s, cy - 24 * s, 6 * s, 48 * s);
+  ctx.fillRect(cx - 10 * s, cy - 16 * s, 20 * s, 5 * s);
+  ctx.fillRect(cx - 10 * s, cy + 11 * s, 20 * s, 5 * s);
+  ctx.fillStyle = '#e6edf5';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 8 * s);
+  ctx.lineTo(cx + 8 * s, cy);
+  ctx.lineTo(cx, cy + 8 * s);
+  ctx.lineTo(cx - 8 * s, cy);
+  ctx.closePath();
+  ctx.fill();
+}
+function drawTianheLogo(ctx, cx, cy, s) {
+  ctx.strokeStyle = '#2dd4a4';
+  ctx.lineWidth = Math.max(2, Math.round(3 * s));
+  ctx.strokeRect(cx - 16 * s, cy - 16 * s, 32 * s, 32 * s);
+  ctx.fillStyle = '#2dd4a4';
+  ctx.fillRect(cx - 1.5 * s, cy - 26 * s, 3 * s, 10 * s);
+  ctx.fillRect(cx - 1.5 * s, cy + 16 * s, 3 * s, 10 * s);
+  ctx.fillRect(cx - 26 * s, cy - 1.5 * s, 10 * s, 3 * s);
+  ctx.fillRect(cx + 16 * s, cy - 1.5 * s, 10 * s, 3 * s);
+  ctx.fillRect(cx - 4 * s, cy - 4 * s, 8 * s, 8 * s);
+}
 function genKurogane() {
   const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x05c04061);
@@ -562,26 +604,23 @@ function genKurogane() {
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 4;
   ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-    const px = cx + Math.cos(a) * 26, py = cy + Math.sin(a) * 26;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
+  ctx.arc(cx, cy, 26, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = '#d8e2ec';
-  ctx.fillRect(cx - 18, cy - 13, 36, 4);
-  ctx.fillRect(cx - 21, cy - 16, 6, 3);
-  ctx.fillRect(cx + 15, cy - 16, 6, 3);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(cx - 14, cy - 5, 28, 3);
-  ctx.fillRect(cx - 11, cy - 10, 4, 26);
-  ctx.fillRect(cx + 7, cy - 10, 4, 26);
-  ctx.fillStyle = '#d8e2ec';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy + 1); ctx.lineTo(cx + 6, cy + 7);
-  ctx.lineTo(cx, cy + 13); ctx.lineTo(cx - 6, cy + 7);
-  ctx.closePath(); ctx.fill();
+  for (let i = 0; i < 3; i++) {
+    const a = -Math.PI / 2 + i * ((Math.PI * 2) / 3);
+    const tipX = cx + Math.cos(a) * 20, tipY = cy + Math.sin(a) * 20;
+    const baseX = cx + Math.cos(a) * 3, baseY = cy + Math.sin(a) * 3;
+    const midX = cx + Math.cos(a) * 11.5, midY = cy + Math.sin(a) * 11.5;
+    const perpX = -Math.sin(a) * 6.5, perpY = Math.cos(a) * 6.5;
+    ctx.fillStyle = i === 0 ? '#e0eaf4' : '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(midX + perpX, midY + perpY);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(midX - perpX, midY - perpY);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.fillStyle = '#e0eaf4';
   ctx.font = 'bold 28px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText('KUROGANE', 88, 66, 146);
@@ -646,15 +685,16 @@ function genAegis() {
 function genKombinatCrate() {
   const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x05c0ab11);
-  ctx.fillStyle = '#7a8450'; ctx.fillRect(16, 26, 44, 72);
+  ctx.fillStyle = '#2a3028'; ctx.fillRect(14, 24, 52, 80);
+  ctx.fillStyle = '#7a8450'; ctx.fillRect(14, 24, 52, 5); ctx.fillRect(14, 99, 52, 5);
+  drawKombinatLogo(ctx, 40, 64, 0.95);
   ctx.fillStyle = '#c8c2b0';
-  ctx.fillRect(24, 38, 28, 8); ctx.fillRect(30, 46, 16, 22); ctx.fillRect(22, 68, 32, 10);
   ctx.font = 'bold 28px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('KOMBINAT', 74, 52, 164);
-  ctx.fillStyle = '#a85a32'; ctx.fillRect(74, 70, 162, 4);
+  ctx.fillText('KOMBINAT', 78, 52, 162);
+  ctx.fillStyle = '#a85a32'; ctx.fillRect(78, 70, 158, 4);
   ctx.fillStyle = '#b4ae9c'; ctx.font = 'bold 15px monospace';
-  ctx.fillText('STREET ARMS', 74, 88, 164);
-  ctx.clearRect(114, 32, 2, 36); ctx.clearRect(178, 32, 2, 36);
+  ctx.fillText('STREET ARMS', 78, 88, 162);
+  ctx.clearRect(118, 32, 2, 36); ctx.clearRect(182, 32, 2, 36);
   quantizeStencilAlpha(ctx, w, h, 96, 226);
   for (let y = 24; y < 104; y++) for (let x = 14; x < 242; x++) if (rng() < 0.12) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -669,14 +709,12 @@ function genKombinatBillboard() {
   ctx.fillStyle = '#12161b'; ctx.fillRect(128, 4, 2, h - 8);
   ctx.fillStyle = '#2a3028'; ctx.fillRect(10, 12, 68, 104);
   ctx.fillStyle = '#7a8450'; ctx.fillRect(10, 12, 68, 6); ctx.fillRect(10, 110, 68, 6);
-  ctx.fillStyle = '#c8c2b0';
-  ctx.fillRect(20, 44, 48, 8); ctx.fillRect(26, 52, 12, 18); ctx.fillRect(46, 52, 10, 26);
-  ctx.fillStyle = '#a85a32'; ctx.fillRect(20, 36, 48, 4); ctx.fillRect(20, 86, 48, 4);
+  drawKombinatLogo(ctx, 44, 64, 1.15);
   ctx.fillStyle = '#d6cfc0'; ctx.font = 'bold 28px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('KOMBINAT', 90, 42);
+  ctx.fillText('KOMBINAT', 90, 42, 154);
   ctx.fillStyle = '#b86335'; ctx.fillRect(90, 62, 148, 4);
-  ctx.fillStyle = '#a5aeb8'; ctx.font = 'bold 14px monospace'; ctx.fillText('CHEAP. LOUD. YOURS.', 90, 82);
-  ctx.fillStyle = '#6c7682'; ctx.font = 'bold 10px monospace'; ctx.fillText('NO WARRANTY // EXPORT ONLY', 90, 104);
+  ctx.fillStyle = '#a5aeb8'; ctx.font = 'bold 14px monospace'; ctx.fillText('CHEAP. LOUD. YOURS.', 90, 82, 154);
+  ctx.fillStyle = '#6c7682'; ctx.font = 'bold 10px monospace'; ctx.fillText('NO WARRANTY // EXPORT ONLY', 90, 104, 154);
   ctx.strokeStyle = '#394350'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, w - 4, h - 4);
   ctx.fillStyle = '#5c6876';
   for (const [rx, ry] of [[6, 6], [w - 9, 6], [6, h - 9], [w - 9, h - 9], [126, 6], [126, h - 9]]) ctx.fillRect(rx, ry, 3, 3);
@@ -696,14 +734,12 @@ function genHeliosCrate() {
   const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x054e1101);
   ctx.fillStyle = 'rgba(22, 27, 34, 0.88)'; ctx.fillRect(10, 18, 236, 92);
-  ctx.fillStyle = '#e5b94c';
-  ctx.fillRect(10, 18, 236, 4);
-  ctx.fillRect(22, 34, 8, 62); ctx.fillRect(46, 34, 8, 62);
-  ctx.fillRect(30, 44, 16, 6); ctx.fillRect(30, 60, 16, 6); ctx.fillRect(30, 76, 16, 6);
+  ctx.fillStyle = '#e5b94c'; ctx.fillRect(10, 18, 236, 4);
+  drawHeliosLogo(ctx, 42, 66, 1.0);
   ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 30px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('HELIOS', 72, 54, 162);
+  ctx.fillText('HELIOS', 78, 54, 156);
   ctx.fillStyle = '#e5b94c'; ctx.font = 'bold 14px monospace';
-  ctx.fillText('RAIL & ENERGY', 72, 84, 162);
+  ctx.fillText('RAIL & ENERGY', 78, 84, 156);
   quantizeStencilAlpha(ctx, w, h, 92, 236);
   for (let y = 18; y < 110; y++) for (let x = 10; x < 246; x++) if (rng() < 0.07) ctx.clearRect(x, y, 1, 1);
   return c;
@@ -717,14 +753,13 @@ function genHeliosBillboard() {
       if (rng() < 0.18) { ctx.fillStyle = rng() < 0.5 ? '#14181e' : '#1f252e'; ctx.fillRect(x, y, 1, 1); }
   ctx.fillStyle = '#e5b94c'; ctx.fillRect(4, 4, w - 8, 5); ctx.fillRect(4, h - 9, 84, 5);
   ctx.fillStyle = '#222933'; ctx.fillRect(12, 18, 66, 92);
-  ctx.fillStyle = '#e5b94c'; ctx.fillRect(22, 28, 6, 72); ctx.fillRect(62, 28, 6, 72);
-  for (let y = 36; y <= 84; y += 12) ctx.fillRect(32, y, 26, 4);
+  drawHeliosLogo(ctx, 45, 64, 1.2);
   ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 26px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('HELIOS', 90, 38);
-  ctx.fillStyle = '#e5b94c'; ctx.font = 'bold 13px monospace'; ctx.fillText('DYNAMICS // RAIL & ENERGY', 90, 58);
+  ctx.fillText('HELIOS', 90, 38, 154);
+  ctx.fillStyle = '#e5b94c'; ctx.font = 'bold 12px monospace'; ctx.fillText('DYNAMICS // RAIL & ENERGY', 90, 58, 154);
   ctx.fillStyle = '#475362'; ctx.fillRect(90, 70, 152, 2);
-  ctx.fillStyle = '#c4ced8'; ctx.font = 'bold 13px monospace'; ctx.fillText('MACH 6. ZERO RECOIL.', 90, 86);
-  ctx.fillStyle = '#7b8999'; ctx.font = 'bold 9px monospace'; ctx.fillText('CLASS-3 CAPACITOR // EXPORT', 90, 106);
+  ctx.fillStyle = '#c4ced8'; ctx.font = 'bold 13px monospace'; ctx.fillText('MACH 6. ZERO RECOIL.', 90, 86, 154);
+  ctx.fillStyle = '#7b8999'; ctx.font = 'bold 9px monospace'; ctx.fillText('HIGH-VOLTAGE // EXPORT', 90, 106, 154);
   ctx.strokeStyle = '#36404d'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, w - 4, h - 4);
   for (let i = 0; i < 280; i++) {
     ctx.fillStyle = '#14181e';
@@ -736,11 +771,7 @@ function genTianheCrate() {
   const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x0571a401);
   ctx.fillStyle = 'rgba(18, 24, 30, 0.88)'; ctx.fillRect(10, 18, 236, 92);
-  ctx.strokeStyle = '#2dd4a4'; ctx.lineWidth = 4; ctx.strokeRect(26, 42, 34, 34);
-  ctx.fillStyle = '#2dd4a4';
-  ctx.fillRect(41, 30, 4, 12); ctx.fillRect(41, 76, 4, 12);
-  ctx.fillRect(14, 57, 12, 4); ctx.fillRect(60, 57, 12, 4);
-  ctx.fillRect(39, 55, 8, 8);
+  drawTianheLogo(ctx, 44, 64, 1.0);
   ctx.fillStyle = '#e0eaf4'; ctx.font = 'bold 30px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText('TIANHE', 82, 52, 152);
   ctx.fillStyle = '#2dd4a4'; ctx.fillRect(82, 70, 148, 4);
@@ -758,17 +789,14 @@ function genTianheBillboard() {
     for (let x = 0; x < w; x++)
       if (rng() < 0.14) { ctx.fillStyle = rng() < 0.5 ? '#10141a' : '#1b222c'; ctx.fillRect(x, y, 1, 1); }
   ctx.fillStyle = '#1a232b'; ctx.fillRect(12, 14, 72, 100);
-  ctx.strokeStyle = '#2dd4a4'; ctx.lineWidth = 2; ctx.strokeRect(24, 34, 48, 48);
-  ctx.fillStyle = '#2dd4a4';
-  ctx.fillRect(47, 22, 2, 14); ctx.fillRect(47, 80, 2, 14);
-  ctx.fillRect(14, 57, 14, 2); ctx.fillRect(68, 57, 14, 2);
-  ctx.fillRect(44, 54, 8, 8); ctx.fillRect(12, 14, 72, 3);
+  ctx.fillStyle = '#2dd4a4'; ctx.fillRect(12, 14, 72, 3);
+  drawTianheLogo(ctx, 48, 66, 1.15);
   ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 26px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('TIANHE', 96, 38);
-  ctx.fillStyle = '#2dd4a4'; ctx.font = 'bold 13px monospace'; ctx.fillText('ARMS // SMART-WEAPONS', 96, 58);
+  ctx.fillText('TIANHE', 96, 38, 148);
+  ctx.fillStyle = '#2dd4a4'; ctx.font = 'bold 12px monospace'; ctx.fillText('ARMS // SMART-WEAPONS', 96, 58, 148);
   ctx.fillStyle = '#2dd4a4'; ctx.fillRect(96, 70, 144, 2);
-  ctx.fillStyle = '#cfd9e3'; ctx.font = 'bold 14px monospace'; ctx.fillText('LOCK. FIRE. FORGET.', 96, 87);
-  ctx.fillStyle = '#6f8290'; ctx.font = 'bold 9px monospace'; ctx.fillText('OPTICAL-LINK // EXPORT GRADE', 96, 107);
+  ctx.fillStyle = '#cfd9e3'; ctx.font = 'bold 14px monospace'; ctx.fillText('LOCK. FIRE. FORGET.', 96, 87, 148);
+  ctx.fillStyle = '#6f8290'; ctx.font = 'bold 9px monospace'; ctx.fillText('OPTICAL-LINK // EXPORT', 96, 107, 148);
   ctx.strokeStyle = '#2f3a47'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, w - 4, h - 4);
   for (let i = 0; i < 200; i++) {
     ctx.fillStyle = '#10141a';
@@ -815,13 +843,11 @@ function genBulkheadWarning() {
       ctx.beginPath(); ctx.moveTo(x, hy + 14); ctx.lineTo(x + 10, hy + 14); ctx.lineTo(x + 18, hy); ctx.lineTo(x + 8, hy); ctx.closePath(); ctx.fill();
     }
   }
-  ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 24px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('BULKHEAD', 128, 42);
-  ctx.fillStyle = '#e69138'; ctx.fillRect(36, 56, 184, 3);
-  ctx.fillStyle = '#c4ced8'; ctx.font = 'bold 16px monospace';
-  ctx.fillText('INNER CITY SEALED', 128, 76);
-  ctx.fillStyle = '#8b99a8'; ctx.font = 'bold 11px monospace';
-  ctx.fillText('AUTH T5+ ONLY', 128, 96);
+  ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 26px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('BULKHEAD', 128, 48, 224);
+  ctx.fillStyle = '#e69138'; ctx.fillRect(36, 65, 184, 3);
+  ctx.fillStyle = '#c4ced8'; ctx.font = 'bold 17px monospace';
+  ctx.fillText('INNER CITY SEALED', 128, 86, 224);
   ctx.strokeStyle = '#4f5c6c'; ctx.lineWidth = 4; ctx.strokeRect(4, 4, w - 8, h - 8);
   for (let i = 0; i < 360; i++) {
     ctx.fillStyle = '#181d24';
