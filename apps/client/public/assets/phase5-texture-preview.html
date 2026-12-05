@@ -69,7 +69,7 @@
     text-transform: uppercase; color: var(--muted);
     border-left: 3px solid var(--amber); padding-left: 8px;
   }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(286px, 1fr)); gap: 14px; }
   .grid-wide { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
   .card {
     background: var(--panel); border: 1px solid var(--border);
@@ -79,7 +79,7 @@
   .card-title { font-weight: 700; font-size: 12px; color: #e6edf5; }
   .card-meta { font-size: 10px; color: var(--muted); white-space: nowrap; }
   .stage {
-    background: #141920; border: 1px solid #242c37; min-height: 148px;
+    background: #141920; border: 1px solid #242c37; min-height: 152px;
     display: flex; align-items: center; justify-content: center;
     padding: 10px; overflow: hidden;
   }
@@ -110,7 +110,7 @@
       <p class="subtitle">Dark Brutalist NearestFilter Surfaces, Combat/Grime Decals, Big 3, External Arms Exporters &amp; Quarantine Lore</p>
     </div>
     <div class="budget-pill">
-      <strong>27 CanvasTextures</strong> &middot; 18 Assets + 9 PBR Maps &middot; <strong>1.75 MB</strong> Uncompressed VRAM &middot; Zero Mipmaps
+      <strong>27 CanvasTextures</strong> &middot; 18 Assets + 9 PBR Maps &middot; <strong>2.56 MB</strong> Uncompressed VRAM &middot; Zero Mipmaps
     </div>
   </header>
 
@@ -160,13 +160,13 @@
   <h2>2. Floor Oil, Grime &amp; Combat Wear Decals (128&times;128 ClampToEdgeWrapping)</h2>
   <div class="grid-wide" id="decals-grid"></div>
 
-  <h2>3. Big 3 Territory Stencils (Kurogane, Vanguard, Aegis)</h2>
+  <h2>3. Big 3 Territory Stencils — 256&times;128 (Kurogane, Vanguard, Aegis)</h2>
   <div class="grid" id="big3-grid"></div>
 
-  <h2>4. External Arms Exporters — Crates &amp; Street Billboards (Kombinat, Helios Dynamics, Tianhe Arms)</h2>
+  <h2>4. External Arms Exporters — 256&times;128 Crates &amp; Billboards (Kombinat, Helios Dynamics, Tianhe Arms)</h2>
   <div class="grid" id="exporters-grid"></div>
 
-  <h2>5. Quarantine &amp; Evacuation Signage</h2>
+  <h2>5. Quarantine &amp; Evacuation Signage — 256&times;128</h2>
   <div class="grid" id="lore-grid"></div>
 
   <h2>6. In-Context Top-Down Composite Check (Live Scale Preview)</h2>
@@ -550,67 +550,113 @@ function genTireSkid() {
   return c;
 }
 function genKurogane() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x05c04061);
-  ctx.fillStyle = 'rgba(20, 26, 34, 0.84)';
-  ctx.beginPath(); ctx.moveTo(6, 10); ctx.lineTo(122, 10); ctx.lineTo(122, 44); ctx.lineTo(112, 54); ctx.lineTo(6, 54); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#38bdf8'; ctx.fillRect(6, 10, 116, 2);
-  ctx.beginPath(); ctx.moveTo(12, 44); ctx.lineTo(20, 18); ctx.lineTo(25, 18); ctx.lineTo(17, 44); ctx.closePath(); ctx.fill();
-  ctx.fillRect(26, 18, 3, 26);
-  ctx.fillStyle = '#d8e2ec'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('KUROGANE', 35, 29, 82);
-  ctx.fillStyle = '#7cc4e8'; ctx.font = 'bold 9px monospace'; ctx.fillText('PRECISION', 35, 43, 80);
-  quantizeStencilAlpha(ctx, w, h, 90, 232);
-  for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
+  ctx.fillStyle = 'rgba(20, 26, 34, 0.88)';
+  ctx.beginPath();
+  ctx.moveTo(10, 18); ctx.lineTo(246, 18); ctx.lineTo(246, 92);
+  ctx.lineTo(228, 110); ctx.lineTo(10, 110); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(10, 18, 236, 4);
+  const cx = 48, cy = 66;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const px = cx + Math.cos(a) * 26, py = cy + Math.sin(a) * 26;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fillStyle = '#d8e2ec';
+  ctx.fillRect(cx - 18, cy - 13, 36, 4);
+  ctx.fillRect(cx - 21, cy - 16, 6, 3);
+  ctx.fillRect(cx + 15, cy - 16, 6, 3);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(cx - 14, cy - 5, 28, 3);
+  ctx.fillRect(cx - 11, cy - 10, 4, 26);
+  ctx.fillRect(cx + 7, cy - 10, 4, 26);
+  ctx.fillStyle = '#d8e2ec';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + 1); ctx.lineTo(cx + 6, cy + 7);
+  ctx.lineTo(cx, cy + 13); ctx.lineTo(cx - 6, cy + 7);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#e0eaf4';
+  ctx.font = 'bold 28px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('KUROGANE', 88, 66, 146);
+  quantizeStencilAlpha(ctx, w, h, 96, 238);
+  for (let y = 18; y < 110; y++)
+    for (let x = 10; x < 246; x++)
+      if (rng() < 0.05) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genVanguard() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x057a4601);
   ctx.fillStyle = '#c4ced8';
-  ctx.fillRect(6, 8, 116, 3); ctx.fillRect(6, 53, 116, 3); ctx.fillRect(6, 8, 4, 14); ctx.fillRect(118, 42, 4, 14);
+  ctx.fillRect(10, 16, 236, 5);
+  ctx.fillRect(10, 107, 236, 5);
+  ctx.fillRect(10, 16, 6, 26);
+  ctx.fillRect(240, 86, 6, 26);
   ctx.fillStyle = '#d9483b';
-  for (const ox of [12, 21]) {
-    ctx.beginPath(); ctx.moveTo(ox, 17); ctx.lineTo(ox + 6, 17); ctx.lineTo(ox + 12, 32);
-    ctx.lineTo(ox + 6, 47); ctx.lineTo(ox, 47); ctx.lineTo(ox + 6, 32); ctx.closePath(); ctx.fill();
+  for (const ox of [22, 40]) {
+    ctx.beginPath();
+    ctx.moveTo(ox, 34); ctx.lineTo(ox + 12, 34); ctx.lineTo(ox + 24, 64);
+    ctx.lineTo(ox + 12, 94); ctx.lineTo(ox, 94); ctx.lineTo(ox + 12, 64);
+    ctx.closePath(); ctx.fill();
   }
-  ctx.fillStyle = '#d4dce4'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('VANGUARD', 38, 28, 78);
-  ctx.fillStyle = '#d9483b'; ctx.fillRect(38, 38, 76, 2);
-  ctx.fillStyle = '#adb8c4'; ctx.font = 'bold 9px monospace'; ctx.fillText('SECURITY', 38, 46, 76);
-  quantizeStencilAlpha(ctx, w, h, 96, 224);
-  for (let y = 8; y < 56; y++) for (let x = 6; x < 122; x++) if (rng() < 0.15) ctx.clearRect(x, y, 1, 1);
+  ctx.fillStyle = '#dce4ec';
+  ctx.font = 'bold 30px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('VANGUARD', 78, 60, 160);
+  ctx.fillStyle = '#d9483b';
+  ctx.fillRect(78, 80, 152, 4);
+  quantizeStencilAlpha(ctx, w, h, 96, 232);
+  for (let y = 16; y < 112; y++)
+    for (let x = 10; x < 246; x++)
+      if (rng() < 0.09) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genAegis() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x05ae6151);
-  ctx.fillStyle = 'rgba(28, 34, 43, 0.82)'; ctx.fillRect(6, 10, 116, 44);
-  ctx.fillStyle = '#e69138'; ctx.fillRect(6, 10, 116, 8);
-  ctx.fillStyle = '#1c222b';
-  for (let x = 10; x < 42; x += 8) ctx.fillRect(x, 10, 4, 8);
-  ctx.strokeStyle = '#e69138'; ctx.lineWidth = 2; ctx.strokeRect(12, 24, 16, 22);
-  ctx.fillStyle = '#e69138'; ctx.fillRect(16, 30, 8, 3); ctx.fillRect(16, 36, 8, 3);
-  ctx.fillStyle = '#d0d8e0'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('AEGIS', 36, 30, 80);
-  ctx.fillStyle = '#9aa8b6'; ctx.font = 'bold 9px monospace'; ctx.fillText('CIVIC GRID', 36, 44, 80);
-  quantizeStencilAlpha(ctx, w, h, 96, 228);
-  for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.14) ctx.clearRect(x, y, 1, 1);
+  ctx.fillStyle = 'rgba(26, 32, 41, 0.86)';
+  ctx.fillRect(10, 18, 236, 92);
+  ctx.fillStyle = '#e69138';
+  ctx.fillRect(10, 18, 236, 14);
+  ctx.fillStyle = '#1a2029';
+  for (let x = 18; x < 86; x += 16) ctx.fillRect(x, 18, 8, 14);
+  ctx.fillStyle = '#e69138';
+  ctx.beginPath();
+  ctx.moveTo(24, 96); ctx.lineTo(40, 44); ctx.lineTo(50, 44); ctx.lineTo(34, 96);
+  ctx.closePath(); ctx.fill();
+  ctx.fillRect(54, 44, 8, 52);
+  ctx.fillStyle = '#dce4ec';
+  ctx.font = 'bold 30px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('AEGIS', 78, 62, 154);
+  ctx.fillStyle = '#9aa8b6';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('CIVIC GRID', 78, 90, 154);
+  quantizeStencilAlpha(ctx, w, h, 96, 234);
+  for (let y = 18; y < 110; y++)
+    for (let x = 10; x < 246; x++)
+      if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genKombinatCrate() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x05c0ab11);
-  ctx.fillStyle = '#7a8450'; ctx.fillRect(8, 14, 22, 34);
+  ctx.fillStyle = '#7a8450'; ctx.fillRect(16, 26, 44, 72);
   ctx.fillStyle = '#c8c2b0';
-  ctx.fillRect(12, 20, 14, 4); ctx.fillRect(15, 24, 8, 10); ctx.fillRect(11, 34, 16, 5);
-  ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('KOMBINAT', 36, 26, 80);
-  ctx.fillStyle = '#a85a32'; ctx.fillRect(36, 35, 82, 2);
-  ctx.fillStyle = '#b4ae9c'; ctx.font = 'bold 10px monospace'; ctx.fillText('STREET ARMS', 36, 45, 80);
-  ctx.clearRect(56, 16, 1, 18); ctx.clearRect(88, 16, 1, 18);
-  quantizeStencilAlpha(ctx, w, h, 96, 218);
-  for (let y = 12; y < 52; y++) for (let x = 8; x < 120; x++) if (rng() < 0.2) ctx.clearRect(x, y, 1, 1);
+  ctx.fillRect(24, 38, 28, 8); ctx.fillRect(30, 46, 16, 22); ctx.fillRect(22, 68, 32, 10);
+  ctx.font = 'bold 28px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('KOMBINAT', 74, 52, 164);
+  ctx.fillStyle = '#a85a32'; ctx.fillRect(74, 70, 162, 4);
+  ctx.fillStyle = '#b4ae9c'; ctx.font = 'bold 15px monospace';
+  ctx.fillText('STREET ARMS', 74, 88, 164);
+  ctx.clearRect(114, 32, 2, 36); ctx.clearRect(178, 32, 2, 36);
+  quantizeStencilAlpha(ctx, w, h, 96, 226);
+  for (let y = 24; y < 104; y++) for (let x = 14; x < 242; x++) if (rng() < 0.12) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genKombinatBillboard() {
@@ -647,18 +693,19 @@ function genKombinatBillboard() {
   return c;
 }
 function genHeliosCrate() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x054e1101);
-  ctx.fillStyle = 'rgba(22, 27, 34, 0.84)'; ctx.fillRect(6, 10, 116, 44);
+  ctx.fillStyle = 'rgba(22, 27, 34, 0.88)'; ctx.fillRect(10, 18, 236, 92);
   ctx.fillStyle = '#e5b94c';
-  ctx.fillRect(10, 16, 4, 32); ctx.fillRect(22, 16, 4, 32);
-  ctx.fillRect(14, 22, 8, 3); ctx.fillRect(14, 30, 8, 3); ctx.fillRect(14, 38, 8, 3);
-  ctx.fillRect(6, 10, 116, 2);
-  ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('HELIOS', 34, 27, 82);
-  ctx.fillStyle = '#e5b94c'; ctx.font = 'bold 9px monospace'; ctx.fillText('RAIL & ENERGY', 34, 42, 82);
-  quantizeStencilAlpha(ctx, w, h, 92, 232);
-  for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.11) ctx.clearRect(x, y, 1, 1);
+  ctx.fillRect(10, 18, 236, 4);
+  ctx.fillRect(22, 34, 8, 62); ctx.fillRect(46, 34, 8, 62);
+  ctx.fillRect(30, 44, 16, 6); ctx.fillRect(30, 60, 16, 6); ctx.fillRect(30, 76, 16, 6);
+  ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 30px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('HELIOS', 72, 54, 162);
+  ctx.fillStyle = '#e5b94c'; ctx.font = 'bold 14px monospace';
+  ctx.fillText('RAIL & ENERGY', 72, 84, 162);
+  quantizeStencilAlpha(ctx, w, h, 92, 236);
+  for (let y = 18; y < 110; y++) for (let x = 10; x < 246; x++) if (rng() < 0.07) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genHeliosBillboard() {
@@ -686,19 +733,21 @@ function genHeliosBillboard() {
   return c;
 }
 function genTianheCrate() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x0571a401);
-  ctx.fillStyle = 'rgba(18, 24, 30, 0.86)'; ctx.fillRect(6, 10, 116, 44);
-  ctx.strokeStyle = '#2dd4a4'; ctx.lineWidth = 2; ctx.strokeRect(12, 20, 18, 18);
+  ctx.fillStyle = 'rgba(18, 24, 30, 0.88)'; ctx.fillRect(10, 18, 236, 92);
+  ctx.strokeStyle = '#2dd4a4'; ctx.lineWidth = 4; ctx.strokeRect(26, 42, 34, 34);
   ctx.fillStyle = '#2dd4a4';
-  ctx.fillRect(20, 15, 2, 5); ctx.fillRect(20, 38, 2, 5);
-  ctx.fillRect(7, 28, 5, 2); ctx.fillRect(30, 28, 5, 2); ctx.fillRect(19, 27, 4, 4);
-  ctx.fillStyle = '#dce4ec'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('TIANHE', 38, 26, 78);
-  ctx.fillStyle = '#2dd4a4'; ctx.fillRect(38, 35, 76, 2);
-  ctx.fillStyle = '#9ac8bc'; ctx.font = 'bold 9px monospace'; ctx.fillText('SMART ARMS', 38, 44, 78);
-  quantizeStencilAlpha(ctx, w, h, 90, 234);
-  for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.07) ctx.clearRect(x, y, 1, 1);
+  ctx.fillRect(41, 30, 4, 12); ctx.fillRect(41, 76, 4, 12);
+  ctx.fillRect(14, 57, 12, 4); ctx.fillRect(60, 57, 12, 4);
+  ctx.fillRect(39, 55, 8, 8);
+  ctx.fillStyle = '#e0eaf4'; ctx.font = 'bold 30px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('TIANHE', 82, 52, 152);
+  ctx.fillStyle = '#2dd4a4'; ctx.fillRect(82, 70, 148, 4);
+  ctx.fillStyle = '#9ac8bc'; ctx.font = 'bold 15px monospace';
+  ctx.fillText('SMART ARMS', 82, 88, 152);
+  quantizeStencilAlpha(ctx, w, h, 90, 238);
+  for (let y = 18; y < 110; y++) for (let x = 10; x < 246; x++) if (rng() < 0.05) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genTianheBillboard() {
@@ -728,53 +777,55 @@ function genTianheBillboard() {
   return c;
 }
 function genQuarantineSeal() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x0590a401);
-  ctx.fillStyle = '#c94038'; ctx.fillRect(6, 10, 116, 10); ctx.fillRect(6, 48, 116, 4);
+  ctx.fillStyle = '#c94038'; ctx.fillRect(10, 18, 236, 18); ctx.fillRect(10, 98, 236, 8);
   ctx.fillStyle = '#181c22';
-  for (let x = 10; x < 118; x += 14) ctx.fillRect(x, 10, 6, 10);
-  ctx.fillStyle = '#d4dce4'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('QUARANTINE', 64, 31, 108);
-  ctx.fillStyle = '#c94038'; ctx.font = 'bold 9px monospace'; ctx.fillText('LOCKDOWN', 64, 42, 108);
-  quantizeStencilAlpha(ctx, w, h, 94, 224);
-  for (let y = 8; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.17) ctx.clearRect(x, y, 1, 1);
+  for (let x = 18; x < 236; x += 26) ctx.fillRect(x, 18, 12, 18);
+  ctx.fillStyle = '#dce4ec'; ctx.font = 'bold 30px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('QUARANTINE', 128, 60, 220);
+  ctx.fillStyle = '#c94038'; ctx.font = 'bold 15px monospace'; ctx.fillText('LOCKDOWN', 128, 84, 220);
+  quantizeStencilAlpha(ctx, w, h, 94, 232);
+  for (let y = 16; y < 108; y++) for (let x = 10; x < 246; x++) if (rng() < 0.10) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genShelterTunnel() {
-  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x0554e171);
-  ctx.fillStyle = 'rgba(20, 27, 32, 0.84)'; ctx.fillRect(6, 10, 116, 44);
-  ctx.fillStyle = '#58a882'; ctx.fillRect(6, 10, 6, 44);
-  ctx.fillRect(18, 22, 14, 6);
-  ctx.beginPath(); ctx.moveTo(32, 16); ctx.lineTo(42, 25); ctx.lineTo(32, 34); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#d0dbe2'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('SHIELDED', 48, 24, 68); ctx.fillText('TUNNEL', 48, 38, 68);
-  ctx.fillStyle = '#58a882'; ctx.font = 'bold 8px monospace'; ctx.fillText('SHELTER', 48, 48, 68);
-  quantizeStencilAlpha(ctx, w, h, 92, 226);
-  for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.14) ctx.clearRect(x, y, 1, 1);
+  ctx.fillStyle = 'rgba(20, 27, 32, 0.88)'; ctx.fillRect(10, 18, 236, 92);
+  ctx.fillStyle = '#58a882'; ctx.fillRect(10, 18, 10, 92);
+  ctx.fillRect(32, 54, 26, 12);
+  ctx.beginPath(); ctx.moveTo(58, 40); ctx.lineTo(78, 60); ctx.lineTo(58, 80); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#dce4ec'; ctx.font = 'bold 24px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('SHIELDED', 92, 46, 144);
+  ctx.fillText('TUNNEL', 92, 74, 144);
+  ctx.fillStyle = '#58a882'; ctx.font = 'bold 13px monospace'; ctx.fillText('SHELTER', 92, 96, 144);
+  quantizeStencilAlpha(ctx, w, h, 92, 234);
+  for (let y = 18; y < 110; y++) for (let x = 10; x < 246; x++) if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
   return c;
 }
 function genBulkheadWarning() {
-  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
   const rng = createSeededRng(0x05b01c01);
-  ctx.fillStyle = '#20262e'; ctx.fillRect(4, 4, size - 8, size - 8);
-  for (const hy of [6, size - 18]) {
-    ctx.fillStyle = '#e69138'; ctx.fillRect(6, hy, size - 12, 12);
+  ctx.fillStyle = '#20262e'; ctx.fillRect(4, 4, w - 8, h - 8);
+  for (const hy of [6, h - 20]) {
+    ctx.fillStyle = '#e69138'; ctx.fillRect(6, hy, w - 12, 14);
     ctx.fillStyle = '#1a1f26';
-    for (let x = 6; x < size - 6; x += 16) {
-      ctx.beginPath(); ctx.moveTo(x, hy + 12); ctx.lineTo(x + 8, hy + 12); ctx.lineTo(x + 14, hy); ctx.lineTo(x + 6, hy); ctx.closePath(); ctx.fill();
+    for (let x = 6; x < w - 6; x += 20) {
+      ctx.beginPath(); ctx.moveTo(x, hy + 14); ctx.lineTo(x + 10, hy + 14); ctx.lineTo(x + 18, hy); ctx.lineTo(x + 8, hy); ctx.closePath(); ctx.fill();
     }
   }
-  ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('BULKHEAD', 64, 38);
-  ctx.fillStyle = '#e69138'; ctx.fillRect(16, 48, 96, 2);
-  ctx.fillStyle = '#c4ced8'; ctx.font = 'bold 12px monospace';
-  ctx.fillText('INNER CITY', 64, 64); ctx.fillText('SEALED', 64, 79);
-  ctx.fillStyle = '#8b99a8'; ctx.font = 'bold 9px monospace'; ctx.fillText('AUTH T5+ ONLY', 64, 98);
-  ctx.strokeStyle = '#4f5c6c'; ctx.lineWidth = 3; ctx.strokeRect(4, 4, size - 8, size - 8);
+  ctx.fillStyle = '#e6edf5'; ctx.font = 'bold 24px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('BULKHEAD', 128, 42);
+  ctx.fillStyle = '#e69138'; ctx.fillRect(36, 56, 184, 3);
+  ctx.fillStyle = '#c4ced8'; ctx.font = 'bold 16px monospace';
+  ctx.fillText('INNER CITY SEALED', 128, 76);
+  ctx.fillStyle = '#8b99a8'; ctx.font = 'bold 11px monospace';
+  ctx.fillText('AUTH T5+ ONLY', 128, 96);
+  ctx.strokeStyle = '#4f5c6c'; ctx.lineWidth = 4; ctx.strokeRect(4, 4, w - 8, h - 8);
   for (let i = 0; i < 360; i++) {
     ctx.fillStyle = '#181d24';
-    ctx.fillRect(6 + Math.floor(rng() * (size - 12)), 6 + Math.floor(rng() * (size - 12)), 1, 1);
+    ctx.fillRect(6 + Math.floor(rng() * (w - 12)), 6 + Math.floor(rng() * (h - 12)), 1, 1);
   }
   return c;
 }
@@ -794,22 +845,22 @@ const ASSETS = {
     { title: 'Convoy Tire Skid Marks', meta: '128×128 · 64 KB', fn: 'createTireSkidDecalTexture()', maps: { albedo: genTireSkid() } },
   ],
   big3: [
-    { title: 'Kurogane Stencil', tag: '<span class="tag tag-kurogane">BIG 3</span>', meta: '128×64 · 32 KB', fn: 'createKuroganeStencilTexture()', canvas: genKurogane(), transparent: true },
-    { title: 'Vanguard Stencil', tag: '<span class="tag tag-vanguard">BIG 3</span>', meta: '128×64 · 32 KB', fn: 'createVanguardStencilTexture()', canvas: genVanguard(), transparent: true },
-    { title: 'Aegis Grid Stencil', tag: '<span class="tag tag-aegis">BIG 3</span>', meta: '128×64 · 32 KB', fn: 'createAegisStencilTexture()', canvas: genAegis(), transparent: true },
+    { title: 'Kurogane Stencil', tag: '<span class="tag tag-kurogane">BIG 3</span>', meta: '256×128 · 128 KB', fn: 'createKuroganeStencilTexture()', canvas: genKurogane(), transparent: true },
+    { title: 'Vanguard Stencil', tag: '<span class="tag tag-vanguard">BIG 3</span>', meta: '256×128 · 128 KB', fn: 'createVanguardStencilTexture()', canvas: genVanguard(), transparent: true },
+    { title: 'Aegis Grid Stencil', tag: '<span class="tag tag-aegis">BIG 3</span>', meta: '256×128 · 128 KB', fn: 'createAegisStencilTexture()', canvas: genAegis(), transparent: true },
   ],
   exporters: [
-    { title: 'Kombinat Crate', tag: '<span class="tag tag-kombinat">KOMBINAT</span>', meta: '128×64 · 32 KB', fn: 'createKombinatCrateStencilTexture()', canvas: genKombinatCrate(), transparent: true },
-    { title: 'Helios Dynamics Crate', tag: '<span class="tag tag-helios">HELIOS</span>', meta: '128×64 · 32 KB', fn: 'createHeliosCrateStencilTexture()', canvas: genHeliosCrate(), transparent: true },
-    { title: 'Tianhe Arms Crate', tag: '<span class="tag tag-tianhe">TIANHE</span>', meta: '128×64 · 32 KB', fn: 'createTianheCrateStencilTexture()', canvas: genTianheCrate(), transparent: true },
+    { title: 'Kombinat Crate', tag: '<span class="tag tag-kombinat">KOMBINAT</span>', meta: '256×128 · 128 KB', fn: 'createKombinatCrateStencilTexture()', canvas: genKombinatCrate(), transparent: true },
+    { title: 'Helios Dynamics Crate', tag: '<span class="tag tag-helios">HELIOS</span>', meta: '256×128 · 128 KB', fn: 'createHeliosCrateStencilTexture()', canvas: genHeliosCrate(), transparent: true },
+    { title: 'Tianhe Arms Crate', tag: '<span class="tag tag-tianhe">TIANHE</span>', meta: '256×128 · 128 KB', fn: 'createTianheCrateStencilTexture()', canvas: genTianheCrate(), transparent: true },
     { title: 'Kombinat Billboard', tag: '<span class="tag tag-kombinat">KOMBINAT</span>', meta: '256×128 · 128 KB', fn: 'createKombinatBillboardTexture()', canvas: genKombinatBillboard(), transparent: false },
     { title: 'Helios Dynamics Billboard', tag: '<span class="tag tag-helios">HELIOS</span>', meta: '256×128 · 128 KB', fn: 'createHeliosBillboardTexture()', canvas: genHeliosBillboard(), transparent: false },
     { title: 'Tianhe Arms Billboard', tag: '<span class="tag tag-tianhe">TIANHE</span>', meta: '256×128 · 128 KB', fn: 'createTianheBillboardTexture()', canvas: genTianheBillboard(), transparent: false },
   ],
   lore: [
-    { title: 'Quarantine Seal', tag: '<span class="tag tag-lore">LORE</span>', meta: '128×64 · 32 KB', fn: 'createQuarantineSealStencilTexture()', canvas: genQuarantineSeal(), transparent: true },
-    { title: 'Shielded Tunnel Sign', tag: '<span class="tag tag-lore">LORE</span>', meta: '128×64 · 32 KB', fn: 'createShelterTunnelStencilTexture()', canvas: genShelterTunnel(), transparent: true },
-    { title: 'Inner-City Bulkhead Sign', tag: '<span class="tag tag-lore">LORE</span>', meta: '128×128 · 64 KB', fn: 'createBulkheadWarningTexture()', canvas: genBulkheadWarning(), transparent: false },
+    { title: 'Quarantine Seal', tag: '<span class="tag tag-lore">LORE</span>', meta: '256×128 · 128 KB', fn: 'createQuarantineSealStencilTexture()', canvas: genQuarantineSeal(), transparent: true },
+    { title: 'Shielded Tunnel Sign', tag: '<span class="tag tag-lore">LORE</span>', meta: '256×128 · 128 KB', fn: 'createShelterTunnelStencilTexture()', canvas: genShelterTunnel(), transparent: true },
+    { title: 'Inner-City Bulkhead Sign', tag: '<span class="tag tag-lore">LORE</span>', meta: '256×128 · 128 KB', fn: 'createBulkheadWarningTexture()', canvas: genBulkheadWarning(), transparent: false },
   ],
 };
 
@@ -860,8 +911,7 @@ function renderCardList(elId, list) {
     if (item.transparent) drawBacking(cctx, composed.width, composed.height);
     cctx.drawImage(item.canvas, 0, 0);
     const out = makeCanvas(1, 1);
-    const dispScale = item.canvas.width === 256 ? 0.92 : (item.canvas.height === 128 ? 1.15 : 1.5);
-    renderWithScale(composed, out, dispScale);
+    renderWithScale(composed, out, 1.0);
     const card = document.createElement('div');
     card.className = 'card';
     card.innerHTML = `<div class="card-head"><span class="card-title">${item.title}${item.tag || ''}</span><span class="card-meta">${item.meta}</span></div><div class="stage"></div><div class="card-fn">${item.fn}</div>`;
@@ -924,7 +974,7 @@ function renderComposite() {
   ctx.drawImage(ASSETS.big3[0].canvas, 10, 16, 112, 56);
   ctx.drawImage(ASSETS.big3[1].canvas, 130, 16, 112, 56);
   ctx.drawImage(ASSETS.big3[2].canvas, 250, 16, 112, 56);
-  ctx.drawImage(ASSETS.lore[2].canvas, 376, 8, 94, 94);
+  ctx.drawImage(ASSETS.lore[2].canvas, 368, 22, 104, 52);
   ctx.drawImage(ASSETS.lore[0].canvas, 14, 68, 100, 46);
   ctx.drawImage(ASSETS.exporters[4].canvas, 490, 10, 124, 62);
   ctx.drawImage(ASSETS.exporters[5].canvas, 622, 10, 124, 62);
