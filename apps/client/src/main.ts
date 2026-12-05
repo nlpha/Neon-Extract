@@ -219,7 +219,7 @@ async function bootstrap(): Promise<void> {
 
   let mapRenderer = new MapRenderer(mapDef, sharedUniforms, assetLoader);
   const entityRenderer = new EntityRenderer();
-  const vfx = new VfxManager();
+  const vfx = new VfxManager(mapDef);
   let aimIndicator = new AimIndicator(mapDef);
   scene.add(mapRenderer.group, entityRenderer.group, vfx.group, aimIndicator.group);
 
@@ -310,6 +310,7 @@ async function bootstrap(): Promise<void> {
     prediction.dispose();
     entityRenderer.clearRemoteEntities();
     vfx.clear();
+    vfx.setMap(nextMap);
 
     visibility = new VisibilitySystem(nextMap);
     sharedUniforms.uFovMaskTex.value = visibility.maskTexture;
@@ -450,11 +451,42 @@ async function bootstrap(): Promise<void> {
       prediction.reconcile(snap);
     }
 
+    vfx.spawnCombatEvents(snap.combatEvents, (x, z, weaponId) => {
+      audio.playCoverImpact(x, z, weaponId);
+    });
+    let localRecoilApplied = false;
+    let hitConfirmShield = false;
+    let hitConfirmHp = false;
     for (const ev of snap.combatEvents) {
-      vfx.spawnCombatEvent(ev);
-      if (ev.kind === 'HIT_CONFIRM') audio.playHitConfirm(Boolean(ev.isShieldHit));
-      if (ev.kind === 'DAMAGE_TAKEN') hud.triggerDamageFlash();
+      if (
+        !localRecoilApplied &&
+        ev.kind === 'TRACER' &&
+        ev.sourceId === net.selfEntityId &&
+        ev.toX !== undefined &&
+        ev.toZ !== undefined &&
+        ev.weaponId !== 'mono_blade'
+      ) {
+        localRecoilApplied = true;
+        const mag =
+          ev.weaponId === 'breacher_shotgun'
+            ? 0.18
+            : ev.weaponId === 'helios_rail'
+              ? 0.15
+              : ev.weaponId === 'kestrel_ar'
+                ? 0.11
+                : 0.08;
+        camCtrl.addRecoilKick(ev.toX - ev.fromX, ev.toZ - ev.fromZ, mag);
+      } else if (ev.kind === 'HIT_CONFIRM') {
+        if (ev.isShieldHit) hitConfirmShield = true;
+        else hitConfirmHp = true;
+      } else if (ev.kind === 'DAMAGE_TAKEN') {
+        hud.triggerDamageFlash();
+        audio.playDamageTaken(Boolean(ev.isShieldHit));
+        camCtrl.addDamageJolt(ev.isShieldHit ? 0.11 : 0.17);
+      }
     }
+    if (hitConfirmShield) audio.playHitConfirm(true);
+    if (hitConfirmHp) audio.playHitConfirm(false);
     for (const sev of snap.soundEvents) {
       audio.playSoundEvent(sev);
     }
