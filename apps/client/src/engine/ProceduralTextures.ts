@@ -2354,3 +2354,1510 @@ export function createDrainGrateTexture(): THREE.CanvasTexture {
 
   return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
 }
+
+// ============================================================================
+// PHASE 5: Dark Brutalist Surfaces, Combat/Grime Decals, Big 3,
+// External Arms Exporters & Quarantine/Evacuation Signage
+// Strictly NearestFilter, mipmaps disabled, crisp at 0.65x render scale.
+// Preview artbook: apps/client/public/assets/phase5-texture-preview.html
+// ============================================================================
+
+function quantizeStencilAlpha(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  threshold = 96,
+  maxAlpha = 235
+): void {
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  for (let i = 3; i < d.length; i += 4) {
+    d[i] = d[i] >= threshold ? Math.min(d[i], maxAlpha) : 0;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function drawKombinatLogo(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number): void {
+  ctx.fillStyle = '#c8c2b0';
+  ctx.fillRect(cx - 20 * s, cy - 22 * s, 40 * s, 8 * s);
+  ctx.fillRect(cx - 20 * s, cy + 14 * s, 40 * s, 8 * s);
+  ctx.fillRect(cx - 20 * s, cy - 14 * s, 10 * s, 28 * s);
+  ctx.fillStyle = '#a85a32';
+  ctx.beginPath();
+  ctx.moveTo(cx - 6 * s, cy);
+  ctx.lineTo(cx + 12 * s, cy - 12 * s);
+  ctx.lineTo(cx + 20 * s, cy - 12 * s);
+  ctx.lineTo(cx + 4 * s, cy);
+  ctx.lineTo(cx + 20 * s, cy + 12 * s);
+  ctx.lineTo(cx + 12 * s, cy + 12 * s);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawHeliosLogo(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number): void {
+  ctx.fillStyle = '#e5b94c';
+  ctx.fillRect(cx - 18 * s, cy - 24 * s, 6 * s, 48 * s);
+  ctx.fillRect(cx + 12 * s, cy - 24 * s, 6 * s, 48 * s);
+  ctx.fillRect(cx - 10 * s, cy - 16 * s, 20 * s, 5 * s);
+  ctx.fillRect(cx - 10 * s, cy + 11 * s, 20 * s, 5 * s);
+  ctx.fillStyle = '#e6edf5';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 8 * s);
+  ctx.lineTo(cx + 8 * s, cy);
+  ctx.lineTo(cx, cy + 8 * s);
+  ctx.lineTo(cx - 8 * s, cy);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawTianheLogo(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number): void {
+  ctx.strokeStyle = '#2dd4a4';
+  ctx.lineWidth = Math.max(2, Math.round(3 * s));
+  ctx.strokeRect(cx - 16 * s, cy - 16 * s, 32 * s, 32 * s);
+  ctx.fillStyle = '#2dd4a4';
+  ctx.fillRect(cx - 1.5 * s, cy - 26 * s, 3 * s, 10 * s);
+  ctx.fillRect(cx - 1.5 * s, cy + 16 * s, 3 * s, 10 * s);
+  ctx.fillRect(cx - 26 * s, cy - 1.5 * s, 10 * s, 3 * s);
+  ctx.fillRect(cx + 16 * s, cy - 1.5 * s, 10 * s, 3 * s);
+  ctx.fillRect(cx - 4 * s, cy - 4 * s, 8 * s, 8 * s);
+}
+
+/**
+ * 128x128 NearestFilter tile-seamless weathered brutalist concrete (#4a535f base)
+ * with staggered formwork seams, tie-rod rain runoff, and hairline spall cracks.
+ */
+export function createWeatheredConcreteTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05b407a1);
+
+  ctx.fillStyle = '#4a535f';
+  ctx.fillRect(0, 0, size, size);
+
+  const aggregate = ['#424a55', '#525c69', '#3c444f', '#5c6673'];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.36) {
+        ctx.fillStyle = aggregate[Math.floor(rng() * aggregate.length)];
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillStyle = '#282f39';
+    ctx.fillRect(0, y, size, 2);
+    ctx.fillStyle = '#596370';
+    ctx.fillRect(0, (y + 2) % size, size, 1);
+
+    for (let x = 0; x < size; x += 2) {
+      if (rng() < 0.35) {
+        const len = 4 + Math.floor(rng() * 14);
+        ctx.fillStyle = rng() < 0.5 ? 'rgba(32, 38, 46, 0.32)' : 'rgba(42, 48, 56, 0.24)';
+        ctx.fillRect(x, (y + 2) % size, 2, Math.min(len, 28));
+      }
+    }
+
+    const offset = ((y / 32) % 2) * 32;
+    for (let vx = offset; vx < size; vx += 64) {
+      ctx.fillStyle = '#282f39';
+      ctx.fillRect(vx, y, 2, 32);
+    }
+
+    for (let tx = offset + 12; tx < size; tx += 32) {
+      const px = tx % size;
+      const py = y + 15;
+      ctx.fillStyle = '#20262f';
+      ctx.fillRect(px, py, 2, 2);
+      ctx.fillStyle = 'rgba(26, 31, 38, 0.38)';
+      ctx.fillRect(px, py + 2, 2, 7 + Math.floor(rng() * 6));
+    }
+  }
+
+  const cracks: Array<[number, number, number, number]> = [
+    [18, 6, 14, 1],
+    [82, 40, 18, -1],
+    [46, 102, 16, 1],
+  ];
+  for (const [sx, sy, steps, dir] of cracks) {
+    let cx = sx;
+    let cy = sy;
+    for (let i = 0; i < steps; i++) {
+      ctx.fillStyle = '#242a33';
+      ctx.fillRect(cx & 127, cy & 127, 1, 1);
+      ctx.fillStyle = '#636e7b';
+      ctx.fillRect((cx + 1) & 127, cy & 127, 1, 1);
+      cy += 1;
+      if (rng() < 0.45) cx += dir;
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear bump map aligned to createWeatheredConcreteTexture().
+ */
+export function createWeatheredConcreteBumpMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05b407a2);
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.32) {
+        ctx.fillStyle = rng() < 0.5 ? '#707070' : '#909090';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillStyle = '#1c1c1c';
+    ctx.fillRect(0, y, size, 2);
+    ctx.fillStyle = '#9e9e9e';
+    ctx.fillRect(0, (y + 2) % size, size, 1);
+    const offset = ((y / 32) % 2) * 32;
+    for (let vx = offset; vx < size; vx += 64) {
+      ctx.fillStyle = '#1c1c1c';
+      ctx.fillRect(vx, y, 2, 32);
+    }
+    for (let tx = offset + 12; tx < size; tx += 32) {
+      ctx.fillStyle = '#101010';
+      ctx.fillRect(tx % size, y + 15, 2, 2);
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter matte roughness map aligned to createWeatheredConcreteTexture().
+ */
+export function createWeatheredConcreteRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05b407a3);
+
+  ctx.fillStyle = '#e4e4e4';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.28) {
+        ctx.fillStyle = rng() < 0.5 ? '#d8d8d8' : '#f0f0f0';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillStyle = '#f8f8f8';
+    ctx.fillRect(0, y, size, 2);
+    for (let x = 0; x < size; x += 2) {
+      if (rng() < 0.35) {
+        ctx.fillStyle = '#c8c8c8';
+        ctx.fillRect(x, (y + 2) % size, 2, 6 + Math.floor(rng() * 10));
+      }
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter tile-seamless rusted corrugated steel (8px rib pitch for 0.65x clarity)
+ * with localized iron-oxide corrosion along lap seams and troughs.
+ */
+export function createRustedCorrugatedSteelTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x054057e1);
+
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#222933';
+    ctx.fillRect(x, 0, 2, size);
+    ctx.fillStyle = '#2f3844';
+    ctx.fillRect(x + 2, 0, 1, size);
+    ctx.fillStyle = '#4f5b69';
+    ctx.fillRect(x + 3, 0, 2, size);
+    ctx.fillStyle = '#5d6a79';
+    ctx.fillRect(x + 5, 0, 1, size);
+    ctx.fillStyle = '#37414e';
+    ctx.fillRect(x + 6, 0, 2, size);
+  }
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.14) {
+        ctx.fillStyle = rng() < 0.5 ? 'rgba(20, 25, 32, 0.25)' : 'rgba(110, 124, 140, 0.16)';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  for (const sy of [0, 64]) {
+    ctx.fillStyle = '#191e26';
+    ctx.fillRect(0, sy, size, 2);
+    ctx.fillStyle = '#667382';
+    for (let rx = 4; rx < size; rx += 16) {
+      ctx.fillRect(rx, sy + 3, 2, 2);
+    }
+  }
+
+  const rustPalette = ['#47281d', '#6b3b28', '#8a4a2c'];
+  const rustSeeds: Array<[number, number, number, number]> = [
+    [12, 4, 22, 18],
+    [76, 6, 26, 16],
+    [36, 66, 28, 22],
+    [104, 68, 20, 24],
+    [60, 44, 14, 16],
+  ];
+  for (const [cx, cy, rw, rh] of rustSeeds) {
+    for (let dy = 0; dy < rh; dy++) {
+      for (let dx = 0; dx < rw; dx++) {
+        const nx = (dx - rw * 0.5) / (rw * 0.5);
+        const ny = (dy - rh * 0.35) / (rh * 0.65);
+        const dist = nx * nx + ny * ny;
+        if (dist < 1.0 && rng() < (1.0 - dist) * 0.78) {
+          const px = (cx + dx) & 127;
+          const py = (cy + dy) & 127;
+          ctx.fillStyle = px % 8 < 2 ? '#47281d' : rustPalette[Math.floor(rng() * rustPalette.length)];
+          ctx.fillRect(px, py, 1, 1);
+        }
+      }
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear bump map aligned to createRustedCorrugatedSteelTexture().
+ */
+export function createRustedCorrugatedSteelBumpMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x054057e2);
+
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#242424';
+    ctx.fillRect(x, 0, 2, size);
+    ctx.fillStyle = '#686868';
+    ctx.fillRect(x + 2, 0, 1, size);
+    ctx.fillStyle = '#c8c8c8';
+    ctx.fillRect(x + 3, 0, 2, size);
+    ctx.fillStyle = '#dcdcdc';
+    ctx.fillRect(x + 5, 0, 1, size);
+    ctx.fillStyle = '#787878';
+    ctx.fillRect(x + 6, 0, 2, size);
+  }
+
+  for (const sy of [0, 64]) {
+    ctx.fillStyle = '#181818';
+    ctx.fillRect(0, sy, size, 2);
+    ctx.fillStyle = '#f0f0f0';
+    for (let rx = 4; rx < size; rx += 16) {
+      ctx.fillRect(rx, sy + 3, 2, 2);
+    }
+  }
+
+  for (let i = 0; i < 600; i++) {
+    ctx.fillStyle = rng() < 0.5 ? '#505050' : '#a0a0a0';
+    ctx.fillRect(Math.floor(rng() * size), Math.floor(rng() * size), 1, 1);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter roughness map aligned to createRustedCorrugatedSteelTexture().
+ */
+export function createRustedCorrugatedSteelRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x054057e1);
+
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#dcdcdc';
+    ctx.fillRect(x, 0, 2, size);
+    ctx.fillStyle = '#bcbcbc';
+    ctx.fillRect(x + 2, 0, 1, size);
+    ctx.fillStyle = '#969696';
+    ctx.fillRect(x + 3, 0, 3, size);
+    ctx.fillStyle = '#b4b4b4';
+    ctx.fillRect(x + 6, 0, 2, size);
+  }
+
+  const rustSeeds: Array<[number, number, number, number]> = [
+    [12, 4, 22, 18],
+    [76, 6, 26, 16],
+    [36, 66, 28, 22],
+    [104, 68, 20, 24],
+    [60, 44, 14, 16],
+  ];
+  for (const [cx, cy, rw, rh] of rustSeeds) {
+    for (let dy = 0; dy < rh; dy++) {
+      for (let dx = 0; dx < rw; dx++) {
+        const nx = (dx - rw * 0.5) / (rw * 0.5);
+        const ny = (dy - rh * 0.35) / (rh * 0.65);
+        const dist = nx * nx + ny * ny;
+        if (dist < 1.0 && rng() < (1.0 - dist) * 0.8) {
+          ctx.fillStyle = '#f0f0f0';
+          ctx.fillRect((cx + dx) & 127, (cy + dy) & 127, 1, 1);
+        }
+      }
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter tile-seamless cracked convoy tarmac (#29303a base)
+ * with stress fissures and tar repair seams.
+ */
+export function createCrackedTarmacTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x057a44ac);
+
+  ctx.fillStyle = '#29303a';
+  ctx.fillRect(0, 0, size, size);
+
+  const grit = ['#232932', '#303844', '#363f4c', '#1f252e'];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.46) {
+        ctx.fillStyle = grit[Math.floor(rng() * grit.length)];
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#1d222a';
+  ctx.fillRect(14, 52, 44, 24);
+  ctx.fillStyle = '#333c48';
+  ctx.fillRect(14, 52, 44, 1);
+
+  const paths: Array<[number, number, number, number, number]> = [
+    [0, 20, 48, 1, 0.3],
+    [48, 28, 56, 1, -0.25],
+    [72, 0, 64, 0, 0.35],
+    [22, 86, 52, 1, 0.2],
+    [96, 64, 52, 0, -0.3],
+  ];
+  for (const [sx, sy, len, horiz, drift] of paths) {
+    let cx = sx;
+    let cy = sy;
+    for (let i = 0; i < len; i++) {
+      ctx.fillStyle = '#14181f';
+      ctx.fillRect(cx & 127, cy & 127, 2, 1);
+      ctx.fillStyle = '#3e4754';
+      ctx.fillRect((cx + 1) & 127, (cy + 1) & 127, 1, 1);
+      if (horiz) {
+        cx += 1;
+        if (rng() < Math.abs(drift)) cy += drift > 0 ? 1 : -1;
+      } else {
+        cy += 1;
+        if (rng() < Math.abs(drift)) cx += drift > 0 ? 1 : -1;
+      }
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear bump map aligned to createCrackedTarmacTexture().
+ */
+export function createCrackedTarmacBumpMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x057a44ac);
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.46) {
+        ctx.fillStyle = rng() < 0.5 ? '#6e6e6e' : '#929292';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#686868';
+  ctx.fillRect(14, 52, 44, 24);
+
+  const paths: Array<[number, number, number, number, number]> = [
+    [0, 20, 48, 1, 0.3],
+    [48, 28, 56, 1, -0.25],
+    [72, 0, 64, 0, 0.35],
+    [22, 86, 52, 1, 0.2],
+    [96, 64, 52, 0, -0.3],
+  ];
+  for (const [sx, sy, len, horiz, drift] of paths) {
+    let cx = sx;
+    let cy = sy;
+    for (let i = 0; i < len; i++) {
+      ctx.fillStyle = '#181818';
+      ctx.fillRect(cx & 127, cy & 127, 2, 1);
+      if (horiz) {
+        cx += 1;
+        if (rng() < Math.abs(drift)) cy += drift > 0 ? 1 : -1;
+      } else {
+        cy += 1;
+        if (rng() < Math.abs(drift)) cx += drift > 0 ? 1 : -1;
+      }
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter roughness map aligned to createCrackedTarmacTexture().
+ */
+export function createCrackedTarmacRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x057a44ad);
+
+  ctx.fillStyle = '#e8e8e8';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < 0.3) {
+        ctx.fillStyle = rng() < 0.5 ? '#dcdcdc' : '#f4f4f4';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#a8a8a8';
+  ctx.fillRect(14, 52, 44, 24);
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter tile-seamless industrial steel deck grating (8px pitch)
+ * over recessed dark void (#12161c) for catwalks, trenches, and platforms.
+ */
+export function createSteelDeckGratingTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0564a7e1);
+
+  ctx.fillStyle = '#12161c';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#384350';
+  for (let i = 0; i < size; i += 64) {
+    ctx.fillRect(0, i, size, 5);
+    ctx.fillRect(i, 0, 5, size);
+    ctx.fillStyle = '#505e6e';
+    ctx.fillRect(0, i + 1, size, 1);
+    ctx.fillRect(i + 1, 0, 1, size);
+    ctx.fillStyle = '#384350';
+  }
+
+  for (let y = 8; y < size; y += 8) {
+    if (y % 64 < 6) continue;
+    ctx.fillStyle = '#2d3642';
+    ctx.fillRect(0, y, size, 3);
+    ctx.fillStyle = '#475362';
+    ctx.fillRect(0, y, size, 1);
+  }
+
+  for (let x = 16; x < size; x += 16) {
+    if (x % 64 < 6) continue;
+    ctx.fillStyle = '#343e4a';
+    ctx.fillRect(x, 0, 2, size);
+  }
+
+  ctx.fillStyle = '#687686';
+  for (let by = 0; by < size; by += 64) {
+    for (let bx = 0; bx < size; bx += 64) {
+      ctx.fillRect(bx + 2, by + 2, 2, 2);
+      ctx.fillRect(bx + 32, by + 2, 2, 2);
+      ctx.fillRect(bx + 2, by + 32, 2, 2);
+    }
+  }
+
+  for (let i = 0; i < 240; i++) {
+    const px = Math.floor(rng() * size);
+    const py = Math.floor(rng() * size);
+    if (py % 8 < 3 || px % 64 < 5) {
+      ctx.fillStyle = rng() < 0.5 ? '#232a33' : '#586676';
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear bump map aligned to createSteelDeckGratingTexture().
+ */
+export function createSteelDeckGratingBumpMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#141414';
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 8; y < size; y += 8) {
+    ctx.fillStyle = '#a8a8a8';
+    ctx.fillRect(0, y, size, 3);
+  }
+  for (let x = 16; x < size; x += 16) {
+    ctx.fillStyle = '#b8b8b8';
+    ctx.fillRect(x, 0, 2, size);
+  }
+  ctx.fillStyle = '#dcdcdc';
+  for (let i = 0; i < size; i += 64) {
+    ctx.fillRect(0, i, size, 5);
+    ctx.fillRect(i, 0, 5, size);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter roughness map aligned to createSteelDeckGratingTexture().
+ */
+export function createSteelDeckGratingRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f6f6f6';
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 8; y < size; y += 8) {
+    ctx.fillStyle = '#9c9c9c';
+    ctx.fillRect(0, y, size, 3);
+  }
+  ctx.fillStyle = '#888888';
+  for (let i = 0; i < size; i += 64) {
+    ctx.fillRect(0, i, size, 5);
+    ctx.fillRect(i, 0, 5, size);
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+}
+
+/**
+ * 128x128 NearestFilter transparent engine-oil floor spill decal (#0e1217 core)
+ * with restrained petrol-iridescent sheen arcs and satellite droplets.
+ */
+export function createOilSlickDecalTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0501151c);
+
+  ctx.clearRect(0, 0, size, size);
+
+  const lobes: Array<[number, number, number, number]> = [
+    [60, 62, 34, 24],
+    [42, 54, 22, 16],
+    [82, 68, 24, 18],
+    [56, 80, 20, 14],
+    [74, 48, 16, 12],
+  ];
+
+  for (let y = 8; y < size - 8; y++) {
+    for (let x = 8; x < size - 8; x++) {
+      let field = 0;
+      for (const [lx, ly, rx, ry] of lobes) {
+        const dx = (x - lx) / rx;
+        const dy = (y - ly) / ry;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 1.2) field += Math.max(0, 1 - d2);
+      }
+      if (field > 0.42) {
+        ctx.fillStyle = field > 0.78 ? 'rgba(14, 18, 23, 0.88)' : 'rgba(22, 28, 36, 0.72)';
+        ctx.fillRect(x, y, 1, 1);
+      } else if (field > 0.34 && rng() < 0.45) {
+        ctx.fillStyle = 'rgba(24, 30, 38, 0.46)';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = 'rgba(38, 62, 76, 0.34)';
+  ctx.fillRect(46, 54, 18, 2);
+  ctx.fillRect(50, 56, 14, 2);
+  ctx.fillRect(72, 66, 14, 2);
+  ctx.fillStyle = 'rgba(54, 42, 72, 0.30)';
+  ctx.fillRect(48, 58, 12, 2);
+  ctx.fillRect(68, 68, 12, 2);
+
+  for (const [dx, dy, r] of [
+    [22, 46, 4],
+    [98, 44, 3],
+    [104, 82, 5],
+    [34, 96, 4],
+    [84, 98, 3],
+  ]) {
+    ctx.fillStyle = 'rgba(14, 18, 23, 0.82)';
+    ctx.fillRect(dx - r, dy - r + 1, r * 2, r * 2 - 2);
+    ctx.fillRect(dx - r + 1, dy - r, r * 2 - 2, r * 2);
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 128x128 NearestFilter linear roughness map aligned to createOilSlickDecalTexture().
+ */
+export function createOilSlickDecalRoughnessMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#ececec';
+  ctx.fillRect(0, 0, size, size);
+
+  const lobes: Array<[number, number, number, number]> = [
+    [60, 62, 34, 24],
+    [42, 54, 22, 16],
+    [82, 68, 24, 18],
+    [56, 80, 20, 14],
+    [74, 48, 16, 12],
+  ];
+
+  for (let y = 8; y < size - 8; y++) {
+    for (let x = 8; x < size - 8; x++) {
+      let field = 0;
+      for (const [lx, ly, rx, ry] of lobes) {
+        const dx = (x - lx) / rx;
+        const dy = (y - ly) / ry;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 1.2) field += Math.max(0, 1 - d2);
+      }
+      if (field > 0.42) {
+        ctx.fillStyle = field > 0.78 ? '#282828' : '#4a4a4a';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  return finalizeLinearPixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 128x128 NearestFilter transparent directional soot, scuff & drainage grime floor decal.
+ */
+export function createGrimeStreakDecalTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x056414e1);
+
+  ctx.clearRect(0, 0, size, size);
+
+  for (let x = 6; x < size - 6; x++) {
+    const edgeFade = Math.min(1, Math.min(x - 6, size - 6 - x) / 18);
+    const streakReach = 24 + Math.floor(rng() * 84 * edgeFade);
+    const isRustWater = rng() < 0.16;
+
+    for (let y = 4; y < streakReach; y++) {
+      const t = (y - 4) / Math.max(1, streakReach - 4);
+      if (rng() < (1 - t) * 0.78 * edgeFade) {
+        if (isRustWater && t > 0.25) {
+          ctx.fillStyle = 'rgba(61, 43, 36, 0.42)';
+        } else if (t < 0.35) {
+          ctx.fillStyle = 'rgba(18, 22, 28, 0.66)';
+        } else {
+          ctx.fillStyle = 'rgba(30, 35, 42, 0.44)';
+        }
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  for (let i = 0; i < 140; i++) {
+    ctx.fillStyle = 'rgba(20, 25, 32, 0.38)';
+    ctx.fillRect(12 + Math.floor(rng() * (size - 24)), 12 + Math.floor(rng() * (size - 28)), 2, 1);
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 128x128 NearestFilter transparent charred ordnance/grenade scorch blast floor decal.
+ */
+export function createScorchBlastDecalTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05b1a571);
+  const cx = 64;
+  const cy = 64;
+
+  ctx.clearRect(0, 0, size, size);
+
+  for (let y = 4; y < size - 4; y++) {
+    for (let x = 4; x < size - 4; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const ang = Math.atan2(dy, dx);
+      const rNorm = dist / (46 + Math.sin(ang * 9) * 5 + Math.cos(ang * 15) * 3);
+      if (rNorm < 1.0 && rng() < (1 - rNorm) * 0.92) {
+        if (rNorm < 0.32) ctx.fillStyle = 'rgba(12, 15, 19, 0.90)';
+        else if (rNorm < 0.62) ctx.fillStyle = 'rgba(22, 26, 32, 0.74)';
+        else ctx.fillStyle = 'rgba(42, 47, 54, 0.46)';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  for (let i = 0; i < 90; i++) {
+    const a = rng() * Math.PI * 2;
+    const d = 10 + rng() * 22;
+    ctx.fillStyle = 'rgba(92, 100, 110, 0.45)';
+    ctx.fillRect(Math.round(cx + Math.cos(a) * d), Math.round(cy + Math.sin(a) * d), 1, 1);
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 128x128 NearestFilter transparent twin heavy-convoy tire skid floor decal.
+ */
+export function createTireSkidDecalTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05714e51);
+
+  ctx.clearRect(0, 0, size, size);
+
+  for (const trackX of [28, 82]) {
+    for (let y = 6; y < size - 6; y++) {
+      const fade = Math.min(1, Math.min(y - 6, size - 6 - y) / 26);
+      const curve = Math.round(Math.sin(y / 38) * 5);
+      for (let dx = 0; dx < 18; dx++) {
+        if ((dx < 5 || dx >= 13 || y % 4 < 2) && rng() < 0.62 * fade) {
+          ctx.fillStyle = rng() < 0.5 ? 'rgba(14, 18, 23, 0.68)' : 'rgba(22, 27, 34, 0.52)';
+          ctx.fillRect(trackX + curve + dx, y, 1, 1);
+        }
+      }
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Kurogane (Big 3) stencil signage with minimalist Japanese
+ * Maru-ni-Mitsu-Hishi kamon emblem in Ice-Cyan (#38bdf8) & bone-white (#e0eaf4).
+ */
+export function createKuroganeStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05c04061);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(20, 26, 34, 0.88)';
+  ctx.beginPath();
+  ctx.moveTo(10, 18);
+  ctx.lineTo(246, 18);
+  ctx.lineTo(246, 92);
+  ctx.lineTo(228, 110);
+  ctx.lineTo(10, 110);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(10, 18, 236, 4);
+
+  const cx = 48;
+  const cy = 66;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 26, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 3; i++) {
+    const a = -Math.PI / 2 + i * ((Math.PI * 2) / 3);
+    const tipX = cx + Math.cos(a) * 20;
+    const tipY = cy + Math.sin(a) * 20;
+    const baseX = cx + Math.cos(a) * 3;
+    const baseY = cy + Math.sin(a) * 3;
+    const midX = cx + Math.cos(a) * 11.5;
+    const midY = cy + Math.sin(a) * 11.5;
+    const perpX = -Math.sin(a) * 6.5;
+    const perpY = Math.cos(a) * 6.5;
+    ctx.fillStyle = i === 0 ? '#e0eaf4' : '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(midX + perpX, midY + perpY);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(midX - perpX, midY - perpY);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#e0eaf4';
+  ctx.font = 'bold 28px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('KUROGANE', 88, 66, 146);
+
+  quantizeStencilAlpha(ctx, w, h, 96, 238);
+  for (let y = 18; y < 110; y++) {
+    for (let x = 10; x < 246; x++) {
+      if (rng() < 0.05) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Vanguard (Big 3) military-industrial stencil signage
+ * with twin Crimson-Oxide (#d9483b) chevrons and heavy armored brackets.
+ */
+export function createVanguardStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x057a4601);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = '#c4ced8';
+  ctx.fillRect(10, 16, 236, 5);
+  ctx.fillRect(10, 107, 236, 5);
+  ctx.fillRect(10, 16, 6, 26);
+  ctx.fillRect(240, 86, 6, 26);
+
+  ctx.fillStyle = '#d9483b';
+  for (const ox of [22, 40]) {
+    ctx.beginPath();
+    ctx.moveTo(ox, 34);
+    ctx.lineTo(ox + 12, 34);
+    ctx.lineTo(ox + 24, 64);
+    ctx.lineTo(ox + 12, 94);
+    ctx.lineTo(ox, 94);
+    ctx.lineTo(ox + 12, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#dce4ec';
+  ctx.font = 'bold 30px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('VANGUARD', 78, 60, 160);
+
+  ctx.fillStyle = '#d9483b';
+  ctx.fillRect(78, 80, 152, 4);
+
+  quantizeStencilAlpha(ctx, w, h, 96, 232);
+  for (let y = 16; y < 112; y++) {
+    for (let x = 10; x < 246; x++) {
+      if (rng() < 0.09) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Aegis (Big 3 Local Giant) civic & grid infrastructure stencil
+ * with Sodium-Amber (#e69138) hazard header and architectural A-slash emblem.
+ */
+export function createAegisStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05ae6151);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(26, 32, 41, 0.86)';
+  ctx.fillRect(10, 18, 236, 92);
+
+  ctx.fillStyle = '#e69138';
+  ctx.fillRect(10, 18, 236, 14);
+  ctx.fillStyle = '#1a2029';
+  for (let x = 18; x < 86; x += 16) {
+    ctx.fillRect(x, 18, 8, 14);
+  }
+
+  ctx.fillStyle = '#e69138';
+  ctx.beginPath();
+  ctx.moveTo(24, 96);
+  ctx.lineTo(40, 44);
+  ctx.lineTo(50, 44);
+  ctx.lineTo(34, 96);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(54, 44, 8, 52);
+
+  ctx.fillStyle = '#dce4ec';
+  ctx.font = 'bold 30px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('AEGIS', 78, 62, 154);
+
+  ctx.fillStyle = '#9aa8b6';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('CIVIC GRID', 78, 90, 154);
+
+  quantizeStencilAlpha(ctx, w, h, 96, 234);
+  for (let y = 18; y < 110; y++) {
+    for (let x = 10; x < 246; x++) {
+      if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Kombinat (External Arms Exporter) raw shipping-crate stencil decal.
+ */
+export function createKombinatCrateStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05c0ab11);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = '#2a3028';
+  ctx.fillRect(14, 24, 52, 80);
+  ctx.fillStyle = '#7a8450';
+  ctx.fillRect(14, 24, 52, 5);
+  ctx.fillRect(14, 99, 52, 5);
+  drawKombinatLogo(ctx, 40, 64, 0.95);
+
+  ctx.fillStyle = '#c8c2b0';
+  ctx.font = 'bold 28px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('KOMBINAT', 78, 52, 162);
+
+  ctx.fillStyle = '#a85a32';
+  ctx.fillRect(78, 70, 158, 4);
+
+  ctx.fillStyle = '#b4ae9c';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText('STREET ARMS', 78, 88, 162);
+
+  ctx.clearRect(118, 32, 2, 36);
+  ctx.clearRect(182, 32, 2, 36);
+
+  quantizeStencilAlpha(ctx, w, h, 96, 226);
+  for (let y = 24; y < 104; y++) {
+    for (let x = 14; x < 242; x++) {
+      if (rng() < 0.12) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter weathered Kombinat industrial street billboard texture.
+ */
+export function createKombinatBillboardTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05c0ab22);
+
+  ctx.fillStyle = '#1d2229';
+  ctx.fillRect(0, 0, w, h);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (rng() < 0.22) {
+        ctx.fillStyle = rng() < 0.5 ? '#181c22' : '#242a33';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#12161b';
+  ctx.fillRect(128, 4, 2, h - 8);
+  ctx.fillStyle = '#2a3028';
+  ctx.fillRect(10, 12, 68, 104);
+  ctx.fillStyle = '#7a8450';
+  ctx.fillRect(10, 12, 68, 6);
+  ctx.fillRect(10, 110, 68, 6);
+  drawKombinatLogo(ctx, 44, 64, 1.15);
+
+  ctx.fillStyle = '#d6cfc0';
+  ctx.font = 'bold 28px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('KOMBINAT', 90, 42, 154);
+
+  ctx.fillStyle = '#b86335';
+  ctx.fillRect(90, 62, 148, 4);
+
+  ctx.fillStyle = '#a5aeb8';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('CHEAP. LOUD. YOURS.', 90, 82, 154);
+
+  ctx.fillStyle = '#6c7682';
+  ctx.font = 'bold 10px monospace';
+  ctx.fillText('NO WARRANTY // EXPORT ONLY', 90, 104, 154);
+
+  ctx.strokeStyle = '#394350';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+  ctx.fillStyle = '#5c6876';
+  for (const [rx, ry] of [
+    [6, 6],
+    [w - 9, 6],
+    [6, h - 9],
+    [w - 9, h - 9],
+    [126, 6],
+    [126, h - 9],
+  ]) {
+    ctx.fillRect(rx, ry, 3, 3);
+  }
+
+  for (let x = 8; x < w - 8; x += 2) {
+    if (rng() < 0.26) {
+      const len = 6 + Math.floor(rng() * 18);
+      ctx.fillStyle = rng() < 0.5 ? 'rgba(107, 59, 40, 0.45)' : 'rgba(71, 40, 29, 0.45)';
+      ctx.fillRect(x, h - 4 - len, 2, len);
+    }
+  }
+
+  for (let i = 0; i < 420; i++) {
+    ctx.fillStyle = '#1a1f26';
+    ctx.fillRect(8 + Math.floor(rng() * (w - 16)), 8 + Math.floor(rng() * (h - 16)), 1, 1);
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Helios Dynamics (External Arms Exporter) crate stencil decal.
+ */
+export function createHeliosCrateStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x054e1101);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(22, 27, 34, 0.88)';
+  ctx.fillRect(10, 18, 236, 92);
+  ctx.fillStyle = '#e5b94c';
+  ctx.fillRect(10, 18, 236, 4);
+  drawHeliosLogo(ctx, 42, 66, 1.0);
+
+  ctx.fillStyle = '#e6edf5';
+  ctx.font = 'bold 30px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HELIOS', 78, 54, 156);
+
+  ctx.fillStyle = '#e5b94c';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('RAIL & ENERGY', 78, 84, 156);
+
+  quantizeStencilAlpha(ctx, w, h, 92, 236);
+  for (let y = 18; y < 110; y++) {
+    for (let x = 10; x < 246; x++) {
+      if (rng() < 0.07) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Helios Dynamics industrial street billboard texture.
+ */
+export function createHeliosBillboardTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x054e1102);
+
+  ctx.fillStyle = '#181d24';
+  ctx.fillRect(0, 0, w, h);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (rng() < 0.18) {
+        ctx.fillStyle = rng() < 0.5 ? '#14181e' : '#1f252e';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#e5b94c';
+  ctx.fillRect(4, 4, w - 8, 5);
+  ctx.fillRect(4, h - 9, 84, 5);
+  ctx.fillStyle = '#222933';
+  ctx.fillRect(12, 18, 66, 92);
+  drawHeliosLogo(ctx, 45, 64, 1.2);
+
+  ctx.fillStyle = '#e6edf5';
+  ctx.font = 'bold 26px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HELIOS', 90, 38, 154);
+
+  ctx.fillStyle = '#e5b94c';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText('DYNAMICS // RAIL & ENERGY', 90, 58, 154);
+
+  ctx.fillStyle = '#475362';
+  ctx.fillRect(90, 70, 152, 2);
+
+  ctx.fillStyle = '#c4ced8';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('MACH 6. ZERO RECOIL.', 90, 86, 154);
+
+  ctx.fillStyle = '#7b8999';
+  ctx.font = 'bold 9px monospace';
+  ctx.fillText('HIGH-VOLTAGE // EXPORT', 90, 106, 154);
+
+  ctx.strokeStyle = '#36404d';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  for (let i = 0; i < 280; i++) {
+    ctx.fillStyle = '#14181e';
+    ctx.fillRect(6 + Math.floor(rng() * (w - 12)), 6 + Math.floor(rng() * (h - 12)), 1, 1);
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Tianhe Arms (External Arms Exporter) crate stencil decal.
+ */
+export function createTianheCrateStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0571a401);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(18, 24, 30, 0.88)';
+  ctx.fillRect(10, 18, 236, 92);
+  drawTianheLogo(ctx, 44, 64, 1.0);
+
+  ctx.fillStyle = '#e0eaf4';
+  ctx.font = 'bold 30px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TIANHE', 82, 52, 152);
+
+  ctx.fillStyle = '#2dd4a4';
+  ctx.fillRect(82, 70, 148, 4);
+
+  ctx.fillStyle = '#9ac8bc';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText('SMART ARMS', 82, 88, 152);
+
+  quantizeStencilAlpha(ctx, w, h, 90, 238);
+  for (let y = 18; y < 110; y++) {
+    for (let x = 10; x < 246; x++) {
+      if (rng() < 0.05) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Tianhe Arms industrial street billboard texture.
+ */
+export function createTianheBillboardTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0571a402);
+
+  ctx.fillStyle = '#141920';
+  ctx.fillRect(0, 0, w, h);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (rng() < 0.14) {
+        ctx.fillStyle = rng() < 0.5 ? '#10141a' : '#1b222c';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = '#1a232b';
+  ctx.fillRect(12, 14, 72, 100);
+  ctx.fillStyle = '#2dd4a4';
+  ctx.fillRect(12, 14, 72, 3);
+  drawTianheLogo(ctx, 48, 66, 1.15);
+
+  ctx.fillStyle = '#e6edf5';
+  ctx.font = 'bold 26px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TIANHE', 96, 38, 148);
+
+  ctx.fillStyle = '#2dd4a4';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText('ARMS // SMART-WEAPONS', 96, 58, 148);
+
+  ctx.fillStyle = '#2dd4a4';
+  ctx.fillRect(96, 70, 144, 2);
+
+  ctx.fillStyle = '#cfd9e3';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('LOCK. FIRE. FORGET.', 96, 87, 148);
+
+  ctx.fillStyle = '#6f8290';
+  ctx.font = 'bold 9px monospace';
+  ctx.fillText('OPTICAL-LINK // EXPORT', 96, 107, 148);
+
+  ctx.strokeStyle = '#2f3a47';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  for (let i = 0; i < 200; i++) {
+    ctx.fillStyle = '#10141a';
+    ctx.fillRect(6 + Math.floor(rng() * (w - 12)), 6 + Math.floor(rng() * (h - 12)), 1, 1);
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Quarantine Lockdown stencil decal.
+ */
+export function createQuarantineSealStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0590a401);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = '#c94038';
+  ctx.fillRect(10, 18, 236, 18);
+  ctx.fillRect(10, 98, 236, 8);
+  ctx.fillStyle = '#181c22';
+  for (let x = 18; x < 236; x += 26) {
+    ctx.fillRect(x, 18, 12, 18);
+  }
+
+  ctx.fillStyle = '#dce4ec';
+  ctx.font = 'bold 30px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('QUARANTINE', 128, 60, 220);
+
+  ctx.fillStyle = '#c94038';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText('LOCKDOWN', 128, 84, 220);
+
+  quantizeStencilAlpha(ctx, w, h, 94, 232);
+  for (let y = 16; y < 108; y++) {
+    for (let x = 10; x < 246; x++) {
+      if (rng() < 0.1) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Shielded Tunnel shelter directional signage decal.
+ */
+export function createShelterTunnelStencilTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x0554e171);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(20, 27, 32, 0.88)';
+  ctx.fillRect(10, 18, 236, 92);
+  ctx.fillStyle = '#58a882';
+  ctx.fillRect(10, 18, 10, 92);
+  ctx.fillRect(32, 54, 26, 12);
+  ctx.beginPath();
+  ctx.moveTo(58, 40);
+  ctx.lineTo(78, 60);
+  ctx.lineTo(58, 80);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#dce4ec';
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SHIELDED', 92, 46, 144);
+  ctx.fillText('TUNNEL', 92, 74, 144);
+
+  ctx.fillStyle = '#58a882';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('SHELTER', 92, 96, 144);
+
+  quantizeStencilAlpha(ctx, w, h, 92, 234);
+  for (let y = 18; y < 110; y++) {
+    for (let x = 10; x < 246; x++) {
+      if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
+    }
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
+
+/**
+ * 256x128 NearestFilter Inner-City Bulkhead warning plaque texture.
+ */
+export function createBulkheadWarningTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(0x05b01c01);
+
+  ctx.fillStyle = '#20262e';
+  ctx.fillRect(4, 4, w - 8, h - 8);
+
+  for (const hy of [6, h - 20]) {
+    ctx.fillStyle = '#e69138';
+    ctx.fillRect(6, hy, w - 12, 14);
+    ctx.fillStyle = '#1a1f26';
+    for (let x = 6; x < w - 6; x += 20) {
+      ctx.beginPath();
+      ctx.moveTo(x, hy + 14);
+      ctx.lineTo(x + 10, hy + 14);
+      ctx.lineTo(x + 18, hy);
+      ctx.lineTo(x + 8, hy);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  ctx.fillStyle = '#e6edf5';
+  ctx.font = 'bold 26px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BULKHEAD', 128, 48, 224);
+
+  ctx.fillStyle = '#e69138';
+  ctx.fillRect(36, 65, 184, 3);
+
+  ctx.fillStyle = '#c4ced8';
+  ctx.font = 'bold 17px monospace';
+  ctx.fillText('INNER CITY SEALED', 128, 86, 224);
+
+  ctx.strokeStyle = '#4f5c6c';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  for (let i = 0; i < 360; i++) {
+    ctx.fillStyle = '#181d24';
+    ctx.fillRect(6 + Math.floor(rng() * (w - 12)), 6 + Math.floor(rng() * (h - 12)), 1, 1);
+  }
+
+  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
+}
