@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NEON EXTRACT — Phase 5 Procedural Texture &amp; Decal Preview</title>
+<style>
+  :root {
+    --bg: #0f1318;
+    --panel: #161c24;
+    --panel-alt: #1b222c;
+    --border: #2a3340;
+    --text: #d4dde8;
+    --muted: #8492a4;
+    --cyan: #38bdf8;
+    --crimson: #d9483b;
+    --amber: #e69138;
+    --olive: #7a8450;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px 24px 40px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 14px;
+    margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 18px; letter-spacing: 0.08em; color: #e6edf5; }
+  .subtitle { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .budget-pill {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    padding: 6px 10px;
+    font-size: 11px;
+    color: #b8c4d0;
+  }
+  .budget-pill strong { color: var(--amber); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .swatch {
+    display: flex; align-items: center; gap: 7px;
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 4px 8px; font-size: 11px;
+  }
+  .swatch-chip { width: 12px; height: 12px; border: 1px solid rgba(255,255,255,0.18); flex-shrink: 0; }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 10px 14px; margin-bottom: 22px;
+  }
+  .control-group { display: flex; align-items: center; gap: 6px; }
+  .control-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; margin-right: 2px; }
+  button {
+    background: var(--panel-alt); color: #b8c4d0; border: 1px solid var(--border);
+    padding: 5px 9px; font-family: inherit; font-size: 11px; cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  button:hover { border-color: #4f5e72; color: #fff; }
+  button.active { background: #243040; border-color: var(--cyan); color: #ffffff; }
+  h2 {
+    margin: 22px 0 10px; font-size: 12px; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--muted);
+    border-left: 3px solid var(--amber); padding-left: 8px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 14px; }
+  .grid-wide { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .card-title { font-weight: 700; font-size: 12px; color: #e6edf5; }
+  .card-meta { font-size: 10px; color: var(--muted); }
+  .stage {
+    background: #141920; border: 1px solid #242c37; min-height: 156px;
+    display: flex; align-items: center; justify-content: center;
+    padding: 12px; overflow: hidden;
+  }
+  canvas {
+    image-rendering: pixelated; image-rendering: crisp-edges;
+    display: block; border: 1px solid rgba(255,255,255,0.08);
+  }
+  .card-fn { font-size: 10px; color: #7c93ad; word-break: break-all; }
+  .tag {
+    display: inline-block; font-size: 10px; padding: 1px 5px;
+    border: 1px solid var(--border); color: #b8c4d0; margin-left: 4px;
+  }
+  .tag-kurogane { border-color: var(--cyan); color: var(--cyan); }
+  .tag-vanguard { border-color: var(--crimson); color: #ef746a; }
+  .tag-aegis { border-color: var(--amber); color: var(--amber); }
+  .tag-kombinat { border-color: var(--olive); color: #b7c285; }
+  .composite-box { background: var(--panel); border: 1px solid var(--border); padding: 14px; }
+  .composite-wrap { display: flex; justify-content: center; overflow-x: auto; padding: 6px 0; }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>NEON EXTRACT // PHASE 5 PROCEDURAL ASSET PREVIEW</h1>
+      <p class="subtitle">Dark Brutalist NearestFilter Surfaces, Floor Grime/Oil Decals &amp; Corp Signage (0.65&times; Render-Scale Verified)</p>
+    </div>
+    <div class="budget-pill">
+      <strong>14 CanvasTextures</strong> &middot; 9 Assets + 5 PBR Maps &middot; <strong>832 KB</strong> Uncompressed VRAM &middot; Zero Mipmaps
+    </div>
+  </header>
+
+  <div class="swatches">
+    <div class="swatch"><span class="swatch-chip" style="background:#2e3540"></span>Dry Asphalt #2e3540</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#4a535f"></span>Weathered Concrete #4a535f</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#38414d"></span>Gunmetal Steel #38414d</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#6b3b28"></span>Iron Oxide Rust #6b3b28</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#0e1217"></span>Sump Oil #0e1217</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#38bdf8"></span>Kurogane Cyan #38bdf8</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#d9483b"></span>Vanguard Crimson #d9483b</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#e69138"></span>Aegis Amber #e69138</div>
+    <div class="swatch"><span class="swatch-chip" style="background:#7a8450"></span>Kombinat Olive #7a8450</div>
+  </div>
+
+  <div class="toolbar">
+    <div class="control-group" data-group="scale">
+      <span class="control-label">Scale:</span>
+      <button data-val="0.65" class="active">0.65&times; Sim (Game)</button>
+      <button data-val="1">1&times; Native</button>
+      <button data-val="2">2&times; Pixel Inspect</button>
+    </div>
+    <div class="control-group" data-group="map">
+      <span class="control-label">PBR Map:</span>
+      <button data-val="albedo" class="active">Albedo</button>
+      <button data-val="bump">Bump</button>
+      <button data-val="roughness">Roughness</button>
+    </div>
+    <div class="control-group" data-group="tile">
+      <span class="control-label">Surfaces:</span>
+      <button data-val="1" class="active">1&times; Tile</button>
+      <button data-val="2">2&times;2 Seamless</button>
+    </div>
+    <div class="control-group" data-group="bg">
+      <span class="control-label">Decal Backing:</span>
+      <button data-val="asphalt" class="active">Asphalt</button>
+      <button data-val="concrete">Concrete</button>
+      <button data-val="steel">Dark Steel</button>
+      <button data-val="checker">Alpha Grid</button>
+    </div>
+  </div>
+
+  <h2>1. Seamless Brutalist Surfaces (128&times;128 RepeatWrapping + Bump/Roughness)</h2>
+  <div class="grid-wide" id="surfaces-grid"></div>
+
+  <h2>2. Floor Oil &amp; Grime Decals (128&times;128 ClampToEdgeWrapping)</h2>
+  <div class="grid-wide" id="decals-grid"></div>
+
+  <h2>3. Big 3 Industrial Stencils &amp; Kombinat Arms Branding</h2>
+  <div class="grid" id="signage-grid"></div>
+
+  <h2>4. In-Context Top-Down Composite Check (Live Scale Preview)</h2>
+  <div class="composite-box">
+    <div class="composite-wrap">
+      <canvas id="composite-canvas" width="720" height="240"></canvas>
+    </div>
+  </div>
+
+<script>
+function createSeededRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+function quantizeStencilAlpha(ctx, w, h, threshold = 96, maxAlpha = 235) {
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  for (let i = 3; i < d.length; i += 4) {
+    d[i] = d[i] >= threshold ? Math.min(d[i], maxAlpha) : 0;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+function genDryAsphalt() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x09a5fa17);
+  ctx.fillStyle = '#2e3540'; ctx.fillRect(0, 0, size, size);
+  const grit = ['#29303a', '#333b47', '#38414e', '#262d36'];
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      if (rng() < 0.44) { ctx.fillStyle = grit[Math.floor(rng() * grit.length)]; ctx.fillRect(x, y, 1, 1); }
+  return c;
+}
+function genDarkSteel() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x09d4257e);
+  ctx.fillStyle = '#303946'; ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      if (rng() < 0.28) { ctx.fillStyle = rng() < 0.5 ? '#2b333f' : '#36404e'; ctx.fillRect(x, y, 1, 1); }
+  ctx.fillStyle = '#232a34';
+  for (let i = 0; i < size; i += 32) { ctx.fillRect(0, i, size, 1); ctx.fillRect(i, 0, 1, size); }
+  return c;
+}
+function genWeatheredConcrete() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x05b407a1);
+  ctx.fillStyle = '#4a535f'; ctx.fillRect(0, 0, size, size);
+  const aggregate = ['#424a55', '#525c69', '#3c444f', '#5c6673'];
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      if (rng() < 0.36) { ctx.fillStyle = aggregate[Math.floor(rng() * aggregate.length)]; ctx.fillRect(x, y, 1, 1); }
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillStyle = '#282f39'; ctx.fillRect(0, y, size, 2);
+    ctx.fillStyle = '#596370'; ctx.fillRect(0, (y + 2) % size, size, 1);
+    for (let x = 0; x < size; x += 2) {
+      if (rng() < 0.35) {
+        const len = 4 + Math.floor(rng() * 14);
+        ctx.fillStyle = rng() < 0.5 ? 'rgba(32, 38, 46, 0.32)' : 'rgba(42, 48, 56, 0.24)';
+        ctx.fillRect(x, (y + 2) % size, 2, Math.min(len, 28));
+      }
+    }
+    const offset = ((y / 32) % 2) * 32;
+    for (let vx = offset; vx < size; vx += 64) { ctx.fillStyle = '#282f39'; ctx.fillRect(vx, y, 2, 32); }
+    for (let tx = offset + 12; tx < size; tx += 32) {
+      const px = tx % size, py = y + 15;
+      ctx.fillStyle = '#20262f'; ctx.fillRect(px, py, 2, 2);
+      ctx.fillStyle = 'rgba(26, 31, 38, 0.38)'; ctx.fillRect(px, py + 2, 2, 7 + Math.floor(rng() * 6));
+    }
+  }
+  const cracks = [[18, 6, 14, 1], [82, 40, 18, -1], [46, 102, 16, 1]];
+  for (const [sx, sy, steps, dir] of cracks) {
+    let cx = sx, cy = sy;
+    for (let i = 0; i < steps; i++) {
+      ctx.fillStyle = '#242a33'; ctx.fillRect(cx & 127, cy & 127, 1, 1);
+      ctx.fillStyle = '#636e7b'; ctx.fillRect((cx + 1) & 127, cy & 127, 1, 1);
+      cy += 1; if (rng() < 0.45) cx += dir;
+    }
+  }
+  return c;
+}
+function genWeatheredConcreteBump() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x05b407a2);
+  ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      if (rng() < 0.32) { ctx.fillStyle = rng() < 0.5 ? '#707070' : '#909090'; ctx.fillRect(x, y, 1, 1); }
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillStyle = '#1c1c1c'; ctx.fillRect(0, y, size, 2);
+    ctx.fillStyle = '#9e9e9e'; ctx.fillRect(0, (y + 2) % size, size, 1);
+    const offset = ((y / 32) % 2) * 32;
+    for (let vx = offset; vx < size; vx += 64) { ctx.fillStyle = '#1c1c1c'; ctx.fillRect(vx, y, 2, 32); }
+    for (let tx = offset + 12; tx < size; tx += 32) { ctx.fillStyle = '#101010'; ctx.fillRect(tx % size, y + 15, 2, 2); }
+  }
+  return c;
+}
+function genWeatheredConcreteRoughness() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x05b407a3);
+  ctx.fillStyle = '#e4e4e4'; ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      if (rng() < 0.28) { ctx.fillStyle = rng() < 0.5 ? '#d8d8d8' : '#f0f0f0'; ctx.fillRect(x, y, 1, 1); }
+  for (let y = 0; y < size; y += 32) {
+    ctx.fillStyle = '#f8f8f8'; ctx.fillRect(0, y, size, 2);
+    for (let x = 0; x < size; x += 2)
+      if (rng() < 0.35) { ctx.fillStyle = '#c8c8c8'; ctx.fillRect(x, (y + 2) % size, 2, 6 + Math.floor(rng() * 10)); }
+  }
+  return c;
+}
+function genRustedSteel() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x054057e1);
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#222933'; ctx.fillRect(x, 0, 2, size);
+    ctx.fillStyle = '#2f3844'; ctx.fillRect(x + 2, 0, 1, size);
+    ctx.fillStyle = '#4f5b69'; ctx.fillRect(x + 3, 0, 2, size);
+    ctx.fillStyle = '#5d6a79'; ctx.fillRect(x + 5, 0, 1, size);
+    ctx.fillStyle = '#37414e'; ctx.fillRect(x + 6, 0, 2, size);
+  }
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      if (rng() < 0.14) { ctx.fillStyle = rng() < 0.5 ? 'rgba(20, 25, 32, 0.25)' : 'rgba(110, 124, 140, 0.16)'; ctx.fillRect(x, y, 1, 1); }
+  for (const sy of [0, 64]) {
+    ctx.fillStyle = '#191e26'; ctx.fillRect(0, sy, size, 2);
+    ctx.fillStyle = '#667382';
+    for (let rx = 4; rx < size; rx += 16) ctx.fillRect(rx, sy + 3, 2, 2);
+  }
+  const rustPalette = ['#47281d', '#6b3b28', '#8a4a2c'];
+  const rustSeeds = [[12, 4, 22, 18], [76, 6, 26, 16], [36, 66, 28, 22], [104, 68, 20, 24], [60, 44, 14, 16]];
+  for (const [cx, cy, rw, rh] of rustSeeds)
+    for (let dy = 0; dy < rh; dy++)
+      for (let dx = 0; dx < rw; dx++) {
+        const nx = (dx - rw * 0.5) / (rw * 0.5), ny = (dy - rh * 0.35) / (rh * 0.65), dist = nx * nx + ny * ny;
+        if (dist < 1.0 && rng() < (1.0 - dist) * 0.78) {
+          const px = (cx + dx) & 127, py = (cy + dy) & 127;
+          ctx.fillStyle = px % 8 < 2 ? '#47281d' : rustPalette[Math.floor(rng() * rustPalette.length)];
+          ctx.fillRect(px, py, 1, 1);
+        }
+      }
+  return c;
+}
+function genRustedSteelBump() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x054057e2);
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#242424'; ctx.fillRect(x, 0, 2, size);
+    ctx.fillStyle = '#686868'; ctx.fillRect(x + 2, 0, 1, size);
+    ctx.fillStyle = '#c8c8c8'; ctx.fillRect(x + 3, 0, 2, size);
+    ctx.fillStyle = '#dcdcdc'; ctx.fillRect(x + 5, 0, 1, size);
+    ctx.fillStyle = '#787878'; ctx.fillRect(x + 6, 0, 2, size);
+  }
+  for (const sy of [0, 64]) {
+    ctx.fillStyle = '#181818'; ctx.fillRect(0, sy, size, 2);
+    ctx.fillStyle = '#f0f0f0';
+    for (let rx = 4; rx < size; rx += 16) ctx.fillRect(rx, sy + 3, 2, 2);
+  }
+  for (let i = 0; i < 600; i++) {
+    ctx.fillStyle = rng() < 0.5 ? '#505050' : '#a0a0a0';
+    ctx.fillRect(Math.floor(rng() * size), Math.floor(rng() * size), 1, 1);
+  }
+  return c;
+}
+function genRustedSteelRoughness() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x054057e1);
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = '#dcdcdc'; ctx.fillRect(x, 0, 2, size);
+    ctx.fillStyle = '#bcbcbc'; ctx.fillRect(x + 2, 0, 1, size);
+    ctx.fillStyle = '#969696'; ctx.fillRect(x + 3, 0, 3, size);
+    ctx.fillStyle = '#b4b4b4'; ctx.fillRect(x + 6, 0, 2, size);
+  }
+  const rustSeeds = [[12, 4, 22, 18], [76, 6, 26, 16], [36, 66, 28, 22], [104, 68, 20, 24], [60, 44, 14, 16]];
+  for (const [cx, cy, rw, rh] of rustSeeds)
+    for (let dy = 0; dy < rh; dy++)
+      for (let dx = 0; dx < rw; dx++) {
+        const nx = (dx - rw * 0.5) / (rw * 0.5), ny = (dy - rh * 0.35) / (rh * 0.65), dist = nx * nx + ny * ny;
+        if (dist < 1.0 && rng() < (1.0 - dist) * 0.8) { ctx.fillStyle = '#f0f0f0'; ctx.fillRect((cx + dx) & 127, (cy + dy) & 127, 1, 1); }
+      }
+  return c;
+}
+function genOilSlick() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x0501151c);
+  const lobes = [[60, 62, 34, 24], [42, 54, 22, 16], [82, 68, 24, 18], [56, 80, 20, 14], [74, 48, 16, 12]];
+  for (let y = 8; y < size - 8; y++) {
+    for (let x = 8; x < size - 8; x++) {
+      let field = 0;
+      for (const [lx, ly, rx, ry] of lobes) {
+        const dx = (x - lx) / rx, dy = (y - ly) / ry, d2 = dx * dx + dy * dy;
+        if (d2 < 1.2) field += Math.max(0, 1 - d2);
+      }
+      if (field > 0.42) {
+        ctx.fillStyle = field > 0.78 ? 'rgba(14, 18, 23, 0.88)' : 'rgba(22, 28, 36, 0.72)';
+        ctx.fillRect(x, y, 1, 1);
+      } else if (field > 0.34 && rng() < 0.45) {
+        ctx.fillStyle = 'rgba(24, 30, 38, 0.46)'; ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  ctx.fillStyle = 'rgba(38, 62, 76, 0.34)';
+  ctx.fillRect(46, 54, 18, 2); ctx.fillRect(50, 56, 14, 2); ctx.fillRect(72, 66, 14, 2);
+  ctx.fillStyle = 'rgba(54, 42, 72, 0.30)';
+  ctx.fillRect(48, 58, 12, 2); ctx.fillRect(68, 68, 12, 2);
+  const drops = [[22, 46, 4], [98, 44, 3], [104, 82, 5], [34, 96, 4], [84, 98, 3]];
+  for (const [dx, dy, r] of drops) {
+    ctx.fillStyle = 'rgba(14, 18, 23, 0.82)';
+    ctx.fillRect(dx - r, dy - r + 1, r * 2, r * 2 - 2);
+    ctx.fillRect(dx - r + 1, dy - r, r * 2 - 2, r * 2);
+  }
+  return c;
+}
+function genOilSlickRoughness() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  ctx.fillStyle = '#ececec'; ctx.fillRect(0, 0, size, size);
+  const lobes = [[60, 62, 34, 24], [42, 54, 22, 16], [82, 68, 24, 18], [56, 80, 20, 14], [74, 48, 16, 12]];
+  for (let y = 8; y < size - 8; y++)
+    for (let x = 8; x < size - 8; x++) {
+      let field = 0;
+      for (const [lx, ly, rx, ry] of lobes) {
+        const dx = (x - lx) / rx, dy = (y - ly) / ry, d2 = dx * dx + dy * dy;
+        if (d2 < 1.2) field += Math.max(0, 1 - d2);
+      }
+      if (field > 0.42) { ctx.fillStyle = field > 0.78 ? '#282828' : '#4a4a4a'; ctx.fillRect(x, y, 1, 1); }
+    }
+  return c;
+}
+function genGrimeStreak() {
+  const size = 128, c = makeCanvas(size, size), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x056414e1);
+  for (let x = 6; x < size - 6; x++) {
+    const edgeFade = Math.min(1, Math.min(x - 6, size - 6 - x) / 18);
+    const streakReach = 24 + Math.floor(rng() * 84 * edgeFade);
+    const isRustWater = rng() < 0.16;
+    for (let y = 4; y < streakReach; y++) {
+      const t = (y - 4) / Math.max(1, streakReach - 4);
+      if (rng() < (1 - t) * 0.78 * edgeFade) {
+        ctx.fillStyle = isRustWater && t > 0.25 ? 'rgba(61, 43, 36, 0.42)' : (t < 0.35 ? 'rgba(18, 22, 28, 0.66)' : 'rgba(30, 35, 42, 0.44)');
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  for (let i = 0; i < 140; i++) {
+    ctx.fillStyle = 'rgba(20, 25, 32, 0.38)';
+    ctx.fillRect(12 + Math.floor(rng() * (size - 24)), 12 + Math.floor(rng() * (size - 28)), 2, 1);
+  }
+  return c;
+}
+function genKurogane() {
+  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x05c04061);
+  ctx.fillStyle = 'rgba(20, 26, 34, 0.84)';
+  ctx.beginPath(); ctx.moveTo(6, 10); ctx.lineTo(122, 10); ctx.lineTo(122, 44); ctx.lineTo(112, 54); ctx.lineTo(6, 54); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#38bdf8'; ctx.fillRect(6, 10, 116, 2);
+  ctx.beginPath(); ctx.moveTo(12, 44); ctx.lineTo(20, 18); ctx.lineTo(25, 18); ctx.lineTo(17, 44); ctx.closePath(); ctx.fill();
+  ctx.fillRect(26, 18, 3, 26);
+  ctx.fillStyle = '#d8e2ec'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('KUROGANE', 35, 29);
+  ctx.fillStyle = '#7cc4e8'; ctx.font = 'bold 9px monospace'; ctx.fillText('K-07 // PRECISION', 35, 43);
+  quantizeStencilAlpha(ctx, w, h, 90, 232);
+  for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
+  return c;
+}
+function genVanguard() {
+  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x057a4601);
+  ctx.fillStyle = '#c4ced8';
+  ctx.fillRect(6, 8, 116, 3); ctx.fillRect(6, 53, 116, 3); ctx.fillRect(6, 8, 4, 14); ctx.fillRect(118, 42, 4, 14);
+  ctx.fillStyle = '#d9483b';
+  for (const ox of [12, 21]) {
+    ctx.beginPath(); ctx.moveTo(ox, 17); ctx.lineTo(ox + 6, 17); ctx.lineTo(ox + 12, 32);
+    ctx.lineTo(ox + 6, 47); ctx.lineTo(ox, 47); ctx.lineTo(ox + 6, 32); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#d4dce4'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('VANGUARD', 38, 28);
+  ctx.fillStyle = '#d9483b'; ctx.fillRect(38, 38, 76, 2);
+  ctx.fillStyle = '#adb8c4'; ctx.font = 'bold 9px monospace'; ctx.fillText('SEC-TAC // 04', 38, 46);
+  quantizeStencilAlpha(ctx, w, h, 96, 224);
+  for (let y = 8; y < 56; y++) for (let x = 6; x < 122; x++) if (rng() < 0.15) ctx.clearRect(x, y, 1, 1);
+  return c;
+}
+function genAegis() {
+  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x05ae6151);
+  ctx.fillStyle = 'rgba(28, 34, 43, 0.82)'; ctx.fillRect(6, 10, 116, 44);
+  ctx.fillStyle = '#e69138'; ctx.fillRect(6, 10, 116, 8);
+  ctx.fillStyle = '#1c222b';
+  for (let x = 10; x < 42; x += 8) ctx.fillRect(x, 10, 4, 8);
+  ctx.strokeStyle = '#e69138'; ctx.lineWidth = 2; ctx.strokeRect(12, 24, 16, 22);
+  ctx.fillStyle = '#e69138'; ctx.fillRect(16, 30, 8, 3); ctx.fillRect(16, 36, 8, 3);
+  ctx.fillStyle = '#d0d8e0'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('AEGIS GRID', 34, 31);
+  ctx.fillStyle = '#9aa8b6'; ctx.font = 'bold 9px monospace'; ctx.fillText('PWR-DIST // 09', 34, 44);
+  quantizeStencilAlpha(ctx, w, h, 96, 228);
+  for (let y = 10; y < 54; y++) for (let x = 6; x < 122; x++) if (rng() < 0.14) ctx.clearRect(x, y, 1, 1);
+  return c;
+}
+function genKombinatCrate() {
+  const w = 128, h = 64, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x05c0ab11);
+  ctx.fillStyle = '#7a8450'; ctx.fillRect(8, 14, 22, 34);
+  ctx.fillStyle = '#c8c2b0';
+  ctx.fillRect(12, 20, 14, 4); ctx.fillRect(15, 24, 8, 10); ctx.fillRect(11, 34, 16, 5);
+  ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('KOMBINAT', 36, 26);
+  ctx.fillStyle = '#a85a32'; ctx.fillRect(36, 35, 82, 2);
+  ctx.fillStyle = '#b4ae9c'; ctx.font = 'bold 10px monospace'; ctx.fillText('7.62 // LOT-44', 36, 45);
+  ctx.clearRect(56, 16, 1, 18); ctx.clearRect(88, 16, 1, 18);
+  quantizeStencilAlpha(ctx, w, h, 96, 218);
+  for (let y = 12; y < 52; y++) for (let x = 8; x < 120; x++) if (rng() < 0.2) ctx.clearRect(x, y, 1, 1);
+  return c;
+}
+function genKombinatBillboard() {
+  const w = 256, h = 128, c = makeCanvas(w, h), ctx = c.getContext('2d');
+  const rng = createSeededRng(0x05c0ab22);
+  ctx.fillStyle = '#1d2229'; ctx.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (rng() < 0.22) { ctx.fillStyle = rng() < 0.5 ? '#181c22' : '#242a33'; ctx.fillRect(x, y, 1, 1); }
+  ctx.fillStyle = '#12161b'; ctx.fillRect(128, 4, 2, h - 8);
+  ctx.fillStyle = '#2a3028'; ctx.fillRect(10, 12, 68, 104);
+  ctx.fillStyle = '#7a8450'; ctx.fillRect(10, 12, 68, 6); ctx.fillRect(10, 110, 68, 6);
+  ctx.fillStyle = '#c8c2b0';
+  ctx.fillRect(20, 44, 48, 8); ctx.fillRect(26, 52, 12, 18); ctx.fillRect(46, 52, 10, 26);
+  ctx.fillStyle = '#a85a32'; ctx.fillRect(20, 36, 48, 4); ctx.fillRect(20, 86, 48, 4);
+  ctx.fillStyle = '#d6cfc0'; ctx.font = 'bold 28px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('KOMBINAT', 90, 42);
+  ctx.fillStyle = '#b86335'; ctx.fillRect(90, 62, 148, 4);
+  ctx.fillStyle = '#a5aeb8'; ctx.font = 'bold 14px monospace'; ctx.fillText('CHEAP. LOUD. YOURS.', 90, 82);
+  ctx.fillStyle = '#6c7682'; ctx.font = 'bold 10px monospace'; ctx.fillText('NO WARRANTY // EXPORT ONLY', 90, 104);
+  ctx.strokeStyle = '#394350'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, w - 4, h - 4);
+  ctx.fillStyle = '#5c6876';
+  for (const [rx, ry] of [[6, 6], [w - 9, 6], [6, h - 9], [w - 9, h - 9], [126, 6], [126, h - 9]]) ctx.fillRect(rx, ry, 3, 3);
+  for (let x = 8; x < w - 8; x += 2) {
+    if (rng() < 0.26) {
+      const len = 6 + Math.floor(rng() * 18);
+      ctx.fillStyle = rng() < 0.5 ? 'rgba(107, 59, 40, 0.45)' : 'rgba(71, 40, 29, 0.45)';
+      ctx.fillRect(x, h - 4 - len, 2, len);
+    }
+  }
+  for (let i = 0; i < 420; i++) {
+    ctx.fillStyle = '#1a1f26';
+    ctx.fillRect(8 + Math.floor(rng() * (w - 16)), 8 + Math.floor(rng() * (h - 16)), 1, 1);
+  }
+  return c;
+}
+
+const BACKINGS = { asphalt: genDryAsphalt(), concrete: genWeatheredConcrete(), steel: genDarkSteel() };
+const ASSETS = {
+  surfaces: [
+    {
+      title: 'Weathered Brutalist Concrete', meta: '128×128 · Repeat · 192 KB (3 maps)',
+      fn: 'createWeatheredConcreteTexture()',
+      maps: { albedo: BACKINGS.concrete, bump: genWeatheredConcreteBump(), roughness: genWeatheredConcreteRoughness() },
+    },
+    {
+      title: 'Rusted Corrugated Steel', meta: '128×128 · Repeat · 192 KB (3 maps)',
+      fn: 'createRustedCorrugatedSteelTexture()',
+      maps: { albedo: genRustedSteel(), bump: genRustedSteelBump(), roughness: genRustedSteelRoughness() },
+    },
+  ],
+  decals: [
+    {
+      title: 'Oil Slick Floor Decal', meta: '128×128 · Clamp · 128 KB (2 maps)',
+      fn: 'createOilSlickDecalTexture()',
+      maps: { albedo: genOilSlick(), roughness: genOilSlickRoughness() },
+    },
+    {
+      title: 'Grime & Runoff Streak Decal', meta: '128×128 · Clamp · 64 KB',
+      fn: 'createGrimeStreakDecalTexture()',
+      maps: { albedo: genGrimeStreak() },
+    },
+  ],
+  signage: [
+    { title: 'Kurogane Stencil', tag: '<span class="tag tag-kurogane">BIG 3</span>', meta: '128×64 · 32 KB', fn: 'createKuroganeStencilTexture()', canvas: genKurogane(), transparent: true },
+    { title: 'Vanguard Stencil', tag: '<span class="tag tag-vanguard">BIG 3</span>', meta: '128×64 · 32 KB', fn: 'createVanguardStencilTexture()', canvas: genVanguard(), transparent: true },
+    { title: 'Aegis Grid Stencil', tag: '<span class="tag tag-aegis">BIG 3</span>', meta: '128×64 · 32 KB', fn: 'createAegisStencilTexture()', canvas: genAegis(), transparent: true },
+    { title: 'Kombinat Crate Stencil', tag: '<span class="tag tag-kombinat">EXPORTER</span>', meta: '128×64 · 32 KB', fn: 'createKombinatCrateStencilTexture()', canvas: genKombinatCrate(), transparent: true },
+    { title: 'Kombinat Street Billboard', tag: '<span class="tag tag-kombinat">EXPORTER</span>', meta: '256×128 · 128 KB', fn: 'createKombinatBillboardTexture()', canvas: genKombinatBillboard(), transparent: false },
+  ],
+};
+
+const state = { scale: 0.65, map: 'albedo', tile: 1, bg: 'asphalt' };
+
+function drawChecker(ctx, w, h) {
+  for (let y = 0; y < h; y += 8)
+    for (let x = 0; x < w; x += 8) {
+      ctx.fillStyle = ((x / 8 + y / 8) % 2 === 0) ? '#1f2630' : '#2b3440';
+      ctx.fillRect(x, y, 8, 8);
+    }
+}
+function drawBacking(ctx, w, h) {
+  if (state.bg === 'checker') { drawChecker(ctx, w, h); return; }
+  const src = BACKINGS[state.bg];
+  for (let y = 0; y < h; y += src.height)
+    for (let x = 0; x < w; x += src.width)
+      ctx.drawImage(src, x, y);
+}
+function renderWithScale(srcCanvas, targetCanvas, displayScale) {
+  const ctx = targetCanvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  if (state.scale === 0.65) {
+    const rw = Math.max(1, Math.round(srcCanvas.width * 0.65));
+    const rh = Math.max(1, Math.round(srcCanvas.height * 0.65));
+    const tmp = makeCanvas(rw, rh);
+    const tctx = tmp.getContext('2d');
+    tctx.imageSmoothingEnabled = false;
+    tctx.drawImage(srcCanvas, 0, 0, rw, rh);
+    targetCanvas.width = Math.round(srcCanvas.width * displayScale);
+    targetCanvas.height = Math.round(srcCanvas.height * displayScale);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, targetCanvas.width, targetCanvas.height);
+  } else {
+    const mult = state.scale === 2 ? Math.min(2, displayScale * 1.35) : displayScale;
+    targetCanvas.width = Math.round(srcCanvas.width * mult);
+    targetCanvas.height = Math.round(srcCanvas.height * mult);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(srcCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
+  }
+}
+function renderAll() {
+  const sGrid = document.getElementById('surfaces-grid');
+  sGrid.innerHTML = '';
+  for (const item of ASSETS.surfaces) {
+    const src = item.maps[state.map] || item.maps.albedo;
+    const t = state.tile;
+    const composed = makeCanvas(src.width * t, src.height * t);
+    const cctx = composed.getContext('2d');
+    for (let y = 0; y < t; y++) for (let x = 0; x < t; x++) cctx.drawImage(src, x * src.width, y * src.height);
+    const out = makeCanvas(1, 1);
+    renderWithScale(composed, out, t === 2 ? 0.9 : 1.35);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="card-head"><span class="card-title">${item.title}</span><span class="card-meta">${item.meta}</span></div><div class="stage"></div><div class="card-fn">${item.fn} [${state.map}]</div>`;
+    card.querySelector('.stage').appendChild(out);
+    sGrid.appendChild(card);
+  }
+  const dGrid = document.getElementById('decals-grid');
+  dGrid.innerHTML = '';
+  for (const item of ASSETS.decals) {
+    const hasMap = !!item.maps[state.map];
+    const src = hasMap ? item.maps[state.map] : item.maps.albedo;
+    const composed = makeCanvas(src.width, src.height);
+    const cctx = composed.getContext('2d');
+    if (state.map === 'albedo' || !hasMap) drawBacking(cctx, src.width, src.height);
+    cctx.drawImage(src, 0, 0);
+    const out = makeCanvas(1, 1);
+    renderWithScale(composed, out, 1.35);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="card-head"><span class="card-title">${item.title}</span><span class="card-meta">${item.meta}</span></div><div class="stage"></div><div class="card-fn">${item.fn}${!hasMap && state.map !== 'albedo' ? ' (albedo only)' : ''}</div>`;
+    card.querySelector('.stage').appendChild(out);
+    dGrid.appendChild(card);
+  }
+  const sigGrid = document.getElementById('signage-grid');
+  sigGrid.innerHTML = '';
+  for (const item of ASSETS.signage) {
+    const composed = makeCanvas(item.canvas.width, item.canvas.height);
+    const cctx = composed.getContext('2d');
+    if (item.transparent) drawBacking(cctx, composed.width, composed.height);
+    cctx.drawImage(item.canvas, 0, 0);
+    const out = makeCanvas(1, 1);
+    renderWithScale(composed, out, item.canvas.width === 256 ? 0.95 : 1.55);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="card-head"><span class="card-title">${item.title}${item.tag}</span><span class="card-meta">${item.meta}</span></div><div class="stage"></div><div class="card-fn">${item.fn}</div>`;
+    card.querySelector('.stage').appendChild(out);
+    sigGrid.appendChild(card);
+  }
+  renderComposite();
+}
+function renderComposite() {
+  const full = makeCanvas(720, 240);
+  const ctx = full.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  for (let y = 0; y < 240; y += 128) for (let x = 0; x < 720; x += 128) ctx.drawImage(BACKINGS.asphalt, x, y);
+  for (let x = 0; x < 448; x += 128) ctx.drawImage(BACKINGS.concrete, x, 0, 128, 96);
+  for (let x = 448; x < 720; x += 128) ctx.drawImage(ASSETS.surfaces[1].maps.albedo, x, 0, 128, 96);
+  ctx.fillStyle = 'rgba(8, 10, 14, 0.55)'; ctx.fillRect(0, 96, 720, 8);
+  ctx.drawImage(ASSETS.decals[1].maps.albedo, 40, 94, 128, 128);
+  ctx.drawImage(ASSETS.decals[0].maps.albedo, 250, 108, 128, 128);
+  ctx.drawImage(ASSETS.decals[1].maps.albedo, 490, 94, 128, 128);
+  ctx.drawImage(ASSETS.signage[0].canvas, 16, 18, 128, 64);
+  ctx.drawImage(ASSETS.signage[1].canvas, 160, 18, 128, 64);
+  ctx.drawImage(ASSETS.signage[2].canvas, 304, 18, 128, 64);
+  ctx.drawImage(ASSETS.signage[4].canvas, 466, 12, 224, 112);
+  ctx.fillStyle = '#333b45'; ctx.fillRect(510, 152, 136, 70);
+  ctx.strokeStyle = '#1b2028'; ctx.lineWidth = 2; ctx.strokeRect(510, 152, 136, 70);
+  ctx.drawImage(ASSETS.signage[3].canvas, 514, 155, 128, 64);
+  renderWithScale(full, document.getElementById('composite-canvas'), 1);
+}
+document.querySelectorAll('.control-group').forEach(group => {
+  const key = group.dataset.group;
+  group.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      group.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const v = btn.dataset.val;
+      state[key] = (key === 'scale' || key === 'tile') ? parseFloat(v) : v;
+      renderAll();
+    });
+  });
+});
+renderAll();
+</script>
+</body>
+</html>
