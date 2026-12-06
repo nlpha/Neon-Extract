@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const AIM_PLANE_Y = 0.9;
 
+const DEFAULT_CAMERA_FAR = 160;
 const MAX_KICK_OFFSET_M = 0.26;
 const KICK_DECAY_RATE = 22;
 
@@ -25,7 +26,7 @@ export class CameraController {
   private readonly horizontalDist = 14.0; // ~55.7 deg pitch, above tallest 19m rooftops
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(45, aspect, 0.5, 160);
+    this.camera = new THREE.PerspectiveCamera(45, aspect, 0.5, DEFAULT_CAMERA_FAR);
     this.updateCameraTransform(1);
   }
 
@@ -36,6 +37,31 @@ export class CameraController {
 
   public rotateYaw(deltaRad: number): void {
     this.yaw += deltaRad;
+  }
+
+  public getAnchor(): { x: number; z: number } {
+    return { x: this.currentAnchor.x, z: this.currentAnchor.z };
+  }
+
+  public setFreeCamTransform(anchorX: number, anchorZ: number, height: number, far?: number): void {
+    this.currentAnchor.set(anchorX, 0, anchorZ);
+    const scaledDist = height * (this.horizontalDist / this.height);
+    const offsetX = Math.sin(this.yaw) * scaledDist;
+    const offsetZ = Math.cos(this.yaw) * scaledDist;
+    this.camera.position.set(anchorX + offsetX, height, anchorZ + offsetZ);
+    this.camera.lookAt(anchorX, 0.8, anchorZ);
+
+    if (far !== undefined && this.camera.far !== far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public resetProjectionFar(): void {
+    if (this.camera.far !== DEFAULT_CAMERA_FAR) {
+      this.camera.far = DEFAULT_CAMERA_FAR;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   /**
