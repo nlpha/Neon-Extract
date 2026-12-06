@@ -1,0 +1,93 @@
+import * as THREE from 'three';
+
+/**
+ * Deterministic PRNG so procedural industrial textures stay identical across runs.
+ */
+export function createSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function finalizePixelTexture(
+  canvas: HTMLCanvasElement,
+  wrap: THREE.Wrapping = THREE.RepeatWrapping
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = wrap;
+  tex.wrapT = wrap;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function finalizeLinearPixelTexture(
+  canvas: HTMLCanvasElement,
+  wrap: THREE.Wrapping = THREE.RepeatWrapping
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = wrap;
+  tex.wrapT = wrap;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function finalizeSmoothAtmosphereTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function drawPolygonPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  sides: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
+    const px = cx + Math.cos(a) * radius;
+    const py = cy + Math.sin(a) * radius;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+export function drawCornerBrackets(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  color: string,
+  margin: number,
+  arm: number,
+  thickness: number
+): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(margin, margin, arm, thickness);
+  ctx.fillRect(margin, margin, thickness, arm);
+  ctx.fillRect(size - margin - arm, margin, arm, thickness);
+  ctx.fillRect(size - margin - thickness, margin, thickness, arm);
+  ctx.fillRect(margin, size - margin - thickness, arm, thickness);
+  ctx.fillRect(margin, size - margin - arm, thickness, arm);
+  ctx.fillRect(size - margin - arm, size - margin - thickness, arm, thickness);
+  ctx.fillRect(size - margin - thickness, size - margin - arm, thickness, arm);
+}
