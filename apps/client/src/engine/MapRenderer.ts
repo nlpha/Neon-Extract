@@ -31,6 +31,7 @@ import {
   createLowCoverBumpMap,
   createLowCoverRoughnessMap,
   createLowCoverTexture,
+  createPhase5TextureBundle,
   createPrecastBoneConcreteBumpMap,
   createPrecastBoneConcreteRoughnessMap,
   createPrecastBoneConcreteTexture,
@@ -56,14 +57,21 @@ import {
   createWeatheredRustAlloyBumpMap,
   createWeatheredRustAlloyRoughnessMap,
   createWeatheredRustAlloyTexture,
+  type PbrTextureSet,
 } from './ProceduralTextures.js';
 import type { SharedShaderUniforms } from './Shaders.js';
 import { AtmosphereController } from './map/AtmosphereController.js';
-import { buildFullWallBuildings } from './map/BuildingMeshBuilder.js';
-import { buildCovers } from './map/CoverPropBuilder.js';
+import {
+  buildFullWallBuildings,
+  type Phase5BuildingTextures,
+} from './map/BuildingMeshBuilder.js';
+import { buildCovers, type Phase5CoverTextures } from './map/CoverPropBuilder.js';
 import type { ExtractVisual, MapResourceTracker } from './map/MeshGeometryUtils.js';
 import { OcclusionCutawaySystem } from './map/OcclusionCutawaySystem.js';
-import { buildOrganicLayoutLayer } from './map/OrganicLayoutBuilder.js';
+import {
+  buildOrganicLayoutLayer,
+  type Phase5LayoutTextures,
+} from './map/OrganicLayoutBuilder.js';
 import {
   buildGround,
   buildReservedPads,
@@ -73,6 +81,23 @@ import {
   buildZones,
   type StreetLayerBuilderContext,
 } from './map/StreetLayerBuilder.js';
+
+function toBuildingPbr(set: PbrTextureSet) {
+  return {
+    map: set.map,
+    bump: set.bumpMap,
+    rough: set.roughnessMap,
+    emissive: set.emissiveMap,
+  };
+}
+
+function toCoverTriple(set: PbrTextureSet) {
+  return {
+    map: set.map,
+    bump: set.bumpMap,
+    rough: set.roughnessMap,
+  };
+}
 
 export class MapRenderer {
   public readonly group = new THREE.Group();
@@ -159,12 +184,52 @@ export class MapRenderer {
     const roofTex = this.tracker.trackTex(createRoofDeckTexture());
     const roofBump = this.tracker.trackTex(createRoofDeckBumpMap());
     const roofRough = this.tracker.trackTex(createRoofDeckRoughnessMap());
+
+    // Phase 5 Brutalist Cyberpunk PBR Texture & Stencil Bundle (20 PBR sets + 10 noir stencils)
+    const phase5Bundle = createPhase5TextureBundle(this.tracker.trackTex);
+
     const wallDecalTextures = [
       this.tracker.trackTex(createWallStencil09Texture()),
       this.tracker.trackTex(createWallStencilBldgA04Texture()),
       this.tracker.trackTex(createWallStencilRd04Texture()),
       this.tracker.trackTex(createWallStencilUtilityBayTexture()),
+      ...phase5Bundle.stencilList,
     ];
+
+    const phase5BuildingTex: Phase5BuildingTextures = {
+      boardConcrete: toBuildingPbr(phase5Bundle.walls.boardConcrete),
+      precastStained: toBuildingPbr(phase5Bundle.walls.precastStained),
+      kuroganeSteel: toBuildingPbr(phase5Bundle.walls.kuroganeSteel),
+      vanguardArmor: toBuildingPbr(phase5Bundle.walls.vanguardArmor),
+      aegisConcrete: toBuildingPbr(phase5Bundle.walls.aegisConcrete),
+      corrugated: toBuildingPbr(phase5Bundle.walls.corrugatedSiding),
+      windowBand: toBuildingPbr(phase5Bundle.walls.skyscraperWindow),
+      bulkheadArmor: toBuildingPbr(phase5Bundle.walls.bulkheadArmor),
+      hazardChevron: toBuildingPbr(phase5Bundle.props.hazardChevron),
+      extraStencils: phase5Bundle.stencilList,
+    };
+
+    const phase5CoverTex: Phase5CoverTextures = {
+      containerRust: toCoverTriple(phase5Bundle.props.containerRust),
+      vehicleDistressed: toCoverTriple(phase5Bundle.props.vehicleDistressed),
+      hazardChevron: toCoverTriple(phase5Bundle.props.hazardChevron),
+      louverVent: toCoverTriple(phase5Bundle.walls.louverVent),
+      corpTheme: map.layout?.corpTheme,
+    };
+
+    const phase5LayoutTex: Phase5LayoutTextures = {
+      highwayAsphalt: phase5Bundle.ground.highwayAsphalt,
+      boulevardAsphalt: phase5Bundle.ground.boulevardAsphalt,
+      localAsphalt: phase5Bundle.ground.localAsphalt,
+      alleyPaver: phase5Bundle.ground.alleyPaver,
+      sidewalkSlab: phase5Bundle.ground.sidewalkSlab,
+      plazaPaving: phase5Bundle.ground.plazaPaving,
+      railBallast: phase5Bundle.ground.railBallast,
+      hazardChevron: phase5Bundle.props.hazardChevron,
+      louverVent: phase5Bundle.walls.louverVent,
+      darkSteel: phase5Bundle.walls.kuroganeSteel,
+      concrete: phase5Bundle.walls.boardConcrete,
+    };
 
     const shadowProxyMat = this.tracker.trackMat(
       new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
@@ -210,7 +275,8 @@ export class MapRenderer {
         alloyRough,
         pipeTex,
         pipeBump,
-        pipeRough
+        pipeRough,
+        phase5LayoutTex
       );
     } else {
       buildSidewalkPlinths(
@@ -257,13 +323,14 @@ export class MapRenderer {
       pipeTex,
       pipeBump,
       pipeRough,
-      genTex,
-      genBump,
-      genRough,
-      roofTex,
-      roofBump,
-      roofRough,
-      wallDecalTextures
+      phase5Bundle.walls.louverVent.map,
+      phase5Bundle.walls.louverVent.bumpMap,
+      phase5Bundle.walls.louverVent.roughnessMap,
+      phase5Bundle.walls.tarGravelRoof.map,
+      phase5Bundle.walls.tarGravelRoof.bumpMap,
+      phase5Bundle.walls.tarGravelRoof.roughnessMap,
+      wallDecalTextures,
+      phase5BuildingTex
     );
     buildCovers(
       {
@@ -304,7 +371,8 @@ export class MapRenderer {
       alloyRough,
       pipeTex,
       pipeBump,
-      pipeRough
+      pipeRough,
+      phase5CoverTex
     );
     if (!map.layout) {
       buildReservedPads(streetCtx, map, sharedUniforms);
