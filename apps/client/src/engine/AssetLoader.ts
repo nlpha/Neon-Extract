@@ -12,6 +12,7 @@ export interface AssetManifestEntry {
 }
 
 export const CLIENT_ASSET_MANIFEST: AssetManifestEntry[] = [
+  // Existing Phase 1–4 models (12)
   { id: 'sedan', url: '/assets/models/sedan.glb', estimatedBytes: 219388 },
   { id: 'van', url: '/assets/models/van.glb', estimatedBytes: 224452 },
   { id: 'truck', url: '/assets/models/truck.glb', estimatedBytes: 273876 },
@@ -24,6 +25,35 @@ export const CLIENT_ASSET_MANIFEST: AssetManifestEntry[] = [
   { id: 'roof_hvac', url: '/assets/models/roof_hvac.glb', estimatedBytes: 28044 },
   { id: 'roof_chimney', url: '/assets/models/roof_chimney.glb', estimatedBytes: 19356 },
   { id: 'roof_tank', url: '/assets/models/roof_tank.glb', estimatedBytes: 61312 },
+
+  // Phase 5 Art Pass — Rail & Freight (5)
+  { id: 'train_locomotive', url: '/assets/models/train_locomotive.glb', estimatedBytes: 109728 },
+  { id: 'train_boxcar', url: '/assets/models/train_boxcar.glb', estimatedBytes: 69744 },
+  { id: 'train_tanker', url: '/assets/models/train_tanker.glb', estimatedBytes: 75308 },
+  { id: 'train_flatbed', url: '/assets/models/train_flatbed.glb', estimatedBytes: 70520 },
+  { id: 'rail_buffer', url: '/assets/models/rail_buffer.glb', estimatedBytes: 10404 },
+
+  // Phase 5 Art Pass — Vehicles (7)
+  { id: 'police_cruiser', url: '/assets/models/police_cruiser.glb', estimatedBytes: 138568 },
+  { id: 'ambulance_van', url: '/assets/models/ambulance_van.glb', estimatedBytes: 165468 },
+  { id: 'hatchback', url: '/assets/models/hatchback.glb', estimatedBytes: 138708 },
+  { id: 'suv_armored', url: '/assets/models/suv_armored.glb', estimatedBytes: 124092 },
+  { id: 'semi_hauler', url: '/assets/models/semi_hauler.glb', estimatedBytes: 124348 },
+  { id: 'truck_flatbed', url: '/assets/models/truck_flatbed.glb', estimatedBytes: 146176 },
+  { id: 'wreck_chassis', url: '/assets/models/wreck_chassis.glb', estimatedBytes: 166748 },
+
+  // Phase 5 Art Pass — Street, Utility & Rooftop Greebles (11)
+  { id: 'jersey_barrier', url: '/assets/models/jersey_barrier.glb', estimatedBytes: 4036 },
+  { id: 'bollard_post', url: '/assets/models/bollard_post.glb', estimatedBytes: 2836 },
+  { id: 'dumpster', url: '/assets/models/dumpster.glb', estimatedBytes: 18124 },
+  { id: 'container_b', url: '/assets/models/container_b.glb', estimatedBytes: 48724 },
+  { id: 'transformer_unit', url: '/assets/models/transformer_unit.glb', estimatedBytes: 51424 },
+  { id: 'cooling_tank', url: '/assets/models/cooling_tank.glb', estimatedBytes: 22624 },
+  { id: 'radar_dish', url: '/assets/models/radar_dish.glb', estimatedBytes: 32876 },
+  { id: 'smokestack', url: '/assets/models/smokestack.glb', estimatedBytes: 15716 },
+  { id: 'roof_crane', url: '/assets/models/roof_crane.glb', estimatedBytes: 38084 },
+  { id: 'security_booth', url: '/assets/models/security_booth.glb', estimatedBytes: 14496 },
+  { id: 'floodlight', url: '/assets/models/floodlight.glb', estimatedBytes: 11432 },
 ];
 
 export interface AssetBudgetReport {

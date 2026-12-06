@@ -26,6 +26,7 @@ export interface CyberpunkMaterialOptions {
   metalness?: number;
   emissive?: number;
   emissiveIntensity?: number;
+  emissiveMap?: THREE.Texture;
   map?: THREE.Texture;
   bumpMap?: THREE.Texture;
   bumpScale?: number;
@@ -122,6 +123,7 @@ export function createCyberpunkWorldMaterial(
     metalness: opts.metalness ?? 0.12,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 1.0,
+    emissiveMap: opts.emissiveMap ?? null,
     map: opts.map ?? null,
     bumpMap: opts.bumpMap ?? null,
     bumpScale: opts.bumpScale ?? 0.035,
