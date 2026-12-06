@@ -1,4 +1,4 @@
-import type { Vec2 } from './geometry.js';
+import type { Vec2 } from './mathTypes.js';
 
 export type CoverType = 'FULL_WALL' | 'MID_COVER' | 'LOW_COVER' | 'DECOR_ONLY';
 
