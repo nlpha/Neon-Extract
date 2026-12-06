@@ -87,7 +87,7 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     options.railCrossesHighway
   );
 
-  const { superDrafts } = carveOrganicSuperDrafts(
+  const { superDrafts, boulevards, collectorCuts } = carveOrganicSuperDrafts(
     {
       skeletonStyle,
       hasBulkhead,
@@ -118,18 +118,20 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
 
   const overheadPipes = generateOverheadPipes(cityUtilities, selectedCompounds, hasBulkhead, rng);
 
-  const { cityBlocks, plazas } = finalizeCityBlocks(
+  const { cityBlocks, plazas, localRoads } = finalizeCityBlocks(
     superDrafts,
     selectedCompounds,
     corpTheme,
     arteries,
+    boulevards,
+    collectorCuts,
     focalPoints,
     rng,
     corpRng,
     blocks
   );
 
-  populateCityBlocks(cityBlocks, corpTheme, rng, corpRng, blocks);
+  populateCityBlocks(cityBlocks, arteries, boulevards, plazas, cityUtilities, corpTheme, rng, corpRng, blocks);
 
   const skybridges = generateSkybridges(blocks, rng);
 
@@ -156,6 +158,8 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
       bulkheadEdge,
       boundaries: canonicalBoundaries,
       arteries,
+      boulevards,
+      localRoads,
       crossings,
       cityBlocks,
       plazas,

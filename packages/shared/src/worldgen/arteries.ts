@@ -282,26 +282,64 @@ export function generateArteries(
       }
 
       if (!railA || !railB) {
-        // Crossing N->S (or counter-diagonal) railway
+        // Crossing N->S (or counter-diagonal) railway — keep crossing >= 60m clear of boulevards (x1, x2) and T-hub
         railCrossesHighway = true;
-        if (skeletonStyle === 'DIAGONAL_SLASH') {
-          const hwyGoingSE = hwyPoints[0].z < hwyPoints[hwyPoints.length - 1].z;
-          const xTop = round2(hwyGoingSE ? randRange(rng, 60, 155) : randRange(rng, -155, -60));
-          const xBot = round2(hwyGoingSE ? randRange(rng, -155, -60) : randRange(rng, 60, 155));
-          railA = { x: xTop, z: northZ };
-          railB = { x: xBot, z: southZ };
-        } else if (skeletonStyle === 'T_JUNCTION' && tStem) {
-          const sideSign = tStem.hub.x >= 0 ? -1 : 1;
-          const xTop = round2(clamp(sideSign * randRange(rng, 80, 155), -160, 160));
-          const xBot = round2(clamp(sideSign * randRange(rng, 70, 150), -160, 160));
-          railA = { x: xTop, z: northZ };
-          railB = { x: xBot, z: southZ };
+        const avoidXs: number[] =
+          skeletonStyle === 'T_JUNCTION' && tStem ? [tStem.hub.x] : [x1, x2];
+
+        const hwyCrossX = (a: Vec2, b: Vec2): number | null => {
+          for (let s = 0; s < hwyPoints.length - 1; s++) {
+            const hit = intersectSegments(hwyPoints[s], hwyPoints[s + 1], a, b);
+            if (hit) return hit.x;
+          }
+          return null;
+        };
+
+        let bestPair: [Vec2, Vec2] | null = null;
+        let bestClearance = -1;
+
+        for (let attempt = 0; attempt < 24; attempt++) {
+          let candA: Vec2;
+          let candB: Vec2;
+          if (skeletonStyle === 'DIAGONAL_SLASH') {
+            const hwyGoingSE = hwyPoints[0].z < hwyPoints[hwyPoints.length - 1].z;
+            const xTop = round2(hwyGoingSE ? randRange(rng, 70, 175) : randRange(rng, -175, -70));
+            const xBot = round2(hwyGoingSE ? randRange(rng, -175, -70) : randRange(rng, 70, 175));
+            candA = { x: xTop, z: northZ };
+            candB = { x: xBot, z: southZ };
+          } else if (skeletonStyle === 'T_JUNCTION' && tStem) {
+            const sideSign = tStem.hub.x >= 0 ? -1 : 1;
+            const xTop = round2(clamp(sideSign * randRange(rng, 95, 175), -175, 175));
+            const xBot = round2(clamp(sideSign * randRange(rng, 85, 165), -175, 175));
+            candA = { x: xTop, z: northZ };
+            candB = { x: xBot, z: southZ };
+          } else {
+            const railDir = rng() < 0.5 ? 1 : -1;
+            const xTop = round2(randRange(rng, -140, 140));
+            const xBot = round2(clamp(xTop + railDir * randRange(rng, 70, 150), -175, 175));
+            candA = { x: xTop, z: northZ };
+            candB = { x: xBot, z: southZ };
+          }
+
+          const crossX = hwyCrossX(candA, candB);
+          if (crossX === null) continue;
+          const minSep = Math.min(...avoidXs.map((ax) => Math.abs(crossX - ax)));
+          const endSep = Math.min(
+            ...avoidXs.map((ax) => Math.min(Math.abs(candA.x - ax), Math.abs(candB.x - ax)))
+          );
+          const clearance = Math.min(minSep, endSep * 1.15);
+          if (clearance > bestClearance) {
+            bestClearance = clearance;
+            bestPair = [candA, candB];
+          }
+          if (minSep >= 62 && endSep >= 36) break;
+        }
+
+        if (bestPair) {
+          [railA, railB] = bestPair;
         } else {
-          const railDir = rng() < 0.5 ? 1 : -1;
-          const xTop = round2(randRange(rng, -110, 110));
-          const xBot = round2(clamp(xTop + railDir * randRange(rng, 90, 175), -160, 160));
-          railA = { x: xTop, z: northZ };
-          railB = { x: xBot, z: southZ };
+          railA = { x: 0, z: northZ };
+          railB = { x: 0, z: southZ };
         }
       }
 

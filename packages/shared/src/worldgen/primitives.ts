@@ -39,6 +39,23 @@ export interface BspConfig {
   gapMin: number;
   gapMax: number;
   maxDepth: number;
+  /** Optional angle jitter in radians (default 0.24; set 0 for crisp orthogonal city streets). */
+  angleJitter?: number;
+}
+
+export interface CityGridConfig {
+  blockPitchMin: number;
+  blockPitchMax: number;
+  streetGap: number;
+  minArea: number;
+  minInradius: number;
+  gridAngle: number;
+  /** Probability [0..1] of offsetting cross-streets per strip for organic T-junctions. */
+  tJunctionOffsetChance?: number;
+  /** Slice V-axis first (e.g. E-W parallel to primary Highway) before slicing U-axis. */
+  sliceVFirst?: boolean;
+  /** Optional predicate: strips returning true (e.g. bordering a Highway) are kept unbroken with no perpendicular street cuts. */
+  keepStripUnbroken?: (strip: readonly Vec2[]) => boolean;
 }
 
 export function round2(v: number): number {
@@ -135,12 +152,67 @@ export function splitConvexPolygon(
   return [pos, neg];
 }
 
+export interface StreetCutSegment {
+  a: Vec2;
+  b: Vec2;
+  width: number;
+}
+
+/**
+ * Clips an infinite cut line `(p - origin) · (nx, nz) = 0` against a convex polygon,
+ * returning the exact `[a, b]` endpoints along the cut or null if shorter than 2m.
+ */
+export function clipLineToConvexPolygon(
+  poly: readonly Vec2[],
+  origin: Vec2,
+  nx: number,
+  nz: number
+): [Vec2, Vec2] | null {
+  const n = poly.length;
+  if (n < 3) return null;
+  const tx = -nz;
+  const tz = nx;
+  const eps = 1e-6;
+  let minT = Infinity;
+  let maxT = -Infinity;
+
+  for (let i = 0; i < n; i++) {
+    const p0 = poly[i];
+    const p1 = poly[(i + 1) % n];
+    const d0 = (p0.x - origin.x) * nx + (p0.z - origin.z) * nz;
+    const d1 = (p1.x - origin.x) * nx + (p1.z - origin.z) * nz;
+
+    if (Math.abs(d0) <= eps) {
+      const t = (p0.x - origin.x) * tx + (p0.z - origin.z) * tz;
+      if (t < minT) minT = t;
+      if (t > maxT) maxT = t;
+    } else if ((d0 > 0 && d1 < 0) || (d0 < 0 && d1 > 0)) {
+      const frac = d0 / (d0 - d1);
+      const qx = p0.x + (p1.x - p0.x) * frac;
+      const qz = p0.z + (p1.z - p0.z) * frac;
+      const t = (qx - origin.x) * tx + (qz - origin.z) * tz;
+      if (t < minT) minT = t;
+      if (t > maxT) maxT = t;
+    }
+  }
+
+  if (!Number.isFinite(minT) || !Number.isFinite(maxT) || maxT - minT < 2.0) {
+    return null;
+  }
+
+  return [
+    { x: round2(origin.x + tx * minT), z: round2(origin.z + tz * minT) },
+    { x: round2(origin.x + tx * maxT), z: round2(origin.z + tz * maxT) },
+  ];
+}
+
 export function subdivideBSP(
   sector: Vec2[],
   rng: Rng,
   depth: number,
   cfg: BspConfig,
-  out: Vec2[][]
+  out: Vec2[][],
+  cutsOut?: StreetCutSegment[]
 ): void {
   const area = polygonArea(sector);
   const aabb = getPolygonAABB(sector);
@@ -165,7 +237,8 @@ export function subdivideBSP(
   }
 
   const baseAngle = spanX >= spanZ ? 0 : Math.PI * 0.5;
-  const jitterRad = randRange(rng, -0.24, 0.24);
+  const maxJitter = cfg.angleJitter ?? 0.24;
+  const jitterRad = maxJitter > 0 ? randRange(rng, -maxJitter, maxJitter) : 0;
   const angle = baseAngle + jitterRad;
   const nx = Math.cos(angle);
   const nz = Math.sin(angle);
@@ -201,6 +274,184 @@ export function subdivideBSP(
     return;
   }
 
-  subdivideBSP(left, rng, depth + 1, cfg, out);
-  subdivideBSP(right, rng, depth + 1, cfg, out);
+  if (cutsOut) {
+    const seg = clipLineToConvexPolygon(sector, origin, nx, nz);
+    if (seg) {
+      cutsOut.push({ a: seg[0], b: seg[1], width: round2(gapWidth) });
+    }
+  }
+
+  subdivideBSP(left, rng, depth + 1, cfg, out, cutsOut);
+  subdivideBSP(right, rng, depth + 1, cfg, out, cutsOut);
+}
+
+function slicePolyAlongAxis(
+  poly: Vec2[],
+  nx: number,
+  nz: number,
+  cutPositions: readonly number[],
+  gapWidth: number
+): Vec2[][] {
+  let pieces: Vec2[][] = [poly];
+  for (const pos of cutPositions) {
+    const nextPieces: Vec2[][] = [];
+    const origin: Vec2 = { x: nx * pos, z: nz * pos };
+    for (const piece of pieces) {
+      const [hi, lo] = splitConvexPolygon(piece, origin, nx, nz, gapWidth);
+      if (lo.length >= 3) nextPieces.push(lo);
+      if (hi.length >= 3) nextPieces.push(hi);
+    }
+    pieces = nextPieces;
+    if (pieces.length === 0) break;
+  }
+  return pieces;
+}
+
+/**
+ * Subdivides a macro-sector into crisp, orthogonal rectangular city blocks aligned to `cfg.gridAngle`,
+ * creating continuous straight streets across 2-4 blocks (like a real city grid) instead of random
+ * crooked BSP trapezoids.
+ */
+export function subdivideCityGrid(
+  sector: Vec2[],
+  rng: Rng,
+  cfg: CityGridConfig,
+  out: Vec2[][],
+  cutsOut?: StreetCutSegment[]
+): void {
+  const ux = Math.cos(cfg.gridAngle);
+  const uz = Math.sin(cfg.gridAngle);
+  const vx = -uz;
+  const vz = ux;
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const p of sector) {
+    const pu = p.x * ux + p.z * uz;
+    const pv = p.x * vx + p.z * vz;
+    if (pu < minU) minU = pu;
+    if (pu > maxU) maxU = pu;
+    if (pv < minV) minV = pv;
+    if (pv > maxV) maxV = pv;
+  }
+
+  const spanU = maxU - minU;
+  const spanV = maxV - minV;
+  const pitchU = randRange(rng, cfg.blockPitchMin, cfg.blockPitchMax);
+  const pitchV = randRange(rng, cfg.blockPitchMin, cfg.blockPitchMax);
+
+  const countU = Math.max(1, Math.round((spanU + cfg.streetGap) / (pitchU + cfg.streetGap)));
+  const countV = Math.max(1, Math.round((spanV + cfg.streetGap) / (pitchV + cfg.streetGap)));
+
+  const cutsU: number[] = [];
+  for (let i = 1; i < countU; i++) {
+    cutsU.push(minU + (spanU * i) / countU);
+  }
+
+  const baseCutsV: number[] = [];
+  for (let j = 1; j < countV; j++) {
+    baseCutsV.push(minV + (spanV * j) / countV);
+  }
+
+  const tChance = cfg.tJunctionOffsetChance ?? 0;
+  let emitted = 0;
+
+  const emitValidCell = (cell: Vec2[]): void => {
+    if (
+      cell.length >= 3 &&
+      isConvexPolygon(cell) &&
+      polygonArea(cell) >= cfg.minArea &&
+      polygonInradius(cell) >= cfg.minInradius
+    ) {
+      out.push(ensurePositiveWinding(cell));
+      emitted++;
+    }
+  };
+
+  if (cfg.sliceVFirst) {
+    const strips = baseCutsV.length > 0 ? slicePolyAlongAxis(sector, vx, vz, baseCutsV, cfg.streetGap) : [sector];
+    if (cutsOut && baseCutsV.length > 0) {
+      for (const c of baseCutsV) {
+        const seg = clipLineToConvexPolygon(sector, { x: vx * c, z: vz * c }, vx, vz);
+        if (seg) {
+          cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
+        }
+      }
+    }
+
+    for (const strip of strips) {
+      if (cfg.keepStripUnbroken?.(strip)) {
+        emitValidCell(strip);
+        continue;
+      }
+
+      let stripCutsU = cutsU;
+      if (tChance > 0 && countU >= 2 && rng() < tChance) {
+        const stepU = spanU / countU;
+        const shift = (rng() < 0.5 ? 1 : -1) * stepU * 0.22;
+        stripCutsU = cutsU.map((c) => c + shift).filter((c) => c > minU + 18 && c < maxU - 18);
+      }
+
+      if (cutsOut && stripCutsU.length > 0) {
+        for (const c of stripCutsU) {
+          const seg = clipLineToConvexPolygon(strip, { x: ux * c, z: uz * c }, ux, uz);
+          if (seg) {
+            cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
+          }
+        }
+      }
+
+      const cells = stripCutsU.length > 0 ? slicePolyAlongAxis(strip, ux, uz, stripCutsU, cfg.streetGap) : [strip];
+      for (const cell of cells) emitValidCell(cell);
+    }
+  } else {
+    const strips = cutsU.length > 0 ? slicePolyAlongAxis(sector, ux, uz, cutsU, cfg.streetGap) : [sector];
+    if (cutsOut && cutsU.length > 0) {
+      for (const c of cutsU) {
+        const seg = clipLineToConvexPolygon(sector, { x: ux * c, z: uz * c }, ux, uz);
+        if (seg) {
+          cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
+        }
+      }
+    }
+
+    for (const strip of strips) {
+      if (cfg.keepStripUnbroken?.(strip)) {
+        emitValidCell(strip);
+        continue;
+      }
+
+      // Optional clean half-step T-junction offset in dense sprawl districts (still strictly 90 deg!)
+      let cutsV = baseCutsV;
+      if (tChance > 0 && countV >= 2 && rng() < tChance) {
+        const stepV = spanV / countV;
+        const shift = (rng() < 0.5 ? 1 : -1) * stepV * 0.22;
+        cutsV = baseCutsV.map((c) => c + shift).filter((c) => c > minV + 18 && c < maxV - 18);
+      }
+
+      if (cutsOut && cutsV.length > 0) {
+        for (const c of cutsV) {
+          const seg = clipLineToConvexPolygon(strip, { x: vx * c, z: vz * c }, vx, vz);
+          if (seg) {
+            cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
+          }
+        }
+      }
+
+      const cells = cutsV.length > 0 ? slicePolyAlongAxis(strip, vx, vz, cutsV, cfg.streetGap) : [strip];
+      for (const cell of cells) emitValidCell(cell);
+    }
+  }
+
+  // Fallback: if grid cuts clipped everything too small on a tight wedge sector, keep original sector
+  if (
+    emitted === 0 &&
+    isConvexPolygon(sector) &&
+    polygonArea(sector) >= cfg.minArea &&
+    polygonInradius(sector) >= cfg.minInradius
+  ) {
+    out.push(ensurePositiveWinding(sector));
+  }
 }

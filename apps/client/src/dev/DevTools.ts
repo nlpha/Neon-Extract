@@ -18,7 +18,8 @@ const FREE_CAM_MAX_HEIGHT = 220;
 const FREE_CAM_BOUNDS_MARGIN = 80;
 const FREE_CAM_FAR_PLANE = 640;
 const HUD_UPDATE_INTERVAL_MS = 80;
-const MINIMAP_SIZE = 224;
+const MINIMAP_RES = 520;
+const LAST_VIEW_STORAGE_KEY = 'ne:dev:lastView';
 
 export interface DevHudTelemetry {
   fps: number;
@@ -85,6 +86,7 @@ export class DevTools {
   private _freeCamActive = false;
   private _hudVisible = true;
   private _minimapVisible = true;
+  private _minimapExpanded = false;
   private anchorX = 0;
   private anchorZ = 0;
   private height = FREE_CAM_DEFAULT_HEIGHT;
@@ -102,15 +104,19 @@ export class DevTools {
   private readonly corpSelectEl: HTMLSelectElement;
   private readonly bulkheadSelectEl: HTMLSelectElement;
   private readonly railSelectEl: HTMLSelectElement;
+  private readonly viewInputEl: HTMLInputElement;
+  private readonly viewCopyBtnEl: HTMLButtonElement;
   private readonly playerValEl: HTMLElement;
   private readonly camValEl: HTMLElement;
   private readonly perfValEl: HTMLElement;
   private readonly layoutValEl: HTMLElement;
   private readonly hintEl: HTMLElement;
   private readonly minimapWrapEl: HTMLDivElement;
+  private readonly minimapExpandBtnEl: HTMLButtonElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapBaseCanvas: HTMLCanvasElement;
   private readonly onRegenerateMap?: (opts: DevRegenerateOptions) => Promise<void>;
+  private lastSavedViewMs = 0;
 
   public get freeCamActive(): boolean {
     return this._freeCamActive;
@@ -179,14 +185,29 @@ export class DevTools {
               <option value="OFF">RAIL: OFF</option>
             </select>
           </div>
+          <div class="dev-hud-row">
+            <input type="text" class="dev-hud-input" id="ne-dev-view-input" placeholder="Paste view bookmark..." title="Paste copied view string (seed, style, corp, bh, rail, x, z, h, yaw) and click LOAD" />
+            <button type="button" class="dev-hud-pill" id="ne-dev-view-load" title="Load pasted view bookmark">LOAD</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-view-copy" title="Copy current seed + camera bookmark to clipboard">COPY</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-view-last" title="Restore last inspected view from localStorage">LAST</button>
+          </div>
         </div>
         <div class="dev-hud-minimap-wrap" id="ne-dev-minimap-wrap">
-          <canvas class="dev-hud-minimap" id="ne-dev-minimap" width="${MINIMAP_SIZE}" height="${MINIMAP_SIZE}"></canvas>
+          <canvas class="dev-hud-minimap" id="ne-dev-minimap" width="${MINIMAP_RES}" height="${MINIMAP_RES}"></canvas>
+          <div class="dev-hud-legend">
+            <span><i style="background:#f59e0b"></i>HWY</span>
+            <span><i style="background:#94a3b8"></i>BLVD</span>
+            <span><i style="background:#60a5fa"></i>CORE</span>
+            <span><i style="background:#a78bfa"></i>SPRAWL</span>
+            <span><i style="background:#d97706"></i>COVER</span>
+            <span><i style="background:#f8fafc"></i>BRIDGE</span>
+          </div>
           <div class="dev-hud-row">
             <button type="button" class="dev-hud-pill" id="ne-dev-alt-220" title="Top-down overview (220m)">220m</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-alt-90" title="District inspection (90m)">90m</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-alt-34" title="Street level (34m)">34m</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-center" title="Jump Free-Cam to map center">CENTER</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-map-expand" title="Toggle large minimap (420px)">2x</button>
           </div>
           <div class="dev-hud-row">
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-hub" title="Jump to Highway Bend / Hub">HUB</button>
@@ -210,22 +231,29 @@ export class DevTools {
     this.corpSelectEl = this.rootEl.querySelector('#ne-dev-corp-sel') as HTMLSelectElement;
     this.bulkheadSelectEl = this.rootEl.querySelector('#ne-dev-bh-sel') as HTMLSelectElement;
     this.railSelectEl = this.rootEl.querySelector('#ne-dev-rail-sel') as HTMLSelectElement;
+    this.viewInputEl = this.rootEl.querySelector('#ne-dev-view-input') as HTMLInputElement;
+    this.viewCopyBtnEl = this.rootEl.querySelector('#ne-dev-view-copy') as HTMLButtonElement;
     this.playerValEl = this.rootEl.querySelector('#ne-dev-player') as HTMLElement;
     this.camValEl = this.rootEl.querySelector('#ne-dev-cam') as HTMLElement;
     this.perfValEl = this.rootEl.querySelector('#ne-dev-perf') as HTMLElement;
     this.layoutValEl = this.rootEl.querySelector('#ne-dev-layout') as HTMLElement;
     this.hintEl = this.rootEl.querySelector('#ne-dev-hint') as HTMLElement;
     this.minimapWrapEl = this.rootEl.querySelector('#ne-dev-minimap-wrap') as HTMLDivElement;
+    this.minimapExpandBtnEl = this.rootEl.querySelector('#ne-dev-map-expand') as HTMLButtonElement;
     this.minimapCanvas = this.rootEl.querySelector('#ne-dev-minimap') as HTMLCanvasElement;
     this.minimapBaseCanvas = document.createElement('canvas');
-    this.minimapBaseCanvas.width = MINIMAP_SIZE;
-    this.minimapBaseCanvas.height = MINIMAP_SIZE;
+    this.minimapBaseCanvas.width = MINIMAP_RES;
+    this.minimapBaseCanvas.height = MINIMAP_RES;
 
     this.freeCamBtnEl.addEventListener('click', () => this.toggleFreeCam());
     this.minimapBtnEl.addEventListener('click', () => {
       this._minimapVisible = !this._minimapVisible;
       this.syncUiState();
       if (this._minimapVisible) this.renderMinimapOverlay();
+    });
+    this.minimapExpandBtnEl.addEventListener('click', () => {
+      this._minimapExpanded = !this._minimapExpanded;
+      this.syncUiState();
     });
     this.rootEl.querySelector('#ne-dev-hide-btn')!.addEventListener('click', () => this.toggleHud());
 
@@ -273,6 +301,41 @@ export class DevTools {
     this.bulkheadSelectEl.addEventListener('change', () => triggerRegen());
     this.railSelectEl.addEventListener('change', () => triggerRegen());
 
+    const copyCurrentView = (): void => {
+      const stateStr = this.serializeViewState();
+      this.viewInputEl.value = stateStr;
+      this.persistLastView(stateStr);
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(stateStr).catch(() => undefined);
+      }
+      this.viewCopyBtnEl.textContent = 'COPIED';
+      window.setTimeout(() => {
+        this.viewCopyBtnEl.textContent = 'COPY';
+      }, 1100);
+    };
+
+    this.viewCopyBtnEl.addEventListener('click', copyCurrentView);
+    this.rootEl.querySelector('#ne-dev-view-load')!.addEventListener('click', () => {
+      void this.applyViewState(this.viewInputEl.value);
+    });
+    this.viewInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void this.applyViewState(this.viewInputEl.value);
+      }
+    });
+    this.rootEl.querySelector('#ne-dev-view-last')!.addEventListener('click', () => {
+      try {
+        const saved = window.localStorage.getItem(LAST_VIEW_STORAGE_KEY);
+        if (saved) {
+          this.viewInputEl.value = saved;
+          void this.applyViewState(saved);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    });
+
     const jumpCam = (x: number, z: number, alt?: number): void => {
       if (!this._freeCamActive) this.enableFreeCam();
       this.anchorX = x;
@@ -280,6 +343,7 @@ export class DevTools {
       if (alt !== undefined) this.height = clamp(alt, FREE_CAM_MIN_HEIGHT, FREE_CAM_MAX_HEIGHT);
       this.camCtrl.setFreeCamTransform(this.anchorX, this.anchorZ, this.height, FREE_CAM_FAR_PLANE);
       this.renderMinimapOverlay();
+      this.persistLastView();
     };
 
     this.rootEl.querySelector('#ne-dev-alt-220')!.addEventListener('click', () =>
@@ -334,6 +398,144 @@ export class DevTools {
     this.rebuildMinimapBase();
     this.renderMinimapOverlay();
     this.syncUiState();
+
+    // Auto-apply URL view bookmark if present (e.g. ?dev=1&seed=...&x=...&z=...&h=...&yaw=...)
+    if (typeof window !== 'undefined' && window.location.search.length > 1) {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.has('seed') || qs.has('x') || qs.has('z') || qs.has('h') || qs.has('yaw')) {
+        queueMicrotask(() => {
+          void this.applyViewState(window.location.search);
+        });
+      }
+    }
+  }
+
+  public serializeViewState(): string {
+    const params = new URLSearchParams();
+    const seed = (this.mapSeed ?? this.seedInputEl.value).trim();
+    if (seed) params.set('seed', seed);
+
+    const layout = this.mapDef.layout;
+    const styleVal = this.styleSelectEl.value !== 'AUTO' ? this.styleSelectEl.value : layout?.skeletonStyle;
+    if (styleVal) params.set('style', styleVal);
+
+    const corpVal = this.corpSelectEl.value || layout?.corpTheme;
+    if (corpVal) params.set('corp', corpVal);
+
+    const bhVal =
+      this.bulkheadSelectEl.value !== 'AUTO'
+        ? this.bulkheadSelectEl.value
+        : layout
+          ? layout.bulkheadEdge !== null
+            ? 'ON'
+            : 'OFF'
+          : 'AUTO';
+    if (bhVal !== 'AUTO') params.set('bh', bhVal);
+
+    const railVal = this.railSelectEl.value;
+    if (railVal !== 'AUTO') {
+      params.set('rail', railVal);
+    } else if (layout) {
+      const hasRail = layout.arteries.some((a) => a.kind === 'FREIGHT_RAIL');
+      if (!hasRail) params.set('rail', 'OFF');
+    }
+
+    const anchor = this._freeCamActive ? { x: this.anchorX, z: this.anchorZ } : this.camCtrl.getAnchor();
+    const h = this._freeCamActive ? this.height : 20.5;
+    params.set('x', anchor.x.toFixed(1));
+    params.set('z', anchor.z.toFixed(1));
+    params.set('h', Math.round(h).toString());
+    params.set('yaw', this.camCtrl.yaw.toFixed(3));
+    return params.toString();
+  }
+
+  private persistLastView(overrideStr?: string): void {
+    try {
+      window.localStorage.setItem(LAST_VIEW_STORAGE_KEY, overrideStr ?? this.serializeViewState());
+    } catch {
+      // Ignore storage quota / privacy errors
+    }
+  }
+
+  public async applyViewState(raw: string): Promise<boolean> {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    const qIdx = trimmed.indexOf('?');
+    const queryStr = qIdx >= 0 ? trimmed.slice(qIdx + 1) : trimmed;
+    const params = new URLSearchParams(queryStr);
+
+    const seed = params.get('seed')?.trim() || undefined;
+    const styleRaw = params.get('style')?.trim().toUpperCase();
+    const skeletonStyle =
+      styleRaw && (SKELETON_STYLES as readonly string[]).includes(styleRaw)
+        ? (styleRaw as SkeletonStyle)
+        : undefined;
+    const corpRaw = params.get('corp')?.trim().toUpperCase();
+    const corpTheme =
+      corpRaw && (CORP_THEMES as readonly string[]).includes(corpRaw)
+        ? (corpRaw as CorpTheme)
+        : undefined;
+    const bhRaw = params.get('bh')?.trim().toUpperCase();
+    const hasBulkhead =
+      bhRaw === 'ON' || bhRaw === '1' || bhRaw === 'TRUE'
+        ? true
+        : bhRaw === 'OFF' || bhRaw === '0' || bhRaw === 'FALSE'
+          ? false
+          : undefined;
+    const railRaw = params.get('rail')?.trim().toUpperCase();
+    const hasRail =
+      railRaw === 'CROSS' || railRaw === 'PARALLEL'
+        ? true
+        : railRaw === 'OFF' || railRaw === 'NONE' || railRaw === '0'
+          ? false
+          : undefined;
+    const railCrossesHighway =
+      railRaw === 'CROSS' ? true : railRaw === 'PARALLEL' ? false : undefined;
+
+    if (seed) this.seedInputEl.value = seed;
+    if (skeletonStyle) this.styleSelectEl.value = skeletonStyle;
+    if (corpTheme) this.corpSelectEl.value = corpTheme;
+    if (hasBulkhead !== undefined) this.bulkheadSelectEl.value = hasBulkhead ? 'ON' : 'OFF';
+    if (railRaw === 'CROSS' || railRaw === 'PARALLEL' || railRaw === 'OFF') {
+      this.railSelectEl.value = railRaw;
+    }
+
+    const wantsMapRegen =
+      this.onRegenerateMap !== undefined &&
+      (seed !== undefined ||
+        skeletonStyle !== undefined ||
+        corpTheme !== undefined ||
+        hasBulkhead !== undefined ||
+        hasRail !== undefined);
+
+    if (wantsMapRegen && this.onRegenerateMap) {
+      await this.onRegenerateMap({
+        seed: seed ?? (this.mapSeed || undefined),
+        corpTheme: corpTheme ?? (this.corpSelectEl.value as CorpTheme),
+        skeletonStyle,
+        hasBulkhead,
+        hasRail,
+        railCrossesHighway,
+      });
+    }
+
+    const px = params.has('x') ? Number(params.get('x')) : NaN;
+    const pz = params.has('z') ? Number(params.get('z')) : NaN;
+    const ph = params.has('h') ? Number(params.get('h')) : NaN;
+    const pyaw = params.has('yaw') ? Number(params.get('yaw')) : NaN;
+
+    if (Number.isFinite(px) || Number.isFinite(pz) || Number.isFinite(ph) || Number.isFinite(pyaw)) {
+      if (!this._freeCamActive) this.enableFreeCam();
+      if (Number.isFinite(px)) this.anchorX = px;
+      if (Number.isFinite(pz)) this.anchorZ = pz;
+      if (Number.isFinite(ph)) this.height = clamp(ph, FREE_CAM_MIN_HEIGHT, FREE_CAM_MAX_HEIGHT);
+      if (Number.isFinite(pyaw)) this.camCtrl.setYaw(pyaw);
+      this.camCtrl.setFreeCamTransform(this.anchorX, this.anchorZ, this.height, FREE_CAM_FAR_PLANE);
+      this.renderMinimapOverlay();
+    }
+
+    this.persistLastView();
+    return true;
   }
 
   public setMap(nextMap: MapDefinition): void {
@@ -450,9 +652,14 @@ export class DevTools {
     const playerStr = telemetry.playerPos
       ? `${telemetry.playerPos.x.toFixed(1)}, ${telemetry.playerPos.z.toFixed(1)}`
       : '--';
+    const camYawDeg = Math.round(((this.camCtrl.yaw * 180) / Math.PI) % 360);
     const camStr = `${telemetry.cameraPos.x.toFixed(1)}, ${telemetry.cameraPos.z.toFixed(1)} (h:${Math.round(
       telemetry.cameraHeight
-    )}m)`;
+    )}m y:${camYawDeg}°)`;
+    if (this._freeCamActive && nowMs - this.lastSavedViewMs > 600) {
+      this.lastSavedViewMs = nowMs;
+      this.persistLastView();
+    }
     const tickStr = telemetry.tick !== null ? String(telemetry.tick) : '--';
     const perfStr = `${Math.round(telemetry.fps)} fps | tick ${tickStr}`;
     const sig = `${playerStr}|${camStr}|${perfStr}`;
@@ -489,39 +696,122 @@ export class DevTools {
   private rebuildMinimapBase(): void {
     const ctx = this.minimapBaseCanvas.getContext('2d');
     if (!ctx) return;
-    const S = MINIMAP_SIZE;
+    const S = MINIMAP_RES;
     const hw = this.mapDef.bounds.width * 0.5;
     const hd = this.mapDef.bounds.depth * 0.5;
     const sx = (x: number): number => ((x + hw) / this.mapDef.bounds.width) * S;
     const sz = (z: number): number => ((z + hd) / this.mapDef.bounds.depth) * S;
     const scale = S / Math.max(this.mapDef.bounds.width, this.mapDef.bounds.depth);
 
-    ctx.fillStyle = '#0a0f17';
+    ctx.fillStyle = '#090d15';
     ctx.fillRect(0, 0, S, S);
+
+    // Subtle 90m tactical grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+    ctx.lineWidth = 1;
+    for (let g = -hw + 90; g < hw; g += 90) {
+      ctx.beginPath();
+      ctx.moveTo(sx(g), 0);
+      ctx.lineTo(sx(g), S);
+      ctx.stroke();
+    }
+    for (let g = -hd + 90; g < hd; g += 90) {
+      ctx.beginPath();
+      ctx.moveTo(0, sz(g));
+      ctx.lineTo(S, sz(g));
+      ctx.stroke();
+    }
 
     const layout = this.mapDef.layout;
     if (layout) {
-      // Arteries
+      // 0. Local Road Network (Collectors, Local Car Streets & Sprawl Pedestrian Alleys)
+      for (const road of layout.localRoads ?? []) {
+        ctx.beginPath();
+        ctx.moveTo(sx(road.a.x), sz(road.a.z));
+        ctx.lineTo(sx(road.b.x), sz(road.b.z));
+        ctx.lineCap = 'butt';
+        if (road.kind === 'COLLECTOR') {
+          ctx.strokeStyle = '#1b2636';
+          ctx.lineWidth = Math.max(2, (road.width + 2.4) * scale);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
+          ctx.lineWidth = 0.9;
+          ctx.setLineDash([4, 5]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (road.kind === 'LOCAL_STREET') {
+          ctx.strokeStyle = '#151f2d';
+          ctx.lineWidth = Math.max(1.5, (road.width + 1.2) * scale);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+          ctx.lineWidth = Math.max(1.4, (road.width + 1.0) * scale);
+          ctx.stroke();
+        }
+      }
+
+      // 1. Wide City Boulevards (Tier 2 roads)
+      for (const blvd of layout.boulevards ?? []) {
+        ctx.beginPath();
+        ctx.moveTo(sx(blvd.a.x), sz(blvd.a.z));
+        ctx.lineTo(sx(blvd.b.x), sz(blvd.b.z));
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = Math.max(3, blvd.width * scale + 2);
+        ctx.lineCap = 'butt';
+        ctx.stroke();
+
+        ctx.strokeStyle = '#162030';
+        ctx.lineWidth = Math.max(2, blvd.width * scale);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([6, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 2. Arteries (Highway & Freight Rail)
       for (const art of layout.arteries) {
         ctx.beginPath();
         art.points.forEach((p, idx) => {
           if (idx === 0) ctx.moveTo(sx(p.x), sz(p.z));
           else ctx.lineTo(sx(p.x), sz(p.z));
         });
-        ctx.strokeStyle = art.kind === 'HIGHWAY' ? '#334155' : '#4a3d36';
-        ctx.lineWidth = Math.max(2, art.width * scale);
+        ctx.strokeStyle = art.kind === 'HIGHWAY' ? '#475569' : '#64748b';
+        ctx.lineWidth = Math.max(4, art.width * scale + 2.5);
         ctx.lineJoin = 'round';
         ctx.lineCap = 'butt';
         ctx.stroke();
 
+        ctx.strokeStyle = art.kind === 'HIGHWAY' ? '#253042' : '#2e2625';
+        ctx.lineWidth = Math.max(3, art.width * scale);
+        ctx.stroke();
+
         ctx.strokeStyle = art.kind === 'HIGHWAY' ? '#f59e0b' : '#cbd5e1';
-        ctx.lineWidth = 1;
-        ctx.setLineDash(art.kind === 'HIGHWAY' ? [4, 4] : [2, 3]);
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash(art.kind === 'HIGHWAY' ? [8, 6] : [3, 5]);
         ctx.stroke();
         ctx.setLineDash([]);
       }
 
-      // City Utilities
+      // Evac Checkpoint box
+      if (layout.evacCheckpoint) {
+        const cp = layout.evacCheckpoint;
+        ctx.save();
+        ctx.translate(sx(cp.x), sz(cp.z));
+        ctx.rotate(-cp.rotationY);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.14)';
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.fillRect(-cp.length * 0.5 * scale, -cp.width * 0.5 * scale, cp.length * scale, cp.width * scale);
+        ctx.strokeRect(-cp.length * 0.5 * scale, -cp.width * 0.5 * scale, cp.length * scale, cp.width * scale);
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 3. City Utilities
       for (const u of layout.cityUtilities) {
         if (u.polygon && u.polygon.length >= 3) {
           ctx.beginPath();
@@ -530,19 +820,23 @@ export class DevTools {
             else ctx.lineTo(sx(p.x), sz(p.z));
           });
           ctx.closePath();
-          ctx.fillStyle = 'rgba(251, 146, 60, 0.22)';
+          ctx.fillStyle = 'rgba(251, 146, 60, 0.16)';
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.45)';
+          ctx.lineWidth = 1;
           ctx.fill();
+          ctx.stroke();
         }
+        const pr = Math.max(4, (u.pitRadius || u.radius * 0.42) * scale);
         ctx.beginPath();
-        ctx.arc(sx(u.x), sz(u.z), Math.max(2.5, (u.pitRadius || u.radius * 0.4) * scale), 0, Math.PI * 2);
-        ctx.fillStyle = u.pitRadius > 0 ? '#020617' : '#fb923c';
+        ctx.arc(sx(u.x), sz(u.z), pr, 0, Math.PI * 2);
+        ctx.fillStyle = u.pitRadius > 0 ? '#020617' : 'rgba(251, 146, 60, 0.45)';
         ctx.strokeStyle = '#fb923c';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.6;
         ctx.fill();
         ctx.stroke();
       }
 
-      // Civic Plazas
+      // 4. Civic Plazas
       for (const pl of layout.plazas ?? []) {
         ctx.beginPath();
         pl.polygon.forEach((p, idx) => {
@@ -550,14 +844,19 @@ export class DevTools {
           else ctx.lineTo(sx(p.x), sz(p.z));
         });
         ctx.closePath();
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
         ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.5;
         ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sx(pl.x), sz(pl.z), Math.max(4, pl.radius * 0.42 * scale), 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+        ctx.lineWidth = 1.1;
         ctx.stroke();
       }
 
-      // City Blocks
+      // 5. City Blocks (Neighborhood-coded STREETs + Tiered COMPOUNDs with gates/breaches)
       const corpCol = CORP_MAP_COLOR[layout.corpTheme];
       for (const cb of layout.cityBlocks) {
         ctx.beginPath();
@@ -570,55 +869,103 @@ export class DevTools {
           const isSuperMega = cb.compoundTier === 'SUPER_MEGA';
           const isRareAegisMega = layout.corpTheme === 'AEGIS' && cb.compoundTier === 'MEGA';
           const isRare = isSuperMega || isRareAegisMega;
-          ctx.fillStyle = isRare ? 'rgba(88, 28, 135, 0.45)' : 'rgba(15, 23, 42, 0.9)';
+          ctx.fillStyle = isRare ? 'rgba(88, 28, 135, 0.48)' : 'rgba(15, 23, 42, 0.88)';
           ctx.strokeStyle = isRare ? '#f472b6' : corpCol;
-          ctx.lineWidth = isRare ? 2.4 : 1.4;
+          ctx.lineWidth = isRare ? 3.2 : 2.0;
           ctx.fill();
           ctx.stroke();
+
+          // Gate & Breach markers along compound perimeter
+          for (const g of cb.gates ?? []) {
+            ctx.beginPath();
+            ctx.arc(sx(g.x), sz(g.z), g.kind === 'BREACH' ? 3.4 : 2.8, 0, Math.PI * 2);
+            ctx.fillStyle = g.kind === 'BREACH' ? '#fb923c' : '#22d3ee';
+            ctx.fill();
+          }
+
           if (isRare) {
             ctx.fillStyle = '#f9a8d4';
-            ctx.font = 'bold 8px Consolas, monospace';
+            ctx.font = 'bold 14px Consolas, monospace';
             ctx.textAlign = 'center';
-            ctx.fillText(isSuperMega ? 'MEGA+' : 'MEGA', sx(cb.centroid.x), sz(cb.centroid.z) + 3);
+            ctx.fillText(isSuperMega ? 'MEGA+' : 'MEGA', sx(cb.centroid.x), sz(cb.centroid.z) + 5);
           }
-          continue;
         } else {
-          ctx.fillStyle = '#1e293b';
-          ctx.strokeStyle = '#475569';
-          ctx.lineWidth = 0.7;
+          if (cb.neighborhood === 'CANYON_CORE') {
+            ctx.fillStyle = '#182538';
+            ctx.strokeStyle = 'rgba(96, 165, 250, 0.55)';
+          } else if (cb.neighborhood === 'SPRAWL_MAZE') {
+            ctx.fillStyle = '#231f30';
+            ctx.strokeStyle = 'rgba(167, 139, 250, 0.5)';
+          } else {
+            ctx.fillStyle = '#1b2633';
+            ctx.strokeStyle = 'rgba(100, 116, 139, 0.5)';
+          }
+          ctx.lineWidth = 1.1;
+          ctx.fill();
+          ctx.stroke();
         }
-        ctx.fill();
-        ctx.stroke();
       }
 
       // Bulkhead highlight on North edge
       if (layout.bulkheadEdge === 'N') {
         ctx.fillStyle = '#ff2e4c';
-        ctx.fillRect(0, 0, S, 4);
+        ctx.fillRect(0, 0, S, 7);
       }
     }
 
-    // Solid FULL_WALL buildings
-    ctx.fillStyle = '#64748b';
+    // 6. Height-shaded FULL_WALL buildings + Tactical Cover & Vehicles
     for (const b of this.mapDef.blocks) {
-      if (b.coverType !== 'FULL_WALL') continue;
-      if (b.meshId.includes('wall') || b.meshId.includes('bulkhead') || b.meshId.includes('barrier')) continue;
-      ctx.save();
-      ctx.translate(sx(b.x), sz(b.z));
-      ctx.rotate(-b.rotationY);
-      ctx.fillRect(
-        (-b.width * 0.5) * scale,
-        (-b.depth * 0.5) * scale,
-        Math.max(1.5, b.width * scale),
-        Math.max(1.5, b.depth * scale)
-      );
-      ctx.restore();
+      if (b.meshId === 'pit_void_barrier') continue;
+      if (b.coverType === 'FULL_WALL') {
+        if (b.meshId.includes('wall') || b.meshId.includes('bulkhead') || b.meshId.includes('barrier')) continue;
+        ctx.save();
+        ctx.translate(sx(b.x), sz(b.z));
+        ctx.rotate(-b.rotationY);
+        const bw = Math.max(2.5, b.width * scale);
+        const bd = Math.max(2.5, b.depth * scale);
+        // Lighter shade = taller skyscraper
+        ctx.fillStyle =
+          b.visualHeight >= 42 ? '#94a3b8' : b.visualHeight >= 24 ? '#64748b' : '#475569';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 0.8;
+        ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
+        ctx.strokeRect(-bw * 0.5, -bd * 0.5, bw, bd);
+        ctx.restore();
+      } else if (b.coverType === 'MID_COVER' || b.coverType === 'LOW_COVER' || b.coverType === 'LOW_OBSTACLE') {
+        ctx.save();
+        ctx.translate(sx(b.x), sz(b.z));
+        ctx.rotate(-b.rotationY);
+        const bw = Math.max(2.0, b.width * scale);
+        const bd = Math.max(1.6, b.depth * scale);
+        ctx.fillStyle =
+          b.coverType === 'MID_COVER'
+            ? '#d97706'
+            : b.coverType === 'LOW_COVER'
+              ? '#9ca3af'
+              : '#64748b';
+        ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
+        ctx.restore();
+      }
     }
 
-    // Skybridges
+    // 7. Overhead Pipes & Skybridges
     if (layout) {
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([5, 4]);
+      for (const pipe of layout.overheadPipes) {
+        if (pipe.points.length < 2) continue;
+        ctx.beginPath();
+        pipe.points.forEach((p, i) => {
+          if (i === 0) ctx.moveTo(sx(p.x), sz(p.z));
+          else ctx.lineTo(sx(p.x), sz(p.z));
+        });
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
       ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2.6;
       for (const sb of layout.skybridges ?? []) {
         const ux = Math.cos(sb.rotationY) * sb.length * 0.5;
         const uz = -Math.sin(sb.rotationY) * sb.length * 0.5;
@@ -627,6 +974,36 @@ export class DevTools {
         ctx.lineTo(sx(sb.x + ux), sz(sb.z + uz));
         ctx.stroke();
       }
+
+      // 8. Objective Anchors
+      for (const anc of layout.objectiveAnchors) {
+        ctx.beginPath();
+        ctx.arc(sx(anc.x), sz(anc.z), Math.max(5, anc.radius * scale), 0, Math.PI * 2);
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+    }
+
+    // 9. Spawn Airlocks, Extraction Pads & R&D Vaults
+    for (const z of this.mapDef.zones) {
+      const zx = sx(z.x);
+      const zz = sz(z.z);
+      ctx.beginPath();
+      ctx.arc(zx, zz, Math.max(4.5, z.radius * scale), 0, Math.PI * 2);
+      if (z.type === 'SPAWN_AIRLOCK') {
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
+        ctx.strokeStyle = '#4ade80';
+      } else if (z.type === 'EXTRACTION_PAD') {
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
+        ctx.strokeStyle = '#facc15';
+      } else {
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.25)';
+        ctx.strokeStyle = '#22d3ee';
+      }
+      ctx.lineWidth = 1.8;
+      ctx.fill();
+      ctx.stroke();
     }
   }
 
@@ -639,7 +1016,7 @@ export class DevTools {
     if (!ctx) return;
     ctx.drawImage(this.minimapBaseCanvas, 0, 0);
 
-    const S = MINIMAP_SIZE;
+    const S = MINIMAP_RES;
     const hw = this.mapDef.bounds.width * 0.5;
     const hd = this.mapDef.bounds.depth * 0.5;
     const sx = (x: number): number => ((x + hw) / this.mapDef.bounds.width) * S;
@@ -647,21 +1024,34 @@ export class DevTools {
 
     if (playerPos) {
       ctx.beginPath();
-      ctx.arc(sx(playerPos.x), sz(playerPos.z), 3, 0, Math.PI * 2);
+      ctx.arc(sx(playerPos.x), sz(playerPos.z), 5.5, 0, Math.PI * 2);
       ctx.fillStyle = '#22c55e';
+      ctx.strokeStyle = '#052e16';
+      ctx.lineWidth = 1.6;
       ctx.fill();
+      ctx.stroke();
     }
 
-    // Camera crosshair
-    const cx = clamp(sx(camX), 2, S - 2);
-    const cz = clamp(sz(camZ), 2, S - 2);
-    ctx.strokeStyle = '#ff9633';
-    ctx.lineWidth = 1.4;
+    // Camera yaw FOV cone + crosshair
+    const cx = clamp(sx(camX), 4, S - 4);
+    const cz = clamp(sz(camZ), 4, S - 4);
+    const lookDx = -Math.sin(this.camCtrl.yaw);
+    const lookDz = -Math.cos(this.camCtrl.yaw);
+    const lookAng = Math.atan2(lookDz, lookDx);
     ctx.beginPath();
-    ctx.moveTo(cx - 5, cz);
-    ctx.lineTo(cx + 5, cz);
-    ctx.moveTo(cx, cz - 5);
-    ctx.lineTo(cx, cz + 5);
+    ctx.moveTo(cx, cz);
+    ctx.arc(cx, cz, 26, lookAng - 0.42, lookAng + 0.42);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 150, 51, 0.22)';
+    ctx.fill();
+
+    ctx.strokeStyle = '#ff9633';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, cz);
+    ctx.lineTo(cx + 8, cz);
+    ctx.moveTo(cx, cz - 8);
+    ctx.lineTo(cx, cz + 8);
     ctx.stroke();
   }
 
@@ -670,6 +1060,8 @@ export class DevTools {
     this.freeCamBtnEl.classList.toggle('active', this._freeCamActive);
     this.minimapBtnEl.classList.toggle('active', this._minimapVisible);
     this.minimapWrapEl.classList.toggle('hidden', !this._minimapVisible);
+    this.minimapCanvas.classList.toggle('expanded', this._minimapExpanded);
+    this.minimapExpandBtnEl.classList.toggle('active', this._minimapExpanded);
     this.hintEl.classList.toggle('hidden', !this._freeCamActive);
   }
 }

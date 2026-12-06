@@ -39,6 +39,12 @@ export class CameraController {
     this.yaw += deltaRad;
   }
 
+  public setYaw(rad: number): void {
+    if (Number.isFinite(rad)) {
+      this.yaw = rad;
+    }
+  }
+
   public getAnchor(): { x: number; z: number } {
     return { x: this.currentAnchor.x, z: this.currentAnchor.z };
   }

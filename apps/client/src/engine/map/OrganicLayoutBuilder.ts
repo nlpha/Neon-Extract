@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CorpTheme, MapDefinition } from '@neon-extract/shared';
+import { distancePointToSegment, type CorpTheme, type MapDefinition } from '@neon-extract/shared';
 import { createCyberpunkWorldMaterial, type SharedShaderUniforms } from '../Shaders.js';
 import type { AtmosphereController } from './AtmosphereController.js';
 import {
@@ -98,6 +98,29 @@ function makeSegmentRibbonGeo(
   return normalizeForMerge(geo);
 }
 
+function appendPolygonCurbGeos(
+  points: ReadonlyArray<{ x: number; z: number }>,
+  height: number,
+  rimWidth: number,
+  out: THREE.BufferGeometry[]
+): void {
+  const n = points.length;
+  if (n < 3) return;
+  for (let i = 0; i < n; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.25) continue;
+    const rotY = Math.atan2(-dz, dx);
+    const curb = new THREE.BoxGeometry(len + rimWidth * 0.5, height, rimWidth);
+    curb.rotateY(rotY);
+    curb.translate((a.x + b.x) * 0.5, height * 0.5, (a.z + b.z) * 0.5);
+    out.push(normalizeForMerge(curb));
+  }
+}
+
 function mergeAndAdd(
   ctx: OrganicLayoutBuilderContext,
   geos: THREE.BufferGeometry[],
@@ -175,18 +198,17 @@ export function buildOrganicLayoutLayer(
 
   const streetGeos: THREE.BufferGeometry[] = [];
   const compoundGeos: THREE.BufferGeometry[] = [];
+  const curbWallGeos: THREE.BufferGeometry[] = [];
   const gateThresholdGeos: THREE.BufferGeometry[] = [];
   const breachThresholdGeos: THREE.BufferGeometry[] = [];
 
   for (const cb of layout.cityBlocks) {
-    const geo = createFlatPolygonGeo(
-      cb.polygon,
-      cb.archetype === 'COMPOUND' ? 0.032 : 0.026,
-      METERS_PER_TILE_128
-    );
+    const plinthY = cb.archetype === 'COMPOUND' ? 0.105 : 0.095;
+    const geo = createFlatPolygonGeo(cb.polygon, plinthY, METERS_PER_TILE_128);
     if (geo) {
       if (cb.archetype === 'COMPOUND') compoundGeos.push(geo);
       else streetGeos.push(geo);
+      appendPolygonCurbGeos(cb.polygon, plinthY + 0.008, 0.26, curbWallGeos);
     }
 
     for (const g of cb.gates ?? []) {
@@ -194,7 +216,7 @@ export function buildOrganicLayoutLayer(
       const strip = new THREE.PlaneGeometry(g.width, 2.2);
       strip.rotateX(-Math.PI / 2);
       strip.rotateY(rotY);
-      strip.translate(g.x, 0.045, g.z);
+      strip.translate(g.x, 0.118, g.z);
       const norm = normalizeForMerge(strip);
       if (g.kind === 'BREACH') breachThresholdGeos.push(norm);
       else gateThresholdGeos.push(norm);
@@ -203,18 +225,30 @@ export function buildOrganicLayoutLayer(
 
   mergeAndAdd(ctx, streetGeos, streetPlinthMat, true, false);
   mergeAndAdd(ctx, compoundGeos, compoundPlinthMat, true, false);
+  if (curbWallGeos.length > 0) {
+    const curbMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x8f9baa,
+        roughness: 0.88,
+        metalness: 0.1,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, curbWallGeos, curbMat, true, false);
+  }
 
   // 1b. Open Civic Plazas (flat gray-box paved plaza aprons + subtle trim rings)
   const plazaApronGeos: THREE.BufferGeometry[] = [];
   const plazaRingGeos: THREE.BufferGeometry[] = [];
   for (const plaza of layout.plazas ?? []) {
-    const geo = createFlatPolygonGeo(plaza.polygon, 0.036, METERS_PER_TILE_128);
+    const geo = createFlatPolygonGeo(plaza.polygon, 0.105, METERS_PER_TILE_128);
     if (geo) plazaApronGeos.push(geo);
 
     const innerR = Math.max(4.0, Math.min(10.0, plaza.radius * 0.42));
     const ring = new THREE.RingGeometry(innerR - 0.45, innerR, 24);
     ring.rotateX(-Math.PI / 2);
-    ring.translate(plaza.x, 0.044, plaza.z);
+    ring.translate(plaza.x, 0.115, plaza.z);
     plazaRingGeos.push(normalizeForMerge(ring));
   }
   if (plazaApronGeos.length > 0) {
@@ -275,11 +309,376 @@ export function buildOrganicLayoutLayer(
     mergeAndAdd(ctx, breachThresholdGeos, breachMat, true, false);
   }
 
-  // 2. At-Grade Arteries (HIGHWAY roadbed + dashes, FREIGHT_RAIL ballast + steel rails)
+  // 2. At-Grade Arteries (HIGHWAY roadbed + dashes, FREIGHT_RAIL ballast + rails), Boulevards & Local Street Hierarchy
+  const localStreetBedGeos: THREE.BufferGeometry[] = [];
+  const localStreetMarkGeos: THREE.BufferGeometry[] = [];
+  const collectorBedGeos: THREE.BufferGeometry[] = [];
+  const collectorDashGeos: THREE.BufferGeometry[] = [];
+  const crosswalkGeos: THREE.BufferGeometry[] = [];
+  const pedestrianAlleyGeos: THREE.BufferGeometry[] = [];
+  const bollardGeos: THREE.BufferGeometry[] = [];
+  const railBarrierConcreteGeos: THREE.BufferGeometry[] = [];
+  const railBarrierBeamGeos: THREE.BufferGeometry[] = [];
+  const gradeCrossingDeckGeos: THREE.BufferGeometry[] = [];
+  const gradeCrossingHazardGeos: THREE.BufferGeometry[] = [];
+  const boulevardBedGeos: THREE.BufferGeometry[] = [];
+  const boulevardDashGeos: THREE.BufferGeometry[] = [];
   const highwayBedGeos: THREE.BufferGeometry[] = [];
   const highwayDashGeos: THREE.BufferGeometry[] = [];
   const railBedGeos: THREE.BufferGeometry[] = [];
   const railSteelGeos: THREE.BufferGeometry[] = [];
+
+  const isNearMajorCarRoad = (px: number, pz: number, extraPad: number): boolean => {
+    for (const art of layout.arteries) {
+      // Railway is NOT a car road: never connect local streets/crosswalks into FREIGHT_RAIL
+      if (art.kind !== 'HIGHWAY') continue;
+      const thresh = art.width * 0.5 + extraPad;
+      for (let i = 0; i < art.points.length - 1; i++) {
+        if (
+          distancePointToSegment(
+            px,
+            pz,
+            art.points[i].x,
+            art.points[i].z,
+            art.points[i + 1].x,
+            art.points[i + 1].z
+          ) < thresh
+        ) {
+          return true;
+        }
+      }
+    }
+    for (const blvd of layout.boulevards ?? []) {
+      if (distancePointToSegment(px, pz, blvd.a.x, blvd.a.z, blvd.b.x, blvd.b.z) < blvd.width * 0.5 + extraPad) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const isNearFreightRail = (px: number, pz: number, extraPad: number): boolean => {
+    for (const art of layout.arteries) {
+      if (art.kind !== 'FREIGHT_RAIL') continue;
+      const thresh = art.width * 0.5 + extraPad;
+      for (let i = 0; i < art.points.length - 1; i++) {
+        if (
+          distancePointToSegment(
+            px,
+            pz,
+            art.points[i].x,
+            art.points[i].z,
+            art.points[i + 1].x,
+            art.points[i + 1].z
+          ) < thresh
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const localRoads = layout.localRoads ?? [];
+  const collectors = localRoads.filter((r) => r.kind === 'COLLECTOR');
+
+  const isNearBoulevard = (px: number, pz: number, extraPad: number): boolean => {
+    for (const blvd of layout.boulevards ?? []) {
+      if (distancePointToSegment(px, pz, blvd.a.x, blvd.a.z, blvd.b.x, blvd.b.z) < blvd.width * 0.5 + extraPad) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const isNearLocalConnector = (px: number, pz: number, extraPad: number): boolean => {
+    if (isNearBoulevard(px, pz, extraPad)) return true;
+    for (const col of collectors) {
+      if (distancePointToSegment(px, pz, col.a.x, col.a.z, col.b.x, col.b.z) < col.width * 0.5 + extraPad) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const appendRailDeadEnd = (
+    endX: number,
+    endZ: number,
+    inUx: number,
+    inUz: number,
+    nx: number,
+    nz: number,
+    roadWidth: number,
+    rotY: number,
+    targetBedGeos: THREE.BufferGeometry[],
+    bedY: number
+  ): void => {
+    // Center of rounded turnaround pad pulled back from the rail ballast
+    const turnCx = endX + inUx * 3.8;
+    const turnCz = endZ + inUz * 3.8;
+    const turnRadius = Math.max(4.0, roadWidth * 0.5 + 1.6);
+    const pad = new THREE.CircleGeometry(turnRadius, 20);
+    pad.rotateX(-Math.PI / 2);
+    pad.translate(turnCx, bedY, turnCz);
+    const pos = pad.getAttribute('position');
+    const uv = new Float32Array(pos.count * 2);
+    const inv = 1 / METERS_PER_TILE_128;
+    for (let k = 0; k < pos.count; k++) {
+      uv[k * 2] = pos.getX(k) * inv;
+      uv[k * 2 + 1] = pos.getZ(k) * inv;
+    }
+    pad.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    targetBedGeos.push(normalizeForMerge(pad));
+
+    // Dead-end bumper & striped warning bar facing the tracks (leaves sidewalk edges walkable)
+    const barX = endX + inUx * 1.4;
+    const barZ = endZ + inUz * 1.4;
+    const barrierSpan = Math.max(3.6, roadWidth - 1.6);
+
+    const beam = new THREE.BoxGeometry(0.28, 0.28, barrierSpan);
+    beam.rotateY(rotY);
+    beam.translate(barX, 0.88, barZ);
+    railBarrierBeamGeos.push(normalizeForMerge(beam));
+
+    const postCount = barrierSpan >= 6.5 ? 3 : 2;
+    for (let i = 0; i < postCount; i++) {
+      const frac = i / (postCount - 1) - 0.5;
+      const lat = frac * (barrierSpan - 1.0);
+      const post = new THREE.BoxGeometry(0.65, 0.85, 0.65);
+      post.rotateY(rotY);
+      post.translate(barX + nx * lat, 0.425, barZ + nz * lat);
+      railBarrierConcreteGeos.push(normalizeForMerge(post));
+    }
+  };
+
+  for (const road of localRoads) {
+    const dx = road.b.x - road.a.x;
+    const dz = road.b.z - road.a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 1.0) continue;
+    const ux = dx / segLen;
+    const uz = dz / segLen;
+    const nx = -uz;
+    const nz = ux;
+    const rotY = Math.atan2(-dz, dx);
+
+    if (road.kind === 'COLLECTOR') {
+      const aNearRail = isNearFreightRail(road.a.x, road.a.z, 9.0);
+      const bNearRail = isNearFreightRail(road.b.x, road.b.z, 9.0);
+      const extA = aNearRail
+        ? -3.4
+        : isNearMajorCarRoad(road.a.x, road.a.z, 12.0)
+          ? 9.5
+          : 2.2;
+      const extB = bNearRail
+        ? -3.4
+        : isNearMajorCarRoad(road.b.x, road.b.z, 12.0)
+          ? 9.5
+          : 2.2;
+      const bed = makeSegmentRibbonGeo(
+        road.a.x - ux * extA,
+        road.a.z - uz * extA,
+        road.b.x + ux * extB,
+        road.b.z + uz * extB,
+        road.width + 2.6,
+        0.012,
+        METERS_PER_TILE_128
+      );
+      if (bed) collectorBedGeos.push(bed);
+
+      if (aNearRail) {
+        appendRailDeadEnd(road.a.x, road.a.z, ux, uz, nx, nz, road.width, rotY, collectorBedGeos, 0.012);
+      }
+      if (bNearRail) {
+        appendRailDeadEnd(road.b.x, road.b.z, -ux, -uz, nx, nz, road.width, rotY, collectorBedGeos, 0.012);
+      }
+
+      // Subtle dashed center line on 2-lane collector streets (stops well before rail dead-ends)
+      for (let d = 5; d < segLen - 5; d += 9) {
+        const px = road.a.x + ux * d;
+        const pz = road.a.z + uz * d;
+        if (isNearMajorCarRoad(px, pz, 4.5) || isNearFreightRail(px, pz, 11.0)) continue;
+        const dash = new THREE.PlaneGeometry(2.8, 0.18);
+        dash.rotateX(-Math.PI / 2);
+        dash.rotateY(rotY);
+        dash.translate(px, 0.017, pz);
+        collectorDashGeos.push(normalizeForMerge(dash));
+      }
+
+      // Crosswalk zebra stripes where a Collector Street meets a Boulevard or Highway (never at Freight Rail)
+      const stripeCount = Math.max(3, Math.min(5, Math.floor((road.width - 1.5) / 1.9)));
+      for (const endSign of [-1, 1] as const) {
+        const ex = endSign < 0 ? road.a.x : road.b.x;
+        const ez = endSign < 0 ? road.a.z : road.b.z;
+        if (isNearFreightRail(ex, ez, 7.5) || !isNearMajorCarRoad(ex, ez, 6.5)) continue;
+        const cx = ex - ux * endSign * 2.2;
+        const cz = ez - uz * endSign * 2.2;
+        const halfSpan = (stripeCount - 1) * 0.9;
+        for (let s = 0; s < stripeCount; s++) {
+          const lat = -halfSpan + s * 1.8;
+          const bar = new THREE.PlaneGeometry(1.7, 0.42);
+          bar.rotateX(-Math.PI / 2);
+          bar.rotateY(rotY);
+          bar.translate(cx + nx * lat, 0.019, cz + nz * lat);
+          crosswalkGeos.push(normalizeForMerge(bar));
+        }
+      }
+    } else if (road.kind === 'LOCAL_STREET') {
+      // Narrow 1-lane/local car street: connects ONLY to Boulevards & Collectors (never Highway)
+      const aNearRail = isNearFreightRail(road.a.x, road.a.z, 9.0);
+      const bNearRail = isNearFreightRail(road.b.x, road.b.z, 9.0);
+      const extA = aNearRail ? -3.0 : isNearBoulevard(road.a.x, road.a.z, 10.0) ? 5.0 : 2.6;
+      const extB = bNearRail ? -3.0 : isNearBoulevard(road.b.x, road.b.z, 10.0) ? 5.0 : 2.6;
+      const bed = makeSegmentRibbonGeo(
+        road.a.x - ux * extA,
+        road.a.z - uz * extA,
+        road.b.x + ux * extB,
+        road.b.z + uz * extB,
+        road.width + 1.4,
+        0.009,
+        METERS_PER_TILE_128
+      );
+      if (bed) localStreetBedGeos.push(bed);
+
+      if (aNearRail) {
+        appendRailDeadEnd(road.a.x, road.a.z, ux, uz, nx, nz, road.width, rotY, localStreetBedGeos, 0.009);
+      }
+      if (bNearRail) {
+        appendRailDeadEnd(road.b.x, road.b.z, -ux, -uz, nx, nz, road.width, rotY, localStreetBedGeos, 0.009);
+      }
+
+      // Thin side edge-lines along both curbs (skipped inside intersections with other roads or near rail)
+      const edgeLat = Math.max(1.6, road.width * 0.5 - 0.35);
+      const hitsOtherRoad = (px: number, pz: number): boolean => {
+        if (isNearMajorCarRoad(px, pz, 3.2) || isNearFreightRail(px, pz, 10.5)) return true;
+        for (const other of localRoads) {
+          if (other === road) continue;
+          if (
+            distancePointToSegment(px, pz, other.a.x, other.a.z, other.b.x, other.b.z) <
+            other.width * 0.5 + 1.4
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+      for (let d = 3.2; d < segLen - 3.2; d += 4.5) {
+        const px = road.a.x + ux * d;
+        const pz = road.a.z + uz * d;
+        if (hitsOtherRoad(px, pz)) continue;
+        for (const side of [-1, 1]) {
+          const edgeStrip = new THREE.PlaneGeometry(4.3, 0.14);
+          edgeStrip.rotateX(-Math.PI / 2);
+          edgeStrip.rotateY(rotY);
+          edgeStrip.translate(px + nx * side * edgeLat, 0.014, pz + nz * side * edgeLat);
+          localStreetMarkGeos.push(normalizeForMerge(edgeStrip));
+        }
+      }
+
+      // Single yield/stop bar where a Local Street meets a Collector or Boulevard (never Highway or Freight Rail)
+      for (const endSign of [-1, 1] as const) {
+        const ex = endSign < 0 ? road.a.x : road.b.x;
+        const ez = endSign < 0 ? road.a.z : road.b.z;
+        if (isNearFreightRail(ex, ez, 6.0) || !isNearLocalConnector(ex, ez, 6.5)) continue;
+        const sx = ex - ux * endSign * 1.8;
+        const sz = ez - uz * endSign * 1.8;
+        const stopBar = new THREE.PlaneGeometry(0.32, Math.max(2.6, edgeLat * 2));
+        stopBar.rotateX(-Math.PI / 2);
+        stopBar.rotateY(rotY);
+        stopBar.translate(sx, 0.015, sz);
+        localStreetMarkGeos.push(normalizeForMerge(stopBar));
+      }
+    } else if (road.kind === 'PEDESTRIAN_ALLEY') {
+      // Car-free Sprawl pedestrian alley: lighter paved walkway nearly flush with sidewalks
+      const ext = 1.1;
+      const slab = makeSegmentRibbonGeo(
+        road.a.x - ux * ext,
+        road.a.z - uz * ext,
+        road.b.x + ux * ext,
+        road.b.z + uz * ext,
+        road.width + 1.2,
+        0.068,
+        METERS_PER_TILE_64
+      );
+      if (slab) pedestrianAlleyGeos.push(slab);
+
+      // Visual-only gray-box bollards at the mouth where a pedestrian alley meets a Collector or Boulevard
+      for (const endSign of [-1, 1] as const) {
+        const ex = endSign < 0 ? road.a.x : road.b.x;
+        const ez = endSign < 0 ? road.a.z : road.b.z;
+        if (!isNearLocalConnector(ex, ez, 5.5)) continue;
+        const bx = ex - ux * endSign * 1.2;
+        const bz = ez - uz * endSign * 1.2;
+        for (const lat of [-1.45, 0, 1.45]) {
+          const post = new THREE.BoxGeometry(0.22, 0.78, 0.22);
+          post.rotateY(rotY);
+          post.translate(bx + nx * lat, 0.45, bz + nz * lat);
+          bollardGeos.push(normalizeForMerge(post));
+        }
+      }
+    }
+  }
+
+  for (const blvd of layout.boulevards ?? []) {
+    const dx = blvd.b.x - blvd.a.x;
+    const dz = blvd.b.z - blvd.a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 1.0) continue;
+    const ux = dx / segLen;
+    const uz = dz / segLen;
+    const rotY = Math.atan2(-dz, dx);
+
+    const bed = makeSegmentRibbonGeo(
+      blvd.a.x,
+      blvd.a.z,
+      blvd.b.x,
+      blvd.b.z,
+      blvd.width + 2.6,
+      0.015,
+      METERS_PER_TILE_128
+    );
+    if (bed) boulevardBedGeos.push(bed);
+
+    const nearArtery = (px: number, pz: number, extraPad: number): boolean => {
+      for (const art of layout.arteries) {
+        const thresh = art.width * 0.5 + extraPad;
+        for (let i = 0; i < art.points.length - 1; i++) {
+          const d = distancePointToSegment(
+            px,
+            pz,
+            art.points[i].x,
+            art.points[i].z,
+            art.points[i + 1].x,
+            art.points[i + 1].z
+          );
+          if (d < thresh) return true;
+        }
+      }
+      return false;
+    };
+
+    let prevNear = false;
+    for (let d = 6; d < segLen - 6; d += 10) {
+      const px = blvd.a.x + ux * d;
+      const pz = blvd.a.z + uz * d;
+      const isNear = nearArtery(px, pz, 5.0);
+      if (!isNear) {
+        const dash = new THREE.PlaneGeometry(3.8, 0.24);
+        dash.rotateX(-Math.PI / 2);
+        dash.rotateY(rotY);
+        dash.translate(px, 0.021, pz);
+        boulevardDashGeos.push(normalizeForMerge(dash));
+      }
+      // Subtle stop-bar stripe when transitioning into/out of a major highway or rail crossing
+      if (isNear !== prevNear && d > 12 && d < segLen - 12) {
+        const stopBar = new THREE.PlaneGeometry(0.45, Math.max(4, blvd.width - 3.0));
+        stopBar.rotateX(-Math.PI / 2);
+        stopBar.rotateY(rotY);
+        stopBar.translate(px - ux * (isNear ? 3.5 : -3.5), 0.022, pz - uz * (isNear ? 3.5 : -3.5));
+        boulevardDashGeos.push(normalizeForMerge(stopBar));
+      }
+      prevNear = isNear;
+    }
+  }
 
   for (const art of layout.arteries) {
     for (let i = 0; i < art.points.length - 1; i++) {
@@ -296,12 +695,14 @@ export function buildOrganicLayoutLayer(
       const rotY = Math.atan2(-dz, dx);
 
       if (art.kind === 'HIGHWAY') {
-        const bed = makeSegmentRibbonGeo(a.x, a.z, b.x, b.z, art.width, 0.016, METERS_PER_TILE_128);
+        // Fill asphalt + paved shoulder right up to the raised sidewalk curb (no raw dark void strip)
+        const hwyVisualWidth = art.width + 12.5;
+        const bed = makeSegmentRibbonGeo(a.x, a.z, b.x, b.z, hwyVisualWidth, 0.016, METERS_PER_TILE_128);
         if (bed) highwayBedGeos.push(bed);
 
         // Seamless rounded miter join at every interior highway bend vertex (no jagged corner notch)
         if (i < art.points.length - 2) {
-          const cap = new THREE.CircleGeometry(art.width * 0.5, 24);
+          const cap = new THREE.CircleGeometry(hwyVisualWidth * 0.5, 24);
           cap.rotateX(-Math.PI / 2);
           cap.translate(b.x, 0.016, b.z);
           const pos = cap.getAttribute('position');
@@ -361,11 +762,288 @@ export function buildOrganicLayoutLayer(
     }
   }
 
+  // 2b. Intentional Concrete Grade Crossing Decks ONLY where Highway or Boulevards cross Freight Rail
+  const intersectSeg2D = (
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    dx: number,
+    dz: number
+  ): { x: number; z: number } | null => {
+    const rX = bx - ax;
+    const rZ = bz - az;
+    const sX = dx - cx;
+    const sZ = dz - cz;
+    const denom = rX * sZ - rZ * sX;
+    if (Math.abs(denom) < 1e-6) return null;
+    const t = ((cx - ax) * sZ - (cz - az) * sX) / denom;
+    const u = ((cx - ax) * rZ - (cz - az) * rX) / denom;
+    if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+    return { x: ax + t * rX, z: az + t * rZ };
+  };
+
+  const railArteries = layout.arteries.filter((a) => a.kind === 'FREIGHT_RAIL');
+  const majorCrossingRoads: Array<{ ax: number; az: number; bx: number; bz: number; width: number }> = [];
+  for (const art of layout.arteries) {
+    if (art.kind !== 'HIGHWAY') continue;
+    for (let i = 0; i < art.points.length - 1; i++) {
+      majorCrossingRoads.push({
+        ax: art.points[i].x,
+        az: art.points[i].z,
+        bx: art.points[i + 1].x,
+        bz: art.points[i + 1].z,
+        width: art.width,
+      });
+    }
+  }
+  for (const blvd of layout.boulevards ?? []) {
+    majorCrossingRoads.push({
+      ax: blvd.a.x,
+      az: blvd.a.z,
+      bx: blvd.b.x,
+      bz: blvd.b.z,
+      width: blvd.width,
+    });
+  }
+
+  for (const rail of railArteries) {
+    for (let i = 0; i < rail.points.length - 1; i++) {
+      const ra = rail.points[i];
+      const rb = rail.points[i + 1];
+      for (const rd of majorCrossingRoads) {
+        const hit = intersectSeg2D(ra.x, ra.z, rb.x, rb.z, rd.ax, rd.az, rd.bx, rd.bz);
+        if (!hit) continue;
+        const rdx = rd.bx - rd.ax;
+        const rdz = rd.bz - rd.az;
+        const rLen = Math.hypot(rdx, rdz);
+        if (rLen < 1) continue;
+        const ux = rdx / rLen;
+        const uz = rdz / rLen;
+        const rotY = Math.atan2(-rdz, rdx);
+
+        // Concrete crossing planks flush with ties (steel rail tops at y=0.16 still sit proudly above y=0.045)
+        const deckLen = rail.width + 2.6;
+        const deck = new THREE.BoxGeometry(deckLen, 0.045, rd.width + 1.6);
+        deck.rotateY(rotY);
+        deck.translate(hit.x, 0.024, hit.z);
+        gradeCrossingDeckGeos.push(normalizeForMerge(deck));
+
+        // Amber warning hazard bars + crossing gate posts on both road approaches to the tracks
+        const rnx = -uz;
+        const rnz = ux;
+        for (const side of [-1, 1]) {
+          const dist = rail.width * 0.5 + 2.6;
+          const bx = hit.x + ux * side * dist;
+          const bz = hit.z + uz * side * dist;
+          const bar = new THREE.PlaneGeometry(0.65, rd.width - 1.2);
+          bar.rotateX(-Math.PI / 2);
+          bar.rotateY(rotY);
+          bar.translate(bx, 0.025, bz);
+          gradeCrossingHazardGeos.push(normalizeForMerge(bar));
+
+          // Crossing gate signal post + raised/angled boom arm on the outer curb of each approach
+          const postLat = side * (rd.width * 0.5 + 0.6);
+          const px = bx + rnx * postLat;
+          const pz = bz + rnz * postLat;
+          const mast = new THREE.BoxGeometry(0.45, 3.2, 0.45);
+          mast.rotateY(rotY);
+          mast.translate(px, 1.6, pz);
+          railBarrierConcreteGeos.push(normalizeForMerge(mast));
+
+          const boomLen = Math.min(6.5, rd.width * 0.42);
+          const boom = new THREE.BoxGeometry(0.2, 0.22, boomLen);
+          boom.rotateX(side * 0.48); // Partially raised / broken boom arm
+          boom.rotateY(rotY);
+          boom.translate(
+            px - rnx * side * (boomLen * 0.42),
+            1.65 + boomLen * 0.2,
+            pz - rnz * side * (boomLen * 0.42)
+          );
+          railBarrierBeamGeos.push(normalizeForMerge(boom));
+        }
+      }
+    }
+  }
+
+  // Unified smooth car-road asphalt tone across Highway, Boulevard, Collector & Local Street
+  // so valid T-junctions & intersections merge seamlessly (tiers read via width + lane markings)
+  const UNIFIED_ASPHALT_COLOR = 0x363e49;
+  if (localStreetBedGeos.length > 0) {
+    const localStreetMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: UNIFIED_ASPHALT_COLOR,
+        roughness: 0.94,
+        metalness: 0.05,
+        fovDimFactor: 0.34,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, localStreetBedGeos, localStreetMat, true, false);
+  }
+  if (localStreetMarkGeos.length > 0) {
+    const localMarkMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x748294,
+        roughness: 0.88,
+        metalness: 0.05,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, localStreetMarkGeos, localMarkMat, true, false);
+  }
+  if (collectorBedGeos.length > 0) {
+    const collectorMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: UNIFIED_ASPHALT_COLOR,
+        roughness: 0.94,
+        metalness: 0.05,
+        fovDimFactor: 0.34,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, collectorBedGeos, collectorMat, true, false);
+  }
+  if (collectorDashGeos.length > 0) {
+    const colDashMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x7e8a99,
+        roughness: 0.88,
+        metalness: 0.05,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, collectorDashGeos, colDashMat, true, false);
+  }
+  if (crosswalkGeos.length > 0) {
+    const cwMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0xa6b2c0,
+        roughness: 0.85,
+        metalness: 0.05,
+        fovDimFactor: 0.38,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, crosswalkGeos, cwMat, true, false);
+  }
+  if (pedestrianAlleyGeos.length > 0) {
+    const pedMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0xb8c3d0,
+        map: sidewalkTex,
+        bumpMap: sidewalkBump,
+        bumpScale: 0.028,
+        roughnessMap: sidewalkRough,
+        roughness: 0.92,
+        metalness: 0.06,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, pedestrianAlleyGeos, pedMat, true, false);
+  }
+  if (bollardGeos.length > 0) {
+    const bollardMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0xc29346,
+        roughness: 0.72,
+        metalness: 0.35,
+        fovDimFactor: 0.4,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, bollardGeos, bollardMat, true, true);
+  }
+  if (railBarrierConcreteGeos.length > 0) {
+    const railBarrierMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x7b8796,
+        roughness: 0.88,
+        metalness: 0.14,
+        fovDimFactor: 0.38,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, railBarrierConcreteGeos, railBarrierMat, true, true);
+  }
+  if (railBarrierBeamGeos.length > 0) {
+    const railBeamMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0xd99b26,
+        emissive: 0x5c3c08,
+        emissiveIntensity: 0.22,
+        roughness: 0.72,
+        metalness: 0.28,
+        fovDimFactor: 0.4,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, railBarrierBeamGeos, railBeamMat, true, true);
+  }
+  if (gradeCrossingDeckGeos.length > 0) {
+    const crossingDeckMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x5c6470,
+        map: sidewalkTex,
+        bumpMap: sidewalkBump,
+        bumpScale: 0.025,
+        roughnessMap: sidewalkRough,
+        roughness: 0.92,
+        metalness: 0.08,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, gradeCrossingDeckGeos, crossingDeckMat, true, false);
+  }
+  if (gradeCrossingHazardGeos.length > 0) {
+    const crossingHazardMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0xe0a12b,
+        emissive: 0x593a06,
+        emissiveIntensity: 0.22,
+        roughness: 0.8,
+        metalness: 0.08,
+        fovDimFactor: 0.4,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, gradeCrossingHazardGeos, crossingHazardMat, true, false);
+  }
+  if (boulevardBedGeos.length > 0) {
+    const blvdMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: UNIFIED_ASPHALT_COLOR,
+        roughness: 0.94,
+        metalness: 0.05,
+        fovDimFactor: 0.34,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, boulevardBedGeos, blvdMat, true, false);
+  }
+  if (boulevardDashGeos.length > 0) {
+    const blvdDashMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x9aa6b5,
+        roughness: 0.85,
+        metalness: 0.05,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, boulevardDashGeos, blvdDashMat, true, false);
+  }
   if (highwayBedGeos.length > 0) {
     const hwyMat = ctx.tracker.trackMat(
       createCyberpunkWorldMaterial({
-        color: 0x3b424d,
-        roughness: 0.92,
+        color: UNIFIED_ASPHALT_COLOR,
+        roughness: 0.94,
         metalness: 0.05,
         fovDimFactor: 0.34,
         sharedUniforms,
@@ -616,7 +1294,7 @@ export function buildOrganicLayoutLayer(
   for (const anc of layout.objectiveAnchors) {
     const ring = new THREE.RingGeometry(Math.max(1.5, anc.radius - 0.55), anc.radius, 24);
     ring.rotateX(-Math.PI / 2);
-    ring.translate(anc.x, 0.042, anc.z);
+    ring.translate(anc.x, 0.112, anc.z);
     anchorGeos.push(normalizeForMerge(ring));
   }
   if (anchorGeos.length > 0) {

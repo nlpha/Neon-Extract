@@ -155,6 +155,7 @@ const VALID_CORP_THEMES = new Set<string>(['KUROGANE', 'VANGUARD', 'AEGIS']);
 const VALID_ARCHETYPES = new Set<string>(['STREET', 'COMPOUND']);
 const VALID_ARTERY_KINDS = new Set<string>(['HIGHWAY', 'FREIGHT_RAIL']);
 const VALID_CROSSING_KINDS = new Set<string>(['INTERSECTION', 'GRADE_CROSSING']);
+const VALID_LOCAL_ROAD_KINDS = new Set<string>(['COLLECTOR', 'LOCAL_STREET', 'PEDESTRIAN_ALLEY']);
 const VALID_SKELETON_STYLES = new Set<string>(SKELETON_STYLES);
 
 export function validateMap(map: MapDefinition): MapValidationResult {
@@ -269,6 +270,21 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     for (const art of layout.arteries) {
       if (!VALID_ARTERY_KINDS.has(art.kind)) {
         errors.push(`Artery '${art.id}' has invalid kind '${art.kind}'`);
+      }
+    }
+    for (const blvd of layout.boulevards ?? []) {
+      const len = Math.hypot(blvd.b.x - blvd.a.x, blvd.b.z - blvd.a.z);
+      if (!(blvd.width > 0) || !Number.isFinite(len) || len < 10) {
+        errors.push(`Boulevard '${blvd.id}' has invalid dimensions`);
+      }
+    }
+    for (const road of layout.localRoads ?? []) {
+      const len = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
+      if (!VALID_LOCAL_ROAD_KINDS.has(road.kind)) {
+        errors.push(`LocalRoad '${road.id}' has invalid kind '${road.kind}'`);
+      }
+      if (!(road.width > 0) || !Number.isFinite(len) || len < 2) {
+        errors.push(`LocalRoad '${road.id}' has invalid dimensions`);
       }
     }
     for (const cr of layout.crossings) {

@@ -14,24 +14,23 @@ import {
 } from '../geometry.js';
 import {
   OUTER_LAYER_MAP_SIZE_M,
+  type BoulevardCorridor,
   type CityBlock,
+  type CityUtilitySite,
+  type CivicPlaza,
   type CompoundGate,
   type CorpTheme,
   type CoverType,
+  type MapArtery,
   type MapColliderBlock,
 } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
 import { randRange, round2, type Rng } from './primitives.js';
+import { placeStructuredRoadFurniture, type PlacedEntry } from './roadFurniture.js';
 
 const HALF_MAP = OUTER_LAYER_MAP_SIZE_M * 0.5;
 
 type DensityTier = 'HIGH' | 'MEDIUM' | 'LOW';
-
-interface PlacedEntry {
-  block: MapColliderBlock;
-  aabb: AABB2D;
-  obb: OBB2D;
-}
 
 interface CoverTemplate {
   meshId: string;
@@ -48,14 +47,6 @@ const CONNECTOR_COVER_TEMPLATES: readonly CoverTemplate[] = [
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.8, depth: 1.4, visualHeight: 1.2 },
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.4, depth: 1.1, visualHeight: 1.1 },
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.6, depth: 1.1, visualHeight: 1.05 },
-];
-
-const ROAD_COVER_TEMPLATES: readonly CoverTemplate[] = [
-  { meshId: 'demo_vehicle_mid', coverType: 'MID_COVER', width: 4.5, depth: 2.0, visualHeight: 1.8 },
-  { meshId: 'demo_vehicle_mid', coverType: 'MID_COVER', width: 5.0, depth: 2.2, visualHeight: 2.1 },
-  { meshId: 'demo_vehicle_mid', coverType: 'MID_COVER', width: 6.4, depth: 2.5, visualHeight: 2.55 },
-  { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.4, depth: 1.3, visualHeight: 1.15 },
-  { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.8, depth: 1.1, visualHeight: 1.1 },
 ];
 
 const COMPOUND_COVER_TEMPLATES: readonly CoverTemplate[] = [
@@ -137,28 +128,6 @@ function localBoundsOf(localPoly: readonly Vec2[]): {
     if (p.z > maxZ) maxZ = p.z;
   }
   return { minX, maxX, minZ, maxZ };
-}
-
-function obbWithinMapBounds(
-  x: number,
-  z: number,
-  width: number,
-  depth: number,
-  rotationY: number,
-  margin = 1.5
-): boolean {
-  const corners = getBlockCorners2D({ x, z, width, depth, rotationY });
-  for (const c of corners) {
-    if (
-      c.x < -HALF_MAP + margin ||
-      c.x > HALF_MAP - margin ||
-      c.z < -HALF_MAP + margin ||
-      c.z > HALF_MAP - margin
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**
@@ -287,30 +256,21 @@ function pick<T>(arr: readonly T[], rng: Rng): T {
 }
 
 /**
- * Strict spatial density zoning:
- * - Designates 1-2 contiguous HIGH-density-only downtown core zones (every STREET block inside
- *   the core radius is strictly HIGH — no MEDIUM/LOW mixed in).
- * - Outside the HIGH-only zone(s), STREET blocks form mixed MEDIUM + LOW outer industrial districts.
+ * Neighborhood-driven spatial density zoning:
+ * - CANYON_CORE STREET blocks and COMPOUNDs are strictly HIGH density (skyscrapers).
+ * - SPRAWL_MAZE blocks form dense low/mid-rise micro-block neighborhoods.
+ * - CARGO_FRINGE blocks form mixed industrial MEDIUM/LOW districts.
  */
 function assignBlockDensities(cityBlocks: readonly CityBlock[], rng: Rng): Map<string, DensityTier> {
   const result = new Map<string, DensityTier>();
 
-  // Pick 1 primary downtown HIGH-only core (radius ~145-175m) so there's a crisp high-rise district
-  const coreX = randRange(rng, -135, 135);
-  const coreZ = randRange(rng, -135, 90);
-  const coreRadius = randRange(rng, 145, 175);
-
   for (const cb of cityBlocks) {
-    if (cb.archetype === 'COMPOUND') {
+    if (cb.archetype === 'COMPOUND' || cb.neighborhood === 'CANYON_CORE') {
       result.set(cb.id, 'HIGH');
-      continue;
-    }
-    const distToCore = Math.hypot(cb.centroid.x - coreX, cb.centroid.z - coreZ);
-    if (distToCore <= coreRadius) {
-      result.set(cb.id, 'HIGH');
+    } else if (cb.neighborhood === 'SPRAWL_MAZE') {
+      result.set(cb.id, rng() < 0.42 ? 'MEDIUM' : 'LOW');
     } else {
-      // Outside the HIGH-only district: mix MEDIUM and LOW blocks together
-      result.set(cb.id, rng() < 0.62 ? 'MEDIUM' : 'LOW');
+      result.set(cb.id, rng() < 0.58 ? 'MEDIUM' : 'LOW');
     }
   }
 
@@ -524,93 +484,15 @@ function placeBuildingConnectorCover(
 }
 
 /**
- * Places demo evacuation vehicles & roadblocks along the middle of asphalt streets
- * between city blocks (leaving >= 2.8m passable lanes around all sides).
- */
-function placeRoadwayCover(
-  cityBlocks: readonly CityBlock[],
-  rng: Rng,
-  placed: readonly PlacedEntry[],
-  commitBlock: (block: MapColliderBlock) => void
-): void {
-  const allGates: CompoundGate[] = [];
-  for (const cb of cityBlocks) {
-    if (cb.gates) allGates.push(...cb.gates);
-  }
-
-  const roadCoverCenters: Vec2[] = [];
-  let roadSeq = 1;
-  const maxRoadCovers = 42;
-
-  for (const cb of cityBlocks) {
-    if (roadCoverCenters.length >= maxRoadCovers) break;
-    const poly = cb.polygon;
-    const n = poly.length;
-
-    for (let i = 0; i < n && roadCoverCenters.length < maxRoadCovers; i++) {
-      const a = poly[i];
-      const b = poly[(i + 1) % n];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const edgeLen = Math.hypot(dx, dz);
-      if (edgeLen < 18) continue;
-      if (rng() > 0.38) continue;
-
-      const ux = dx / edgeLen;
-      const uz = dz / edgeLen;
-      let nx = uz;
-      let nz = -ux;
-      const midX = (a.x + b.x) * 0.5;
-      const midZ = (a.z + b.z) * 0.5;
-      if ((midX - cb.centroid.x) * nx + (midZ - cb.centroid.z) * nz < 0) {
-        nx = -nx;
-        nz = -nz;
-      }
-
-      const streetOffset = randRange(rng, 3.6, 4.6);
-      const alongJitter = randRange(rng, -edgeLen * 0.18, edgeLen * 0.18);
-      const wx = round2(midX + ux * alongJitter + nx * streetOffset);
-      const wz = round2(midZ + uz * alongJitter + nz * streetOffset);
-
-      if (roadCoverCenters.some((p) => Math.hypot(p.x - wx, p.z - wz) < 22)) continue;
-      if (cityBlocks.some((other) => pointInPolygon(wx, wz, other.polygon))) continue;
-
-      const tmpl = pick(ROAD_COVER_TEMPLATES, rng);
-      const edgeRotY = Math.atan2(-uz, ux);
-      const yawJitter = randRange(rng, -0.22, 0.22);
-      const isBarricade = tmpl.coverType === 'LOW_COVER';
-      const rotY = round2(edgeRotY + (isBarricade ? Math.PI * 0.5 : 0) + yawJitter);
-
-      if (!obbWithinMapBounds(wx, wz, tmpl.width, tmpl.depth, rotY, 12.0)) continue;
-      if (!isClearOfGates(wx, wz, tmpl.width, tmpl.depth, rotY, allGates, 7.5)) continue;
-
-      const cand: MapColliderBlock = {
-        id: `road_cov_${roadSeq}`,
-        meshId: tmpl.meshId,
-        x: wx,
-        z: wz,
-        width: tmpl.width,
-        depth: tmpl.depth,
-        visualHeight: tmpl.visualHeight,
-        rotationY: rotY,
-        coverType: tmpl.coverType,
-      };
-
-      if (hasOverlap(cand, placed, 2.8, 2.6)) continue;
-
-      commitBlock(cand);
-      roadCoverCenters.push({ x: wx, z: wz });
-      roadSeq++;
-    }
-  }
-}
-
-/**
  * Stage 7B (Phase 4B): Populates organic STREET and L-shaped COMPOUND cityBlocks with
- * tall cyberpunk graybox demo buildings, building-connector cover, and mid-road cover.
+ * neighborhood-aware graybox demo buildings, building-connector cover, and structured road furniture.
  */
 export function populateCityBlocks(
   cityBlocks: readonly CityBlock[],
+  arteries: readonly MapArtery[],
+  boulevards: readonly BoulevardCorridor[],
+  plazas: readonly CivicPlaza[],
+  cityUtilities: readonly CityUtilitySite[],
   _corpTheme: CorpTheme,
   rng: Rng,
   corpRng: Rng,
@@ -653,17 +535,28 @@ export function populateCityBlocks(
       if (lb.maxX - lb.minX < 10 || lb.maxZ - lb.minZ < 10) continue;
       populateCompoundBlock(cb, frame, lb, localRng, placed, commitBlock);
     } else {
-      const insetM = density === 'HIGH' ? 1.0 : density === 'MEDIUM' ? 1.4 : 2.0;
+      const isSprawl = cb.neighborhood === 'SPRAWL_MAZE';
+      const insetM = isSprawl ? 1.25 : density === 'HIGH' ? 1.0 : density === 'MEDIUM' ? 1.4 : 1.8;
       const innerPoly = insetConvexPolygon(cb.polygon, insetM);
       if (innerPoly.length < 3 || !isConvexPolygon(innerPoly)) continue;
       const localPoly = innerPoly.map((p) => toLocal(frame, p.x, p.z));
       const lb = localBoundsOf(localPoly);
-      if (lb.maxX - lb.minX < 8 || lb.maxZ - lb.minZ < 8) continue;
+      const minSpan = isSprawl ? 6.5 : 8.0;
+      if (lb.maxX - lb.minX < minSpan || lb.maxZ - lb.minZ < minSpan) continue;
       populateStreetBlock(cb, density, innerPoly, frame, lb, localRng, placed, commitBlock);
     }
   }
 
-  placeRoadwayCover(cityBlocks, rng, placed, commitBlock);
+  placeStructuredRoadFurniture(
+    cityBlocks,
+    arteries,
+    boulevards,
+    plazas,
+    cityUtilities,
+    rng,
+    placed,
+    commitBlock
+  );
 }
 
 function populateStreetBlock(
@@ -676,11 +569,13 @@ function populateStreetBlock(
   placed: readonly PlacedEntry[],
   commitBlock: (block: MapColliderBlock) => void
 ): void {
-  const alleyGap = density === 'HIGH' ? 2.8 : density === 'MEDIUM' ? 3.2 : 4.2;
-  const maxHeroBuildings = density === 'HIGH' ? 5 : density === 'MEDIUM' ? 4 : 2;
-  const maxFillerGrayboxes = density === 'HIGH' ? 3 : density === 'MEDIUM' ? 2 : 1;
-  const maxFootprintW = density === 'HIGH' ? 42 : density === 'MEDIUM' ? 34 : 24;
-  const maxFootprintD = density === 'HIGH' ? 34 : density === 'MEDIUM' ? 26 : 18;
+  const isSprawl = cb.neighborhood === 'SPRAWL_MAZE';
+  const alleyGap = isSprawl ? 2.8 : density === 'HIGH' ? 2.8 : density === 'MEDIUM' ? 3.2 : 4.0;
+  const maxHeroBuildings = isSprawl ? 3 : density === 'HIGH' ? 5 : density === 'MEDIUM' ? 4 : 2;
+  const maxFillerGrayboxes = isSprawl ? 2 : density === 'HIGH' ? 3 : density === 'MEDIUM' ? 2 : 1;
+  const maxFootprintW = isSprawl ? 22 : density === 'HIGH' ? 42 : density === 'MEDIUM' ? 34 : 26;
+  const maxFootprintD = isSprawl ? 18 : density === 'HIGH' ? 34 : density === 'MEDIUM' ? 26 : 20;
+  const minHeroDim = isSprawl ? 5.0 : 6.5;
 
   const localBuildings: MapColliderBlock[] = [];
   let bldgSeq = 1;
@@ -688,9 +583,9 @@ function populateStreetBlock(
   for (let slot = 0; slot < maxHeroBuildings; slot++) {
     const fit = findBestInscribedBuilding(innerPoly, true, 0, frame, lb, placed, undefined, {
       gridSteps: 9,
-      maxW: slot === 0 ? maxFootprintW : Math.max(16, maxFootprintW * 0.82),
-      maxD: slot === 0 ? maxFootprintD : Math.max(14, maxFootprintD * 0.82),
-      minDim: 6.5,
+      maxW: slot === 0 ? maxFootprintW : Math.max(14, maxFootprintW * 0.82),
+      maxD: slot === 0 ? maxFootprintD : Math.max(12, maxFootprintD * 0.82),
+      minDim: minHeroDim,
       gateClearance: 0,
       wallClearance: alleyGap,
       coverClearance: 1.6,

@@ -11,6 +11,7 @@ export type MapOrientationDeg = 0 | 90 | 180 | 270;
 export const MAP_ORIENTATIONS: readonly MapOrientationDeg[] = [0, 90, 180, 270];
 
 export type BlockArchetype = 'STREET' | 'COMPOUND';
+export type NeighborhoodKind = 'CANYON_CORE' | 'SPRAWL_MAZE' | 'CARGO_FRINGE';
 export type SkeletonStyle = 'CROSS_GRID' | 'DIAGONAL_SLASH' | 'T_JUNCTION';
 export const SKELETON_STYLES: readonly SkeletonStyle[] = [
   'CROSS_GRID',
@@ -147,12 +148,30 @@ export interface CompoundGate {
   normalZ: number;
 }
 
+export interface BoulevardCorridor {
+  id: string;
+  a: Vec2;
+  b: Vec2;
+  width: number;
+}
+
+export type LocalRoadKind = 'COLLECTOR' | 'LOCAL_STREET' | 'PEDESTRIAN_ALLEY';
+
+export interface LocalRoadSegment {
+  id: string;
+  kind: LocalRoadKind;
+  a: Vec2;
+  b: Vec2;
+  width: number;
+}
+
 export interface CityBlock {
   id: string;
   archetype: BlockArchetype;
   polygon: Vec2[];
   centroid: Vec2;
   area: number;
+  neighborhood?: NeighborhoodKind;
   corpTheme?: CorpTheme;
   compoundTier?: CompoundTier;
   gates?: CompoundGate[];
@@ -226,6 +245,8 @@ export interface MapLayoutMetadata {
   bulkheadEdge: CardinalSide | null;
   boundaries: Record<CardinalSide, BoundaryKind>;
   arteries: MapArtery[];
+  boulevards?: BoulevardCorridor[];
+  localRoads?: LocalRoadSegment[];
   crossings: ArteryCrossing[];
   cityBlocks: CityBlock[];
   plazas: CivicPlaza[];

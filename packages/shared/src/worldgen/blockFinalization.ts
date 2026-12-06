@@ -1,4 +1,5 @@
 import {
+  distancePointToSegment,
   getPolygonAABB,
   insetConvexPolygon,
   isConvexPolygon,
@@ -6,28 +7,160 @@ import {
   polygonCentroid,
 } from '../geometry.js';
 import type {
+  BoulevardCorridor,
   CityBlock,
   CivicPlaza,
   CompoundTier,
   CorpTheme,
+  LocalRoadKind,
+  LocalRoadSegment,
   MapArtery,
   MapColliderBlock,
+  NeighborhoodKind,
 } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
 import { buildCompoundPerimeter, tryAnnexAdjacentStreetBlock } from './compounds.js';
 import { populateCivicPlazas, reserveCivicPlazas } from './plazas.js';
 import {
   polygonInradius,
+  randRange,
   round2,
   splitConvexPolygon,
-  subdivideBSP,
+  subdivideCityGrid,
+  type CityGridConfig,
   type Rng,
+  type StreetCutSegment,
   type SuperDraft,
 } from './primitives.js';
+
+const NEIGHBORHOOD_GRID: Record<NeighborhoodKind, Omit<CityGridConfig, 'gridAngle'>> = {
+  // Downtown high-rise core: crisp mid-sized rectangular skyscraper blocks + 5.8m shadowed streets
+  CANYON_CORE: {
+    blockPitchMin: 44,
+    blockPitchMax: 58,
+    streetGap: 5.8,
+    minArea: 850,
+    minInradius: 8.5,
+    tJunctionOffsetChance: 0.0,
+  },
+  // Dense low-rise sprawl: smaller rectangular micro-blocks + 4.8m alleys with occasional 90-deg T-offsets
+  SPRAWL_MAZE: {
+    blockPitchMin: 28,
+    blockPitchMax: 38,
+    streetGap: 4.8,
+    minArea: 560,
+    minInradius: 7.6,
+    tJunctionOffsetChance: 0.35,
+  },
+  // Industrial logistics fringe: larger blocks + 8.0m collector truck lanes
+  CARGO_FRINGE: {
+    blockPitchMin: 52,
+    blockPitchMax: 68,
+    streetGap: 8.0,
+    minArea: 1050,
+    minInradius: 10.0,
+    tJunctionOffsetChance: 0.0,
+  },
+};
+
+function assignSectorNeighborhoods(
+  streetParents: readonly SuperDraft[],
+  arteries: readonly MapArtery[],
+  rng: Rng
+): Map<number, NeighborhoodKind> {
+  const result = new Map<number, NeighborhoodKind>();
+  if (streetParents.length === 0) return result;
+
+  const coreX = randRange(rng, -110, 110);
+  const coreZ = randRange(rng, -110, 75);
+  const coreRadius = randRange(rng, 145, 175);
+  const rail = arteries.find((a) => a.kind === 'FREIGHT_RAIL') ?? null;
+
+  const distToRail = (p: Vec2): number => {
+    if (!rail || rail.points.length < 2) return Infinity;
+    let best = Infinity;
+    for (let i = 0; i < rail.points.length - 1; i++) {
+      const d = distancePointToSegment(
+        p.x,
+        p.z,
+        rail.points[i].x,
+        rail.points[i].z,
+        rail.points[i + 1].x,
+        rail.points[i + 1].z
+      );
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  let canyonCount = 0;
+  let sprawlCount = 0;
+  let cargoCount = 0;
+
+  for (const parent of streetParents) {
+    const distCore = Math.hypot(parent.centroid.x - coreX, parent.centroid.z - coreZ);
+    if (distCore <= coreRadius) {
+      result.set(parent.idx, 'CANYON_CORE');
+      canyonCount++;
+    } else if (distToRail(parent.centroid) < 95) {
+      result.set(parent.idx, 'CARGO_FRINGE');
+      cargoCount++;
+    } else {
+      const kind: NeighborhoodKind = rng() < 0.58 ? 'SPRAWL_MAZE' : 'CARGO_FRINGE';
+      result.set(parent.idx, kind);
+      if (kind === 'SPRAWL_MAZE') sprawlCount++;
+      else cargoCount++;
+    }
+  }
+
+  // Guarantee at least 1 CANYON_CORE and 1 SPRAWL_MAZE when enough sectors exist
+  if (canyonCount === 0) {
+    const nearestCore = [...streetParents].sort(
+      (a, b) =>
+        Math.hypot(a.centroid.x - coreX, a.centroid.z - coreZ) -
+        Math.hypot(b.centroid.x - coreX, b.centroid.z - coreZ)
+    )[0];
+    result.set(nearestCore.idx, 'CANYON_CORE');
+    canyonCount++;
+  }
+  if (sprawlCount === 0 && streetParents.length >= 2) {
+    const outerCand = [...streetParents]
+      .filter((p) => result.get(p.idx) !== 'CANYON_CORE')
+      .sort((a, b) => b.centroid.z - a.centroid.z)[0];
+    if (outerCand) {
+      result.set(outerCand.idx, 'SPRAWL_MAZE');
+      sprawlCount++;
+    }
+  }
+  if (cargoCount === 0 && streetParents.length >= 3) {
+    const fringeCand = [...streetParents]
+      .filter((p) => result.get(p.idx) !== 'CANYON_CORE')
+      .sort((a, b) => distToRail(a.centroid) - distToRail(b.centroid))[0];
+    if (fringeCand) {
+      result.set(fringeCand.idx, 'CARGO_FRINGE');
+    }
+  }
+
+  return result;
+}
 
 export interface FinalizeBlocksResult {
   cityBlocks: CityBlock[];
   plazas: CivicPlaza[];
+  localRoads: LocalRoadSegment[];
+}
+
+function pointInPolygon2D(px: number, pz: number, poly: readonly Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const zi = poly[i].z;
+    const xj = poly[j].x;
+    const zj = poly[j].z;
+    const intersect = zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
 }
 
 /**
@@ -40,6 +173,8 @@ export function finalizeCityBlocks(
   selectedCompounds: SuperDraft[],
   corpTheme: CorpTheme,
   arteries: readonly MapArtery[],
+  boulevards: readonly BoulevardCorridor[],
+  collectorCuts: readonly StreetCutSegment[],
   focalPoints: readonly Vec2[],
   rng: Rng,
   corpRng: Rng,
@@ -89,7 +224,7 @@ export function finalizeCityBlocks(
         .filter((d) => d !== selectedCompounds[i] && !selectedCompounds.includes(d))
         .map((d) => d.poly);
       const allOthers = [...candidates, ...otherPolys];
-      const merge = tryAnnexAdjacentStreetBlock(compPolys[i], candidates, allOthers, arteries);
+      const merge = tryAnnexAdjacentStreetBlock(compPolys[i], candidates, allOthers, arteries, boulevards);
       if (merge) {
         const area = polygonArea(merge.mergedPoly);
         if (area >= 22000 && (!bestMerge || area > bestMerge.area)) {
@@ -110,7 +245,7 @@ export function finalizeCityBlocks(
         .filter((d) => d !== comp && !mergeableParents.includes(d))
         .map((d) => d.poly);
       const allOthers = [...parentPolys, ...otherNonMergeablePolys];
-      const merge = tryAnnexAdjacentStreetBlock(compPolys[idx], parentPolys, allOthers, arteries);
+      const merge = tryAnnexAdjacentStreetBlock(compPolys[idx], parentPolys, allOthers, arteries, boulevards);
       if (merge) {
         const area = polygonArea(merge.mergedPoly);
         if (area >= 22000 && (!bestMerge || area > bestMerge.area)) {
@@ -135,39 +270,83 @@ export function finalizeCityBlocks(
     }
   }
 
-  // 1. Subdivide remaining STREET_PARENT drafts so standard mega-compounds can annex adjacent street blocks
-  const streetPolys: Vec2[][] = [];
-  for (const parent of superDrafts) {
-    if (parent.role !== 'STREET_PARENT') continue;
-    const finePolys: Vec2[][] = [];
-    subdivideBSP(
-      parent.poly,
-      rng,
-      0,
-      {
-        minArea: 750,
-        minInradius: 8.5,
-        maxTargetAreaMin: 2800,
-        maxTargetAreaMax: 4400,
-        maxTargetSpanMin: 68,
-        maxTargetSpanMax: 88,
-        minSplitExtent: 48,
-        gapMin: 6.5,
-        gapMax: 8.0,
-        maxDepth: 4,
-      },
-      finePolys
-    );
+  // 1. Subdivide remaining STREET_PARENT drafts using continuous orthogonal city-grid slicing
+  const streetParents = superDrafts.filter((p) => p.role === 'STREET_PARENT');
+  const sectorNeighborhoods = assignSectorNeighborhoods(streetParents, arteries, rng);
 
+  // Align grid to cardinal axes (0 rad) — clean real-world city blocks even when a diagonal artery slices across
+  const highways = arteries.filter((a) => a.kind === 'HIGHWAY');
+  const pointNearHighway = (px: number, pz: number, extraPad: number): boolean => {
+    for (const hwy of highways) {
+      const thresh = hwy.width * 0.5 + extraPad;
+      for (let i = 0; i < hwy.points.length - 1; i++) {
+        if (
+          distancePointToSegment(
+            px,
+            pz,
+            hwy.points[i].x,
+            hwy.points[i].z,
+            hwy.points[i + 1].x,
+            hwy.points[i + 1].z
+          ) < thresh
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const polyTouchesHighway = (poly: readonly Vec2[]): boolean => {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      if (pointNearHighway(a.x, a.z, 10.0)) return true;
+      if (pointNearHighway((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, 10.0)) return true;
+    }
+    return false;
+  };
+
+  const streetPolys: Vec2[][] = [];
+  const streetNeighborhoods: NeighborhoodKind[] = [];
+  const rawLocalRoads: Array<{ kind: LocalRoadKind; a: Vec2; b: Vec2; width: number }> = [];
+  for (const cut of collectorCuts) {
+    rawLocalRoads.push({ kind: 'COLLECTOR', a: cut.a, b: cut.b, width: cut.width });
+  }
+  for (const parent of streetParents) {
+    const neighborhood = sectorNeighborhoods.get(parent.idx) ?? 'CARGO_FRINGE';
+    const gridCfg: CityGridConfig = {
+      ...NEIGHBORHOOD_GRID[neighborhood],
+      gridAngle: 0,
+      // Slice E-W first and keep Highway-frontage strips unbroken so Local Streets & Pedestrian Alleys
+      // never poke directly onto a Highway (only Boulevards & Collectors connect to the Highway).
+      sliceVFirst: true,
+      keepStripUnbroken: polyTouchesHighway,
+    };
+    const finePolys: Vec2[][] = [];
+    const gridCuts: StreetCutSegment[] = [];
+    subdivideCityGrid(parent.poly, rng, gridCfg, finePolys, gridCuts);
+    const roadKind: LocalRoadKind =
+      neighborhood === 'SPRAWL_MAZE' ? 'PEDESTRIAN_ALLEY' : 'LOCAL_STREET';
+    for (const cut of gridCuts) {
+      // Never emit a Local Street or Pedestrian Alley that touches a Highway (e.g. on diagonal slashes)
+      if (pointNearHighway(cut.a.x, cut.a.z, 10.5) || pointNearHighway(cut.b.x, cut.b.z, 10.5)) {
+        continue;
+      }
+      rawLocalRoads.push({ kind: roadKind, a: cut.a, b: cut.b, width: cut.width });
+    }
+
+    const minFinalArea = neighborhood === 'SPRAWL_MAZE' ? 540 : 650;
+    const minFinalInradius = neighborhood === 'SPRAWL_MAZE' ? 7.8 : 8.2;
     for (const poly of finePolys) {
-      const inset = insetConvexPolygon(poly, 0.6);
+      const inset = insetConvexPolygon(poly, 0.55);
       if (
         inset.length >= 3 &&
         isConvexPolygon(inset) &&
-        polygonArea(inset) >= 650 &&
-        polygonInradius(inset) >= 8.0
+        polygonArea(inset) >= minFinalArea &&
+        polygonInradius(inset) >= minFinalInradius
       ) {
         streetPolys.push(inset.map((p) => ({ x: round2(p.x), z: round2(p.z) })));
+        streetNeighborhoods.push(neighborhood);
       }
     }
   }
@@ -210,6 +389,7 @@ export function finalizeCityBlocks(
           if (insetA.length >= 3 && insetB.length >= 3 && isConvexPolygon(insetB)) {
             compPoly = insetA;
             streetPolys.push(insetB.map((p) => ({ x: round2(p.x), z: round2(p.z) })));
+            streetNeighborhoods.push('CARGO_FRINGE');
           }
         }
       }
@@ -224,10 +404,11 @@ export function finalizeCityBlocks(
             .filter((_, k) => k > idx && !absorbedCompoundIndices.has(k))
             .map((c) => c.poly),
         ];
-        const annex = tryAnnexAdjacentStreetBlock(compPoly, streetPolys, allOthers, arteries);
+        const annex = tryAnnexAdjacentStreetBlock(compPoly, streetPolys, allOthers, arteries, boulevards);
         if (annex) {
           compPoly = annex.mergedPoly;
           streetPolys.splice(annex.annexedIndex, 1);
+          streetNeighborhoods.splice(annex.annexedIndex, 1);
         }
       }
     } else {
@@ -241,10 +422,11 @@ export function finalizeCityBlocks(
             .filter((_, k) => k > idx && !absorbedCompoundIndices.has(k))
             .map((c) => c.poly),
         ];
-        const annex = tryAnnexAdjacentStreetBlock(compPoly, streetPolys, allOthers, arteries);
+        const annex = tryAnnexAdjacentStreetBlock(compPoly, streetPolys, allOthers, arteries, boulevards);
         if (annex) {
           compPoly = annex.mergedPoly;
           streetPolys.splice(annex.annexedIndex, 1);
+          streetNeighborhoods.splice(annex.annexedIndex, 1);
         }
       }
     }
@@ -273,6 +455,8 @@ export function finalizeCityBlocks(
   });
 
   // 3. Reserve 1-2 Open Civic Plazas from remaining street blocks & populate lightly with gray-box cover
+  const polyNeighborhoodMap = new Map<Vec2[], NeighborhoodKind>();
+  streetPolys.forEach((poly, i) => polyNeighborhoodMap.set(poly, streetNeighborhoods[i] ?? 'CARGO_FRINGE'));
   const plazas = reserveCivicPlazas(streetPolys, focalPoints, rng);
   populateCivicPlazas(plazas, rng, blocks);
 
@@ -285,8 +469,62 @@ export function finalizeCityBlocks(
       polygon: rounded,
       centroid: { x: round2(c.x), z: round2(c.z) },
       area: round2(polygonArea(rounded)),
+      neighborhood: polyNeighborhoodMap.get(rounded) ?? 'CARGO_FRINGE',
     });
   }
 
-  return { cityBlocks, plazas };
+  // 5. Filter & emit recorded local road network:
+  // - Drop any cut swallowed by a merged compound or plaza
+  // - Drop phantom grid cuts where neighboring wedge blocks were discarded as too small
+  const distPointToPolyEdges = (px: number, pz: number, poly: readonly Vec2[]): number => {
+    if (pointInPolygon2D(px, pz, poly)) return 0;
+    let best = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const d = distancePointToSegment(px, pz, a.x, a.z, b.x, b.z);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const localRoads: LocalRoadSegment[] = [];
+  let roadSeq = 1;
+  for (const seg of rawLocalRoads) {
+    const dx = seg.b.x - seg.a.x;
+    const dz = seg.b.z - seg.a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 6.0) continue;
+    const mx = (seg.a.x + seg.b.x) * 0.5;
+    const mz = (seg.a.z + seg.b.z) * 0.5;
+    const insideCompound = finalizedCompoundPolys.some((poly) => pointInPolygon2D(mx, mz, poly));
+    if (insideCompound) continue;
+    const insidePlaza = plazas.some((pl) => pointInPolygon2D(mx, mz, pl.polygon));
+    if (insidePlaza) continue;
+
+    // For fine grid cuts (LOCAL_STREET / PEDESTRIAN_ALLEY), require surviving blocks on BOTH sides
+    // so discarded triangular corner wedges never leave phantom roads across empty ground.
+    if (seg.kind !== 'COLLECTOR') {
+      const nx = -dz / len;
+      const nz = dx / len;
+      const probeDist = seg.width * 0.5 + 3.5;
+      const posX = mx + nx * probeDist;
+      const posZ = mz + nz * probeDist;
+      const negX = mx - nx * probeDist;
+      const negZ = mz - nz * probeDist;
+      const hasPosBlock = streetPolys.some((poly) => distPointToPolyEdges(posX, posZ, poly) < 4.0);
+      const hasNegBlock = streetPolys.some((poly) => distPointToPolyEdges(negX, negZ, poly) < 4.0);
+      if (!hasPosBlock || !hasNegBlock) continue;
+    }
+
+    localRoads.push({
+      id: `rd_${String(roadSeq++).padStart(3, '0')}`,
+      kind: seg.kind,
+      a: seg.a,
+      b: seg.b,
+      width: seg.width,
+    });
+  }
+
+  return { cityBlocks, plazas, localRoads };
 }

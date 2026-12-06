@@ -9,6 +9,7 @@ import {
   polygonCentroid,
 } from '../geometry.js';
 import type {
+  BoulevardCorridor,
   CompoundGate,
   CorpTheme,
   MapArtery,
@@ -189,7 +190,8 @@ export function tryAnnexAdjacentStreetBlock(
   compPolyRaw: Vec2[],
   streetPolys: Vec2[][],
   otherPolys: readonly Vec2[][],
-  arteries: readonly MapArtery[]
+  arteries: readonly MapArtery[],
+  boulevards: readonly BoulevardCorridor[] = []
 ): { mergedPoly: Vec2[]; annexedIndex: number } | null {
   const compPoly = ensurePositiveWinding(compPolyRaw);
   const nC = compPoly.length;
@@ -241,10 +243,10 @@ export function tryAnnexAdjacentStreetBlock(
         const overlapLen = (t1 - t0) * lenC;
         if (overlapLen < 16 || overlapLen < lenS * 0.65) continue;
 
-        // Must not cross any major HIGHWAY or FREIGHT_RAIL artery
+        // Must not cross any major HIGHWAY, FREIGHT_RAIL, or BOULEVARD corridor
         const bridgeMidX = (cA.x + uxC * lenC * (t0 + t1) * 0.5 + (sA.x + sB.x) * 0.5) * 0.5;
         const bridgeMidZ = (cA.z + uzC * lenC * (t0 + t1) * 0.5 + (sA.z + sB.z) * 0.5) * 0.5;
-        let crossesArtery = false;
+        let crossesMajorRoad = false;
         for (const art of arteries) {
           for (let k = 0; k < art.points.length - 1; k++) {
             const d = distancePointToSegment(
@@ -256,13 +258,29 @@ export function tryAnnexAdjacentStreetBlock(
               art.points[k + 1].z
             );
             if (d < art.width * 0.5 + 4.0) {
-              crossesArtery = true;
+              crossesMajorRoad = true;
               break;
             }
           }
-          if (crossesArtery) break;
+          if (crossesMajorRoad) break;
         }
-        if (crossesArtery) continue;
+        if (!crossesMajorRoad) {
+          for (const blvd of boulevards) {
+            const d = distancePointToSegment(
+              bridgeMidX,
+              bridgeMidZ,
+              blvd.a.x,
+              blvd.a.z,
+              blvd.b.x,
+              blvd.b.z
+            );
+            if (d < blvd.width * 0.5 + 4.0) {
+              crossesMajorRoad = true;
+              break;
+            }
+          }
+        }
+        if (crossesMajorRoad) continue;
 
         // Build clean CCW spliced L-shaped union polygon:
         // Walk compPoly up to cA -> b0 -> sB -> around outside of streetPoly -> sA -> b1 -> cB ...
@@ -366,6 +384,7 @@ export function buildCompoundPerimeter(
     outNx: number;
     outNz: number;
     score: number;
+    facesRail: boolean;
   }
 
   const edges: EdgeInfo[] = [];
@@ -383,6 +402,7 @@ export function buildCompoundPerimeter(
     const probeZ = mid.z + outNz * 11;
 
     let score = len;
+    let facesRail = false;
     if (probeZ < -238 || probeZ > 240 || Math.abs(probeX) > 248) {
       score -= 120;
     }
@@ -396,14 +416,19 @@ export function buildCompoundPerimeter(
           art.points[k + 1].x,
           art.points[k + 1].z
         );
-        if (d < art.width * 0.5 + 8) score -= 50;
+        if (art.kind === 'FREIGHT_RAIL' && d < art.width * 0.5 + 14) {
+          facesRail = true;
+          score -= 500;
+        } else if (d < art.width * 0.5 + 8) {
+          score -= 50;
+        }
       }
     }
-    edges.push({ idx: i, a, b, len, mid, outNx, outNz, score });
+    edges.push({ idx: i, a, b, len, mid, outNx, outNz, score, facesRail });
   }
 
   const desiredGates = 3 + Math.floor(rng() * 3); // Randomly 3-5 entrances per mega-compound
-  const gateCandidates = edges.filter((e) => e.len >= 16).sort((a, b) => b.score - a.score);
+  const gateCandidates = edges.filter((e) => e.len >= 16 && !e.facesRail).sort((a, b) => b.score - a.score);
   const gateEdgeSet = new Set<number>();
   const gates: CompoundGate[] = [];
 

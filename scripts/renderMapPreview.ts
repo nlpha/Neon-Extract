@@ -126,6 +126,47 @@ function renderMapToSvg(
   parts.push(`<g clip-path="url(#mapClip)">`);
 
   if (layout) {
+    // 0a. Local Road Network (Collectors, Local Car Streets & Sprawl Pedestrian Alleys)
+    for (const road of layout.localRoads ?? []) {
+      const x1 = tx(road.a.x).toFixed(1);
+      const y1 = ty(road.a.z).toFixed(1);
+      const x2 = tx(road.b.x).toFixed(1);
+      const y2 = ty(road.b.z).toFixed(1);
+      if (road.kind === 'COLLECTOR') {
+        parts.push(
+          `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1c2635" stroke-width="${((road.width + 2.4) * scale).toFixed(1)}" stroke-linecap="butt" />`
+        );
+        parts.push(
+          `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#94a3b8" stroke-opacity="0.28" stroke-width="0.9" stroke-dasharray="5,6" />`
+        );
+      } else if (road.kind === 'LOCAL_STREET') {
+        parts.push(
+          `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#16202d" stroke-width="${((road.width + 1.2) * scale).toFixed(1)}" stroke-linecap="butt" />`
+        );
+      } else {
+        parts.push(
+          `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#64748b" stroke-opacity="0.4" stroke-width="${((road.width + 1.0) * scale).toFixed(1)}" stroke-linecap="butt" />`
+        );
+      }
+    }
+
+    // 0b. Wide City Boulevards (18-21m secondary avenues)
+    for (const blvd of layout.boulevards ?? []) {
+      const x1 = tx(blvd.a.x).toFixed(1);
+      const y1 = ty(blvd.a.z).toFixed(1);
+      const x2 = tx(blvd.b.x).toFixed(1);
+      const y2 = ty(blvd.b.z).toFixed(1);
+      parts.push(
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#334155" stroke-width="${(blvd.width * scale + 1.8).toFixed(1)}" />`
+      );
+      parts.push(
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#141c28" stroke-width="${(blvd.width * scale).toFixed(1)}" />`
+      );
+      parts.push(
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1.1" stroke-dasharray="8,8" />`
+      );
+    }
+
     // 1. Open At-Grade Highway & Freight Rail Arteries
     for (const art of layout.arteries) {
       const pts = art.points.map((p) => `${tx(p.x).toFixed(1)},${ty(p.z).toFixed(1)}`).join(' ');
@@ -274,8 +315,26 @@ function renderMapToSvg(
       const isSuperMega = cb.compoundTier === 'SUPER_MEGA';
       const isRareAegisMega = layout.corpTheme === 'AEGIS' && cb.compoundTier === 'MEGA';
       const isRare = isSuperMega || isRareAegisMega;
-      const strokeCol = isRare ? '#f472b6' : isComp ? corpStyle.stroke : '#64748b';
-      const fillCol = isRare ? '#3b0764' : isComp ? corpStyle.fill : '#1e293b';
+      const neighborhoodFill =
+        cb.neighborhood === 'CANYON_CORE'
+          ? '#1a273b'
+          : cb.neighborhood === 'SPRAWL_MAZE'
+            ? '#242230'
+            : '#1e293b';
+      const neighborhoodStroke =
+        cb.neighborhood === 'CANYON_CORE'
+          ? '#60a5fa'
+          : cb.neighborhood === 'SPRAWL_MAZE'
+            ? '#a78bfa'
+            : '#64748b';
+      const strokeCol = isRare ? '#f472b6' : isComp ? corpStyle.stroke : neighborhoodStroke;
+      const fillCol = isRare ? '#3b0764' : isComp ? corpStyle.fill : neighborhoodFill;
+      const streetTag =
+        cb.neighborhood === 'CANYON_CORE'
+          ? 'CORE'
+          : cb.neighborhood === 'SPRAWL_MAZE'
+            ? 'SPRAWL'
+            : 'CARGO';
       const compLabel = isSuperMega
         ? `${corpStyle.label} MEGA-MEGA`
         : isRareAegisMega
@@ -287,7 +346,7 @@ function renderMapToSvg(
         `<polygon points="${pts}" fill="${fillCol}" fill-opacity="${isComp ? '0.82' : '0.72'}" stroke="${strokeCol}" stroke-width="${isRare ? '3.4' : isComp ? '2.2' : '1.1'}" />`
       );
       parts.push(
-        `<text x="${tx(cb.centroid.x).toFixed(1)}" y="${(ty(cb.centroid.z) + 3).toFixed(1)}" fill="${strokeCol}" font-family="Consolas,monospace" font-size="${isRare ? 12 : isComp ? 11 : 8.5}" font-weight="${isComp ? 'bold' : 'normal'}" text-anchor="middle">${esc(isComp ? compLabel : 'STREET')}</text>`
+        `<text x="${tx(cb.centroid.x).toFixed(1)}" y="${(ty(cb.centroid.z) + 3).toFixed(1)}" fill="${strokeCol}" font-family="Consolas,monospace" font-size="${isRare ? 12 : isComp ? 11 : 8.5}" font-weight="${isComp ? 'bold' : 'normal'}" text-anchor="middle">${esc(isComp ? compLabel : streetTag)}</text>`
       );
     }
 

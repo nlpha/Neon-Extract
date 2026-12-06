@@ -153,13 +153,42 @@
 .dev-hud-minimap {
   position: static !important;
   inset: auto !important;
-  width: 224px !important;
-  height: 224px !important;
+  width: 260px !important;
+  height: 260px !important;
   display: block;
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  border: 1px solid rgba(56, 189, 248, 0.45);
   border-radius: 3px;
-  background: #0a0f17;
+  background: #090d15;
   cursor: crosshair;
+  transition: width 0.14s ease, height 0.14s ease;
+}
+
+.dev-hud-minimap.expanded {
+  width: 420px !important;
+  height: 420px !important;
+}
+
+.dev-hud-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 6px;
+  font-size: 9px;
+  color: #94a3b8;
+  letter-spacing: 0.3px;
+}
+
+.dev-hud-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dev-hud-legend i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
 }
 
 .dev-hud-minimap-note {

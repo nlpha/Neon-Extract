@@ -4,7 +4,7 @@ import {
   polygonArea,
   polygonCentroid,
 } from '../geometry.js';
-import type { MapArtery, SkeletonStyle } from '../mapSchema.js';
+import type { BoulevardCorridor, MapArtery, SkeletonStyle } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
 import type { TStemSpec } from './arteries.js';
 import {
@@ -15,14 +15,9 @@ import {
   splitConvexPolygon,
   subdivideBSP,
   type Rng,
+  type StreetCutSegment,
   type SuperDraft,
 } from './primitives.js';
-
-export interface AvenueCorridor {
-  a: Vec2;
-  b: Vec2;
-  width: number;
-}
 
 export interface OrganicCarvingInput {
   skeletonStyle: SkeletonStyle;
@@ -41,7 +36,8 @@ export interface OrganicCarvingInput {
 
 export interface OrganicCarvingResult {
   superDrafts: SuperDraft[];
-  avenueCorridors: AvenueCorridor[];
+  boulevards: BoulevardCorridor[];
+  collectorCuts: StreetCutSegment[];
 }
 
 /** Clips an infinite line (origin, dir) to the playable rectangle bounds for corridor metadata. */
@@ -112,34 +108,47 @@ export function carveOrganicSuperDrafts(
     { x: minX, z: maxZ },
   ];
 
-  const avenueCorridors: AvenueCorridor[] = [];
-  const recordCorridor = (origin: Vec2, nx: number, nz: number, width: number): void => {
+  const boulevards: BoulevardCorridor[] = [];
+  const recordBoulevard = (
+    origin: Vec2,
+    nx: number,
+    nz: number,
+    width: number,
+    clipMinZ = minZ + 4,
+    clipMaxZ = maxZ - 4
+  ): void => {
     // Direction along the cut is perpendicular to normal (nx, nz)
-    const clipped = clipLineToBox(origin, -nz, nx, minX + 4, maxX - 4, minZ + 4, maxZ - 4);
+    const clipped = clipLineToBox(origin, -nz, nx, minX + 4, maxX - 4, clipMinZ, clipMaxZ);
     if (clipped) {
-      avenueCorridors.push({ a: clipped.a, b: clipped.b, width });
+      boulevards.push({
+        id: `blvd_${boulevards.length + 1}`,
+        a: clipped.a,
+        b: clipped.b,
+        width: round2(width),
+      });
     }
   };
 
   let macroSectors: Vec2[][] = [];
-  const hwyRoadGap = highway.width + 12.0;
+  // Proven clearance around Highway bends & evac checkpoints (paved shoulder apron fills the edge visually)
+  const hwyRoadGap = highway.width + 10.0;
 
   if (skeletonStyle === 'CROSS_GRID' || skeletonStyle === 'DIAGONAL_SLASH') {
-    const gap1 = round2(randRange(rng, 15.0, 18.0));
-    const gap2 = round2(randRange(rng, 15.0, 18.0));
+    const gap1 = round2(randRange(rng, 18.0, 21.0));
+    const gap2 = round2(randRange(rng, 18.0, 21.0));
 
     let tilt1: number;
     let tilt2: number;
     if (skeletonStyle === 'DIAGONAL_SLASH') {
-      // Counter-angled avenues perpendicular-ish to the steep diagonal highway slash
+      // Clean perpendicular boulevards to the diagonal highway slash (no messy skew)
       const hwyGoingSE = hwyPoints[0].z < hwyPoints[hwyPoints.length - 1].z;
       const baseTilt = hwyGoingSE ? 0.42 : -0.42;
-      tilt1 = baseTilt + randRange(rng, -0.10, 0.10);
-      tilt2 = baseTilt + randRange(rng, -0.10, 0.10);
+      tilt1 = baseTilt;
+      tilt2 = baseTilt;
     } else {
-      // CROSS_GRID: classic H-grid with gentle primary avenue variation
-      tilt1 = randRange(rng, -0.14, 0.14);
-      tilt2 = randRange(rng, -0.14, 0.14);
+      // CROSS_GRID: crisp orthogonal N-S boulevards matching a real city street grid
+      tilt1 = 0;
+      tilt2 = 0;
     }
 
     const n1x = Math.cos(tilt1);
@@ -147,8 +156,8 @@ export function carveOrganicSuperDrafts(
     const n2x = Math.cos(tilt2);
     const n2z = Math.sin(tilt2);
 
-    recordCorridor({ x: x1, z: z1 }, n1x, n1z, gap1);
-    recordCorridor({ x: x2, z: z2 }, n2x, n2z, gap2);
+    recordBoulevard({ x: x1, z: z1 }, n1x, n1z, gap1);
+    recordBoulevard({ x: x2, z: z2 }, n2x, n2z, gap2);
 
     const [midEast, westStrip] = splitConvexPolygon(playableRect, { x: x1, z: z1 }, n1x, n1z, gap1);
     const [eastStrip, midStrip] = splitConvexPolygon(midEast, { x: x2, z: z2 }, n2x, n2z, gap2);
@@ -204,28 +213,43 @@ export function carveOrganicSuperDrafts(
       macroSectors.push(stemHalf);
     }
 
-    // Split topHalf with 2 offset primary avenues (not aligned with T-stem hub)
+    // Split topHalf with 2 crisp orthogonal boulevards (kept >= 55m clear of any crossing Freight Rail)
     if (topHalf.length >= 3) {
       const hubX = hubPoint?.x ?? 0;
-      const cutLeftX = clamp(hubX - randRange(rng, 78, 108), -155, -55);
-      const cutRightX = clamp(hubX + randRange(rng, 78, 108), 55, 155);
-      const tL = randRange(rng, -0.18, 0.18);
-      const tR = randRange(rng, -0.18, 0.18);
-      const gapL = round2(randRange(rng, 15.0, 18.0));
-      const gapR = round2(randRange(rng, 15.0, 18.0));
+      const hubZ = hubPoint?.z ?? 0;
+      let cutLeftX = clamp(hubX - randRange(rng, 82, 110), -165, -55);
+      let cutRightX = clamp(hubX + randRange(rng, 82, 110), 55, 165);
+
+      // Avoid 3-way boulevard+rail+highway collisions on T_JUNCTION
+      if (rail && railCrossesHighway && rail.points.length >= 2) {
+        const railMidX = (rail.points[0].x + rail.points[1].x) * 0.5;
+        if (Math.abs(cutLeftX - railMidX) < 55) {
+          cutLeftX = clamp(railMidX < -100 ? railMidX + 64 : railMidX - 64, -175, -45);
+        }
+        if (Math.abs(cutRightX - railMidX) < 55) {
+          cutRightX = clamp(railMidX > 100 ? railMidX - 64 : railMidX + 64, 45, 175);
+        }
+      }
+
+      const gapL = round2(randRange(rng, 18.0, 21.0));
+      const gapR = round2(randRange(rng, 18.0, 21.0));
+      const topMinZ = stemSide === 'S' ? minZ + 4 : Math.max(minZ + 4, hubZ);
+      const topMaxZ = stemSide === 'S' ? Math.min(maxZ - 4, hubZ) : maxZ - 4;
+      recordBoulevard({ x: cutLeftX, z: 0 }, 1, 0, gapL, topMinZ, topMaxZ);
+      recordBoulevard({ x: cutRightX, z: 0 }, 1, 0, gapR, topMinZ, topMaxZ);
 
       const [midRight, leftSec] = splitConvexPolygon(
         topHalf,
         { x: cutLeftX, z: 0 },
-        Math.cos(tL),
-        Math.sin(tL),
+        1,
+        0,
         gapL
       );
       const [rightSec, midSec] = splitConvexPolygon(
         midRight,
         { x: cutRightX, z: 0 },
-        Math.cos(tR),
-        Math.sin(tR),
+        1,
+        0,
         gapR
       );
       if (leftSec.length >= 3) macroSectors.push(leftSec);
@@ -234,7 +258,7 @@ export function carveOrganicSuperDrafts(
     }
   }
 
-  // Split macro-sectors along full-span FREIGHT_RAIL with tight curb gap so sidewalks hug tracks cleanly
+  // Split macro-sectors along full-span FREIGHT_RAIL with generous buffer for corridor walls & maintenance strip
   if (rail) {
     const a = rail.points[0];
     const b = rail.points[1];
@@ -242,7 +266,7 @@ export function carveOrganicSuperDrafts(
     if (len > 1e-4) {
       const nx = -(b.z - a.z) / len;
       const nz = (b.x - a.x) / len;
-      const railRoadGap = rail.width + 3.5;
+      const railRoadGap = rail.width + 9.0;
       const splitSectors: Vec2[][] = [];
       for (const sec of macroSectors) {
         const [sideA, sideB] = splitConvexPolygon(sec, a, nx, nz, railRoadGap);
@@ -254,6 +278,7 @@ export function carveOrganicSuperDrafts(
   }
 
   const taggedBlocks: Array<{ poly: Vec2[]; sectorId: number }> = [];
+  const collectorCuts: StreetCutSegment[] = [];
   macroSectors.forEach((sec, sectorId) => {
     const secBlocks: Vec2[][] = [];
     subdivideBSP(
@@ -268,11 +293,13 @@ export function carveOrganicSuperDrafts(
         maxTargetSpanMin: 135,
         maxTargetSpanMax: 190,
         minSplitExtent: 115,
-        gapMin: 15.0,
-        gapMax: 18.0,
+        gapMin: 9.5,
+        gapMax: 11.5,
         maxDepth: 3,
+        angleJitter: 0,
       },
-      secBlocks
+      secBlocks,
+      collectorCuts
     );
     for (const poly of secBlocks) {
       taggedBlocks.push({ poly, sectorId });
@@ -330,5 +357,5 @@ export function carveOrganicSuperDrafts(
     })
     .filter((d): d is SuperDraft => d !== null);
 
-  return { superDrafts, avenueCorridors };
+  return { superDrafts, boulevards, collectorCuts };
 }
