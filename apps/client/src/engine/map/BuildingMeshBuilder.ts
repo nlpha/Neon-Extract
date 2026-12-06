@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import {
   getBlockAABB,
   type AABB2D,
+  type CorpTheme,
   type MapColliderBlock,
   type MapDefinition,
 } from '@neon-extract/shared';
@@ -38,11 +39,45 @@ import {
   POOL_ROOF,
   POOL_RUST_ALLOY,
   POOL_STENCIL,
-  SIDEWALK_HEIGHT_M,
   type MapResourceTracker,
   type PartSpec,
 } from './MeshGeometryUtils.js';
 import type { OcclusionCutawaySystem } from './OcclusionCutawaySystem.js';
+import {
+  CORP_HQ_ARCHETYPES,
+  INDUSTRIAL_ARCHETYPES,
+  POOL_ACCENT_AEGIS,
+  POOL_ACCENT_VANGUARD,
+  POOL_AEGIS_CONCRETE,
+  POOL_BOARD_CONCRETE,
+  POOL_BULKHEAD_ARMOR,
+  POOL_CORRUGATED,
+  POOL_HAZARD_CHEVRON,
+  POOL_KUROGANE_STEEL,
+  POOL_PRECAST_STAINED,
+  POOL_VANGUARD_ARMOR,
+  POOL_WINDOW_BAND,
+  SKYSCRAPER_ARCHETYPES,
+  getCorpAccentPoolForTheme,
+  getCorpPrimaryPoolForTheme,
+  getExtendedPoolMetersPerTile,
+  isOpaqueBoxShadowPool,
+  isShadedConcretePool,
+  type BuildingPartBuilder,
+  type CorpHqArchetype,
+  type IndustrialArchetype,
+  type Phase5BuildingTextures,
+  type SkyscraperArchetype,
+  type StencilAnchor,
+} from './buildings/buildingTypes.js';
+import { buildSkyscraperArchetype } from './buildings/skyscraperArchetypes.js';
+import { buildIndustrialArchetype } from './buildings/industrialArchetypes.js';
+import {
+  buildCorpHqArchetype,
+  buildWallOrBoundaryArchetype,
+} from './buildings/corpHqArchetypes.js';
+
+export type { Phase5BuildingTextures };
 
 export interface BuildingMeshBuilderContext {
   group: THREE.Group;
@@ -50,6 +85,22 @@ export interface BuildingMeshBuilderContext {
   assetLoader?: AssetLoader;
   cutaway: OcclusionCutawaySystem;
 }
+
+const SKYSCRAPER_SET = new Set<string>(SKYSCRAPER_ARCHETYPES);
+const INDUSTRIAL_SET = new Set<string>(INDUSTRIAL_ARCHETYPES);
+const CORP_HQ_SET = new Set<string>(CORP_HQ_ARCHETYPES);
+
+const LEGACY_ARCHETYPE_MAP: Readonly<Record<string, SkyscraperArchetype | IndustrialArchetype>> = {
+  brutalist_tower_b: 'ziggurat_tower',
+  brutalist_tower_a: 'buttressed_megatower',
+  corp_block: 'foundry_hall',
+  server_monolith: 'server_fin_tower',
+  industrial_relay: 'armored_substation',
+  neon_hub: 'armored_substation',
+  cooling_silo: 'cooling_silo_battery',
+  octa_bunker: 'octagonal_citadel',
+  gantry_hall: 'cargo_warehouse',
+};
 
 export function pushRooftopGLB(
   assetLoader: AssetLoader | undefined,
@@ -91,23 +142,122 @@ export function pushRooftopGLB(
   }
 }
 
+function selectSkyscraperArchetype(
+  hVal: number,
+  w: number,
+  d: number,
+  corpTheme: CorpTheme
+): SkyscraperArchetype {
+  const minDim = Math.min(w, d);
+  const maxDim = Math.max(w, d);
+  const aspect = maxDim / Math.max(0.1, minDim);
+  const corpBias = corpTheme === 'KUROGANE' ? 0 : corpTheme === 'VANGUARD' ? 2 : 4;
+
+  // Slab-like footprints favor blade/twin/server silhouettes
+  if (aspect >= 1.55) {
+    const slabPool: readonly SkyscraperArchetype[] = [
+      'blade_monolith',
+      'twin_core_tower',
+      'server_fin_tower',
+      'buttressed_megatower',
+    ];
+    return slabPool[(hVal + corpBias) % slabPool.length];
+  }
+  // Compact square towers get full variety including octagonal citadel & spire crown
+  if (aspect <= 1.25 && minDim >= 8.5) {
+    const compactPool: readonly SkyscraperArchetype[] = [
+      'ziggurat_tower',
+      'octagonal_citadel',
+      'spire_crown_tower',
+      'buttressed_megatower',
+      'server_fin_tower',
+      'blade_monolith',
+      'twin_core_tower',
+    ];
+    return compactPool[(hVal + corpBias) % compactPool.length];
+  }
+  return SKYSCRAPER_ARCHETYPES[(hVal + corpBias) % SKYSCRAPER_ARCHETYPES.length];
+}
+
+function selectIndustrialArchetype(
+  hVal: number,
+  w: number,
+  d: number,
+  h: number,
+  corpTheme: CorpTheme
+): IndustrialArchetype {
+  const minDim = Math.min(w, d);
+  const maxDim = Math.max(w, d);
+  const aspect = maxDim / Math.max(0.1, minDim);
+  const corpBias = corpTheme === 'KUROGANE' ? 1 : corpTheme === 'VANGUARD' ? 3 : 5;
+
+  if (aspect >= 1.6) {
+    const widePool: readonly IndustrialArchetype[] = [
+      'cargo_warehouse',
+      'hab_slab',
+      'foundry_hall',
+      'cooling_silo_battery',
+    ];
+    return widePool[(hVal + corpBias) % widePool.length];
+  }
+  if (h <= 11.5) {
+    const lowPool: readonly IndustrialArchetype[] = [
+      'data_bunker',
+      'armored_substation',
+      'cargo_warehouse',
+      'foundry_hall',
+    ];
+    return lowPool[(hVal + corpBias) % lowPool.length];
+  }
+  return INDUSTRIAL_ARCHETYPES[(hVal + corpBias) % INDUSTRIAL_ARCHETYPES.length];
+}
+
+function selectCorpHqArchetype(corpTheme: CorpTheme): CorpHqArchetype {
+  if (corpTheme === 'VANGUARD') return 'hq_vanguard';
+  if (corpTheme === 'AEGIS') return 'hq_aegis';
+  return 'hq_kurogane';
+}
+
+function isWallOrBoundaryMeshId(arch: string, w: number, d: number): boolean {
+  if (SKYSCRAPER_SET.has(arch) || INDUSTRIAL_SET.has(arch) || CORP_HQ_SET.has(arch)) {
+    return false;
+  }
+  if (arch in LEGACY_ARCHETYPE_MAP || arch === 'demo_building' || arch === 'demo_hq') {
+    return false;
+  }
+  return (
+    arch.includes('wall') ||
+    arch.includes('bulkhead') ||
+    arch.includes('blockade') ||
+    arch.includes('convoy') ||
+    arch.includes('hauler') ||
+    arch.includes('quarantine') ||
+    arch.includes('rubble') ||
+    arch.includes('collapse') ||
+    arch.includes('barrier') ||
+    arch.includes('pier') ||
+    Math.min(w, d) < 3.6
+  );
+}
+
 export function composeBuildingParts(
   assetLoader: AssetLoader | undefined,
   block: MapColliderBlock,
   shadeHex: number,
-  isShowcase: boolean
+  isShowcase: boolean,
+  corpTheme: CorpTheme = 'KUROGANE',
+  stencilTexCount = 4,
+  baseStencilCount = 4
 ): PartSpec[] {
   const parts: PartSpec[] = [];
   const w = block.width;
   const d = block.depth;
   const h = block.visualHeight;
-  // Build all parts in local building space centered at (0, 0), then transform by (x, z, rotationY) at the end.
-  const cx = 0;
-  const cz = 0;
   const arch = block.meshId;
   const hVal = hashBlockId(block.id);
 
   const dummy = new THREE.Object3D();
+
   const pushBox = (
     poolIdx: number,
     lx: number,
@@ -119,8 +269,36 @@ export function composeBuildingParts(
     useShade = false,
     castShadow?: boolean
   ): void => {
-    dummy.position.set(cx + lx, ly, cz + lz);
+    if (sx <= 0.01 || sy <= 0.01 || sz <= 0.01) return;
+    dummy.position.set(lx, ly, lz);
     dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    parts.push({
+      poolIdx,
+      matrix: dummy.matrix.clone(),
+      shadeHex: useShade ? shadeHex : undefined,
+      castShadow,
+    });
+  };
+
+  const pushRotBox = (
+    poolIdx: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    rotX: number,
+    rotY: number,
+    rotZ: number,
+    useShade = false,
+    castShadow?: boolean
+  ): void => {
+    if (sx <= 0.01 || sy <= 0.01 || sz <= 0.01) return;
+    dummy.position.set(lx, ly, lz);
+    dummy.rotation.set(rotX, rotY, rotZ);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     parts.push({
@@ -144,7 +322,8 @@ export function composeBuildingParts(
     useShade = false,
     castShadow?: boolean
   ): void => {
-    dummy.position.set(cx + lx, ly, cz + lz);
+    if (radius <= 0.01 || length <= 0.01) return;
+    dummy.position.set(lx, ly, lz);
     dummy.rotation.set(rotX, rotY, rotZ);
     dummy.scale.set(radius * 2, length, radius * 2);
     dummy.updateMatrix();
@@ -167,7 +346,7 @@ export function composeBuildingParts(
     rotY: number,
     texIdx: number
   ): void => {
-    dummy.position.set(cx + lx, ly, cz + lz);
+    dummy.position.set(lx, ly, lz);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.set(sw, sh, 1);
     dummy.updateMatrix();
@@ -226,25 +405,25 @@ export function composeBuildingParts(
       useShade
     );
     const capY = topY - capH * 0.5;
-    pushBox(POOL_ALLOY, 0, capY, -rd * 0.5 + parapetThick * 0.5, rw, capH, parapetThick + 0.02);
-    pushBox(POOL_ALLOY, 0, capY, rd * 0.5 - parapetThick * 0.5, rw, capH, parapetThick + 0.02);
+    pushBox(POOL_ALLOY, 0, capY, -rd * 0.5 + parapetThick * 0.5, rw, capH, parapetThick);
+    pushBox(POOL_ALLOY, 0, capY, rd * 0.5 - parapetThick * 0.5, rw, capH, parapetThick);
     pushBox(
       POOL_ALLOY,
       -rw * 0.5 + parapetThick * 0.5,
       capY,
       0,
-      parapetThick + 0.02,
+      parapetThick,
       capH,
-      Math.max(0.2, rd - parapetThick * 2 - 0.06)
+      Math.max(0.2, rd - parapetThick * 2 - 0.04)
     );
     pushBox(
       POOL_ALLOY,
       rw * 0.5 - parapetThick * 0.5,
       capY,
       0,
-      parapetThick + 0.02,
+      parapetThick,
       capH,
-      Math.max(0.2, rd - parapetThick * 2 - 0.06)
+      Math.max(0.2, rd - parapetThick * 2 - 0.04)
     );
     return deckY + 0.07;
   };
@@ -254,517 +433,122 @@ export function composeBuildingParts(
     bd: number,
     beamH: number,
     beamSize = 0.48,
-    poolIdx = POOL_ALLOY
+    poolIdx = POOL_ALLOY,
+    baseY = 0
   ): void => {
     const ox = bw * 0.5 - beamSize * 0.5;
     const oz = bd * 0.5 - beamSize * 0.5;
-    const bh = beamH - 0.04;
-    const by = bh * 0.5;
+    const bh = Math.max(0.2, beamH - 0.04);
+    const by = baseY + bh * 0.5;
     pushBox(poolIdx, -ox, by, -oz, beamSize, bh, beamSize);
     pushBox(poolIdx, ox, by, -oz, beamSize, bh, beamSize);
     pushBox(poolIdx, -ox, by, oz, beamSize, bh, beamSize);
     pushBox(poolIdx, ox, by, oz, beamSize, bh, beamSize);
   };
 
-  let stencilZ = d * 0.5 - 0.06;
-  let stencilMaxY = h * 0.35;
-  let stencilSpanW = w;
+  const addWindowSlitBands = (
+    bw: number,
+    bd: number,
+    yStart: number,
+    yEnd: number,
+    floorPitch: number,
+    bandH: number,
+    poolIdx = POOL_WINDOW_BAND
+  ): void => {
+    if (yEnd - yStart < bandH * 1.2 || floorPitch <= 0.5) return;
+    for (let y = yStart; y + bandH * 0.5 <= yEnd; y += floorPitch) {
+      pushBox(poolIdx, 0, y, 0, bw, bandH, bd, false, false);
+    }
+  };
 
-  const isWallArchetype =
-    arch.includes('wall') ||
-    arch.includes('bulkhead') ||
-    arch.includes('blockade') ||
-    arch.includes('convoy') ||
-    arch.includes('quarantine') ||
-    Math.min(w, d) < 3.6;
+  const pushRooftop = (
+    glbId: string,
+    lx: number,
+    ly: number,
+    lz: number,
+    targetW: number,
+    targetH: number,
+    targetD: number,
+    rotY = 0
+  ): void => {
+    pushRooftopGLB(assetLoader, parts, glbId, lx, ly, lz, targetW, targetH, targetD, rotY);
+  };
+
+  const builder: BuildingPartBuilder = {
+    w,
+    d,
+    h,
+    hVal,
+    corpTheme,
+    shadeHex,
+    parts,
+    assetLoader,
+    pushBox,
+    pushRotBox,
+    pushCyl,
+    addParapetAndRoof,
+    addCornerBeams,
+    addWindowSlitBands,
+    pushRooftop,
+    getCorpAccentPool: () => getCorpAccentPoolForTheme(corpTheme),
+    getCorpPrimaryPool: () => getCorpPrimaryPoolForTheme(corpTheme),
+  };
+
+  const isWallArchetype = isWallOrBoundaryMeshId(arch, w, d);
+  let anchor: StencilAnchor;
 
   if (isWallArchetype) {
-    // Brutalist perimeter / compound / bulkhead / blockade wall slab with subtle coping
-    const isBulkhead = arch.includes('bulkhead');
-    const isConvoy = arch.includes('convoy');
-    const mainPool = isBulkhead
-      ? POOL_DARK_STEEL
-      : isConvoy
-        ? POOL_RUST_ALLOY
-        : POOL_CONCRETE;
-    const capH = Math.min(0.3, h * 0.12);
-    const bodyH = Math.max(0.5, h - capH);
-    pushBox(mainPool, 0, bodyH * 0.5, 0, w, bodyH, d, mainPool === POOL_CONCRETE);
-    pushBox(POOL_ROOF, 0, bodyH + capH * 0.5, 0, w + 0.04, capH, d + 0.04, false, false);
-    if (isBulkhead) {
-      pushBox(POOL_ACCENT_CRIMSON, 0, h * 0.82, 0, w - 0.1, 0.28, d + 0.08, false, false);
-    }
-  } else if (!isShowcase || arch === 'demo_building' || arch === 'demo_hq') {
-    // Pure Phase 4B gray-box demo building massing (art pass deferred to Phase 5)
-    const isHq = arch === 'demo_hq';
-    const bodyPool = isHq ? POOL_DARK_STEEL : POOL_CONCRETE;
-    const capH = 0.35;
-    const bodyH = Math.max(0.5, h - capH);
-    pushBox(bodyPool, 0, bodyH * 0.5, 0, w, bodyH, d, !isHq);
-    pushBox(
-      POOL_ROOF,
-      0,
-      bodyH + capH * 0.5,
-      0,
-      Math.max(0.4, w - 0.25),
-      capH,
-      Math.max(0.4, d - 0.25),
-      false,
-      false
-    );
-  } else if (arch === 'brutalist_tower_b') {
-    const tier1H = h * 0.44;
-    const tier2H = h * 0.34;
-    const tier3H = Math.max(1.8, h - tier1H - tier2H);
-    const t2W = w * 0.78;
-    const t2D = d * 0.78;
-    const t3W = w * 0.52;
-    const t3D = d * 0.52;
-
-    const t1BodyH = tier1H - 0.2;
-    pushBox(POOL_DARK_STEEL, 0, t1BodyH * 0.5, 0, w - 0.16, t1BodyH, d - 0.16);
-    addCornerBeams(w, d, t1BodyH, 0.54, POOL_ALLOY);
-    pushBox(POOL_ALLOY, 0, t1BodyH + 0.1, 0, w - 0.02, 0.2, d - 0.02);
-
-    const t2Base = tier1H;
-    const t2BodyH = tier2H - 0.18;
-    const t2Top = t2Base + tier2H;
-    pushBox(POOL_CONCRETE, 0, t2Base + t2BodyH * 0.5, 0, t2W - 0.18, t2BodyH, t2D - 0.18, true);
-    const ribH = t2BodyH - 0.04;
-    for (const s of [-1, 1]) {
-      pushBox(POOL_ALLOY, s * (t2W * 0.5 - 0.19), t2Base + ribH * 0.5, 0, 0.34, ribH, t2D * 0.62, false, false);
-      pushBox(POOL_ALLOY, 0, t2Base + ribH * 0.5, s * (t2D * 0.5 - 0.19), t2W * 0.62, ribH, 0.34, false, false);
-    }
-    pushBox(POOL_ALLOY, 0, t2Top - 0.09, 0, t2W, 0.18, t2D);
-
-    const t3Base = t2Top;
-    const t3BodyH = Math.max(1.2, tier3H - 0.18);
-    pushBox(POOL_DARK_STEEL, 0, t3Base + t3BodyH * 0.5, 0, t3W - 0.06, t3BodyH, t3D - 0.06);
-    const deckTop = addParapetAndRoof(t3W, t3D, h, 0.45, 0.32, POOL_DARK_STEEL, false);
-    pushRooftopGLB(assetLoader, parts, 'roof_hvac', cx - t3W * 0.16, deckTop, cz, t3W * 0.42, 0.9, t3D * 0.42, 0);
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_chimney',
-      cx + t3W * 0.2,
-      deckTop,
-      cz - t3D * 0.15,
-      0.75,
-      1.8,
-      0.75,
-      0
-    );
-    pushBox(POOL_ACCENT_CRIMSON, cx * 0 + t3W * 0.2, deckTop + 1.85, -t3D * 0.15, 0.18, 0.14, 0.18, false, false);
-    stencilZ = d * 0.5 - 0.06;
-    stencilMaxY = Math.min(t1BodyH * 0.45, 2.8);
-  } else if (arch === 'corp_block') {
-    const plinthH = Math.min(2.0, h * 0.25);
-    const hallH = Math.max(3.2, h - plinthH - 0.55);
-    const alongX = w >= d;
-
-    pushBox(POOL_CONCRETE, 0, plinthH * 0.5, 0, w - 0.12, plinthH, d - 0.12, true);
-    pushBox(POOL_ALLOY, 0, plinthH + 0.08, 0, w, 0.16, d);
-
-    const hallBase = plinthH + 0.16;
-    const hallSpanH = hallH - 0.16;
-    pushBox(POOL_RUST_ALLOY, 0, hallBase + hallSpanH * 0.5, 0, w - 0.24, hallSpanH, d - 0.24);
-    pushBox(POOL_LOUVER, 0, hallBase + hallSpanH * 0.52, 0, w - 0.14, Math.min(1.1, hallSpanH * 0.34), d - 0.14, false, false);
-
-    const pilH = Math.max(1.2, hallSpanH - 0.08);
-    const pilCount = (alongX ? w : d) >= 12 ? 3 : 2;
-    for (let i = 0; i < pilCount; i++) {
-      const pos = pilCount === 2 ? (i === 0 ? -1 : 1) * ((alongX ? w : d) * 0.34) : (i - 1) * ((alongX ? w : d) * 0.36);
-      if (alongX) {
-        pushBox(POOL_ALLOY, pos, hallBase + pilH * 0.5, 0, 0.44, pilH, d - 0.02, false, false);
-      } else {
-        pushBox(POOL_ALLOY, 0, hallBase + pilH * 0.5, pos, w - 0.02, pilH, 0.44, false, false);
-      }
-    }
-
-    const roofTop = plinthH + hallH + 0.55;
-    const deckTop = addParapetAndRoof(w, d, roofTop, 0.55, 0.38, POOL_DARK_STEEL, false);
-    // Recessed skylight/ducting spine + GLB HVAC & twin exhaust chimneys
-    pushBox(
-      POOL_ALLOY,
-      0,
-      deckTop + 0.22,
-      0,
-      alongX ? w * 0.65 : 1.1,
-      0.44,
-      alongX ? 1.1 : d * 0.65
-    );
-    pushBox(
-      POOL_ACCENT_AMBER,
-      0,
-      deckTop + 0.46,
-      0,
-      alongX ? w * 0.45 : 0.18,
-      0.1,
-      alongX ? 0.18 : d * 0.45,
-      false,
-      false
-    );
-    const unitOff = (alongX ? w : d) * 0.24;
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_hvac',
-      cx + (alongX ? -unitOff : 0),
-      deckTop,
-      cz + (alongX ? 0 : -unitOff),
-      2.2,
-      1.2,
-      1.8,
-      alongX ? 0 : Math.PI * 0.5
-    );
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_chimney',
-      cx + (alongX ? unitOff : 0),
-      deckTop,
-      cz + (alongX ? 0 : unitOff),
-      1.0,
-      1.8,
-      1.0,
-      0
-    );
-    stencilZ = d * 0.5 - 0.04;
-    stencilMaxY = Math.min(plinthH * 0.52, 1.35);
-  } else if (arch === 'server_monolith') {
-    const bodyH = h - 0.62;
-    pushBox(POOL_DARK_STEEL, 0, bodyH * 0.5, 0, w - 0.28, bodyH, d - 0.28);
-    addCornerBeams(w, d, bodyH - 0.04, 0.5, POOL_ALLOY);
-
-    const finH = bodyH - 0.08;
-    const finSpan = w >= d ? w : d;
-    const finSteps = finSpan >= 12 ? 4 : 3;
-    for (let i = 0; i < finSteps; i++) {
-      const t = (i / (finSteps - 1) - 0.5) * 0.62;
-      if (w >= d) {
-        pushBox(POOL_ALLOY, w * t, finH * 0.5, 0, 0.32, finH, d - 0.02, false, false);
-      } else {
-        pushBox(POOL_ALLOY, 0, finH * 0.5, d * t, w - 0.02, finH, 0.32, false, false);
-      }
-    }
-
-    const bandY = Math.min(bodyH * 0.52, 3.8);
-    pushBox(POOL_LOUVER, 0, bandY, 0, w - 0.18, 1.7, d - 0.18, false, false);
-    pushBox(POOL_ACCENT_TEAL, 0, bandY, 0, w - 0.1, 0.16, d - 0.1, false, false);
-
-    const deckTop = addParapetAndRoof(w, d, h, 0.62, 0.4, POOL_DARK_STEEL, false);
-    const alongX = w >= d;
-    const drumOff = (alongX ? d : w) * 0.18;
-    const drumLen = Math.max(2.2, (alongX ? w : d) * 0.58);
-    for (const s of [-1, 1]) {
-      pushCyl(
-        POOL_PIPE,
-        alongX ? 0 : s * drumOff,
-        deckTop + 0.34,
-        alongX ? s * drumOff : 0,
-        0.36,
-        drumLen,
-        alongX ? 0 : Math.PI * 0.5,
-        alongX ? Math.PI * 0.5 : 0,
-        0,
-        false,
-        false
-      );
-    }
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_hvac',
-      cx + (alongX ? -w * 0.2 : 0),
-      deckTop,
-      cz + (alongX ? 0 : -d * 0.2),
-      1.9,
-      1.1,
-      1.6,
-      0
-    );
-    stencilZ = d * 0.5 - 0.12;
-    stencilMaxY = Math.min(bodyH * 0.24, 2.2);
-  } else if (arch === 'industrial_relay' || arch === 'neon_hub') {
-    // Grounded armored substation bunker + recessed mechanical well + low-profile pipes & GLB HVAC/vents (NO 4-legged patio table!)
-    const lowerH = Math.max(4.0, h * 0.62);
-    const upperH = Math.max(2.2, h - lowerH);
-    const lowerBodyH = lowerH - 0.18;
-
-    pushBox(POOL_CONCRETE, 0, lowerBodyH * 0.5, 0, w - 0.2, lowerBodyH, d - 0.2, true);
-    addCornerBeams(w, d, lowerBodyH, 0.52, POOL_DARK_STEEL);
-    pushBox(POOL_ALLOY, 0, lowerBodyH + 0.09, 0, w, 0.18, d);
-
-    // Upper armored substation equipment deck with parapet & recessed tar/gravel well
-    const upW = w * 0.84;
-    const upD = d * 0.84;
-    const upBodyH = Math.max(1.4, upperH - 0.55);
-    pushBox(POOL_RUST_ALLOY, 0, lowerH + upBodyH * 0.5, 0, upW - 0.16, upBodyH, upD - 0.16);
-    pushBox(POOL_LOUVER, 0, lowerH + upBodyH * 0.5, 0, upW - 0.08, Math.min(1.0, upBodyH * 0.55), upD - 0.08, false, false);
-    pushBox(POOL_ACCENT_AMBER, 0, lowerH + upBodyH - 0.14, 0, upW - 0.04, 0.12, upD - 0.04, false, false);
-
-    const deckTop = addParapetAndRoof(upW, upD, h, 0.55, 0.36, POOL_DARK_STEEL, false);
-    // Heavy grounded mechanical conduit pipe + GLB HVAC + GLB vent chimney
-    const pipeLen = Math.max(1.8, Math.max(upW, upD) * 0.6);
-    const alongX = upW >= upD;
-    pushCyl(
-      POOL_PIPE,
-      0,
-      deckTop + 0.22,
-      alongX ? -upD * 0.18 : 0,
-      0.2,
-      pipeLen,
-      alongX ? 0 : Math.PI * 0.5,
-      alongX ? Math.PI * 0.5 : 0,
-      0,
-      false,
-      false
-    );
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_hvac',
-      cx - upW * 0.16,
-      deckTop,
-      cz + upD * 0.08,
-      Math.min(2.6, upW * 0.45),
-      1.15,
-      Math.min(2.2, upD * 0.45),
-      0
-    );
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_chimney',
-      cx + upW * 0.22,
-      deckTop,
-      cz + upD * 0.12,
-      0.9,
-      1.9,
-      0.9,
-      0
-    );
-    stencilZ = d * 0.5 - 0.08;
-    stencilMaxY = Math.min(lowerBodyH * 0.48, 2.5);
-  } else if (arch === 'cooling_silo') {
-    const plinthH = 2.4;
-    const plinthBodyH = plinthH - 0.16;
-    pushBox(POOL_RUST_ALLOY, 0, plinthBodyH * 0.5, 0, w - 0.2, plinthBodyH, d - 0.2);
-    addCornerBeams(w, d, plinthBodyH, 0.52, POOL_DARK_STEEL);
-    pushBox(POOL_ACCENT_AMBER, 0, plinthBodyH - 0.2, 0, w - 0.1, 0.12, d - 0.1, false, false);
-    pushBox(POOL_ALLOY, 0, plinthBodyH + 0.08, 0, w, 0.16, d);
-
-    const siloH = Math.max(4.0, h - plinthH - 0.25);
-    const siloY = plinthH + 0.08 + siloH * 0.5;
-    const longDim = Math.max(w, d);
-    const shortDim = Math.min(w, d);
-    const twin = longDim >= 11.5;
-    if (twin) {
-      const r = Math.min((longDim - 0.8) * 0.25, (shortDim - 0.6) * 0.5);
-      const off = Math.min(longDim * 0.25, longDim * 0.5 - r - 0.22);
-      const alongX = w >= d;
-      for (const s of [-1, 1]) {
-        const sx = alongX ? s * off : 0;
-        const sz = alongX ? 0 : s * off;
-        pushCyl(POOL_BONE_CYL, sx, siloY, sz, r, siloH, 0, 0, 0, false, true);
-        pushCyl(POOL_PIPE, sx, plinthH + siloH * 0.34, sz, r + 0.14, 0.24, 0, 0, 0, false, false);
-        pushCyl(POOL_PIPE, sx, plinthH + siloH * 0.68, sz, r + 0.14, 0.24, 0, 0, 0, false, false);
-        pushCyl(POOL_PIPE, sx, h - 0.12, sz, r * 0.72, 0.32, 0, 0, 0, false, false);
-        pushRooftopGLB(assetLoader, 
-          parts,
-          'roof_tank',
-          cx + sx,
-          h + 0.04,
-          cz + sz,
-          r * 1.1,
-          0.95,
-          r * 1.1,
-          0
-        );
-      }
-      pushBox(
-        POOL_ALLOY,
-        0,
-        h - 0.58,
-        0,
-        alongX ? Math.max(0.6, off * 2 - r * 1.4) : Math.max(1.2, r * 0.75),
-        0.18,
-        alongX ? Math.max(1.2, r * 0.75) : Math.max(0.6, off * 2 - r * 1.4)
-      );
-      pushCyl(
-        POOL_PIPE,
-        0,
-        h - 0.22,
-        0,
-        0.22,
-        off * 2,
-        alongX ? 0 : Math.PI * 0.5,
-        alongX ? Math.PI * 0.5 : 0,
-        0,
-        false,
-        false
-      );
+    anchor = buildWallOrBoundaryArchetype(arch, builder);
+  } else if (CORP_HQ_SET.has(arch)) {
+    anchor = buildCorpHqArchetype(arch as CorpHqArchetype, builder);
+  } else if (arch === 'demo_hq') {
+    anchor = buildCorpHqArchetype(selectCorpHqArchetype(corpTheme), builder);
+  } else if (SKYSCRAPER_SET.has(arch)) {
+    anchor = buildSkyscraperArchetype(arch as SkyscraperArchetype, builder);
+  } else if (INDUSTRIAL_SET.has(arch)) {
+    anchor = buildIndustrialArchetype(arch as IndustrialArchetype, builder);
+  } else if (arch in LEGACY_ARCHETYPE_MAP) {
+    const mapped = LEGACY_ARCHETYPE_MAP[arch];
+    if (SKYSCRAPER_SET.has(mapped)) {
+      anchor = buildSkyscraperArchetype(mapped as SkyscraperArchetype, builder);
     } else {
-      const r = Math.max(1.2, shortDim * 0.5 - 0.34);
-      pushCyl(POOL_BONE_CYL, 0, siloY, 0, r, siloH, 0, 0, 0, false, true);
-      pushCyl(POOL_PIPE, 0, plinthH + siloH * 0.34, 0, r + 0.15, 0.26, 0, 0, 0, false, false);
-      pushCyl(POOL_PIPE, 0, plinthH + siloH * 0.68, 0, r + 0.15, 0.26, 0, 0, 0, false, false);
-      pushCyl(POOL_PIPE, 0, h - 0.1, 0, r * 0.68, 0.34, 0, 0, 0, false, false);
-      pushRooftopGLB(assetLoader, parts, 'roof_tank', cx, h + 0.07, cz, r * 1.15, 1.05, r * 1.15, 0);
+      anchor = buildIndustrialArchetype(mapped as IndustrialArchetype, builder);
     }
-    stencilZ = d * 0.5 - 0.08;
-    stencilMaxY = 1.3;
-  } else if (arch === 'octa_bunker') {
-    const baseH = Math.min(4.6, h * 0.42);
-    pushBox(POOL_BONE_CONCRETE, 0, (baseH - 0.16) * 0.5, 0, w - 0.12, baseH - 0.16, d * 0.72);
-    pushBox(POOL_BONE_CONCRETE, 0, (baseH - 0.08) * 0.5, 0, w * 0.72, baseH - 0.08, d - 0.12);
-    const octR = Math.min(w, d) * 0.49;
-    pushCyl(POOL_OCTAGON, 0, baseH * 0.5, 0, octR, baseH, 0, 0, Math.PI / 8, true);
-    pushBox(POOL_ALLOY, 0, baseH + 0.1, 0, w * 0.84, 0.2, d * 0.84);
-
-    const capH = 0.16;
-    const totalUpperH = Math.max(2.6, h - baseH - 0.2 - capH);
-    const deckH = Math.min(2.0, totalUpperH * 0.46);
-    const neckH = Math.max(1.0, totalUpperH - deckH);
-    const neckR = octR * 0.62;
-    const deckR = octR * 0.86;
-
-    const neckBottom = baseH + 0.2;
-    const deckBottom = neckBottom + neckH;
-    pushCyl(POOL_DARK_STEEL_OCT, 0, neckBottom + neckH * 0.5, 0, neckR, neckH, 0, 0, Math.PI / 8);
-
-    const deckY = deckBottom + deckH * 0.5;
-    pushCyl(POOL_DARK_STEEL_OCT, 0, deckY, 0, deckR, deckH, 0, 0, Math.PI / 8);
-    pushCyl(POOL_ACCENT_TEAL_OCT, 0, deckY + 0.12, 0, deckR + 0.06, 0.24, 0, 0, Math.PI / 8, false, false);
-    pushCyl(POOL_PIPE, 0, deckBottom - 0.1, 0, deckR + 0.04, 0.16, 0, 0, 0, false, false);
-
-    pushBox(POOL_ALLOY, 0, h - capH * 0.5, 0, deckR * 1.45, capH, deckR * 1.45);
-    pushCyl(POOL_PIPE, 0, h + 0.6, 0, 0.14, 1.2, 0, 0, 0, false, false);
-    pushBox(POOL_ALLOY, 0, h + 1.15, 0, 1.6, 0.18, 0.26, false, false);
-    pushBox(POOL_ACCENT_CRIMSON, 0, h + 1.32, 0, 0.18, 0.14, 0.18, false, false);
-    stencilZ = d * 0.5 - 0.04;
-    stencilMaxY = baseH * 0.48;
-    stencilSpanW = w * 0.68;
-  } else if (arch === 'gantry_hall') {
-    // Grounded heavy freight hall with exterior structural pilasters, parapet, ducting & GLB HVAC/vents
-    const hallH = Math.max(5.5, h * 0.82);
-    const baseH = Math.min(1.6, hallH * 0.24);
-    const coreInset = 0.28;
-    pushBox(POOL_CONCRETE, 0, baseH * 0.5, 0, w - coreInset, baseH, d - coreInset, true);
-    pushBox(
-      POOL_RUST_ALLOY,
-      0,
-      baseH + (hallH - baseH) * 0.5,
-      0,
-      w - coreInset,
-      hallH - baseH - 0.55,
-      d - coreInset
-    );
-    pushBox(POOL_LOUVER, 0, hallH * 0.46, 0, w - 0.16, 1.05, d - 0.16, false, false);
-    pushBox(POOL_ACCENT_AMBER, 0, hallH * 0.74, 0, w - 0.16, 0.14, d - 0.16, false, false);
-
-    const alongX = w >= d;
-    const spanLen = alongX ? w : d;
-    const frameSpan = alongX ? d : w;
-    const pilH = hallH - 0.55;
-    for (let i = 0; i < 3; i++) {
-      const pos = (i - 1) * (spanLen * 0.36);
-      if (alongX) {
-        pushBox(POOL_ALLOY, pos, pilH * 0.5, 0, 0.48, pilH, frameSpan - 0.04, false, false);
-      } else {
-        pushBox(POOL_ALLOY, 0, pilH * 0.5, pos, frameSpan - 0.04, pilH, 0.48, false, false);
-      }
-    }
-
-    const deckTop = addParapetAndRoof(w, d, hallH, 0.55, 0.38, POOL_DARK_STEEL, false);
-    const railOff = frameSpan * 0.22;
-    for (const s of [-1, 1]) {
-      pushCyl(
-        POOL_PIPE,
-        alongX ? 0 : s * railOff,
-        deckTop + 0.2,
-        alongX ? s * railOff : 0,
-        0.18,
-        spanLen * 0.78,
-        alongX ? 0 : Math.PI * 0.5,
-        alongX ? Math.PI * 0.5 : 0,
-        0,
-        false,
-        false
-      );
-    }
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_hvac',
-      cx + (alongX ? -spanLen * 0.2 : 0),
-      deckTop,
-      cz + (alongX ? 0 : -spanLen * 0.2),
-      2.4,
-      1.25,
-      2.0,
-      alongX ? 0 : Math.PI * 0.5
-    );
-    pushRooftopGLB(assetLoader, 
-      parts,
-      'roof_tank',
-      cx + (alongX ? spanLen * 0.22 : 0),
-      deckTop,
-      cz + (alongX ? 0 : spanLen * 0.22),
-      1.9,
-      1.2,
-      1.9,
-      0
-    );
-    stencilZ = d * 0.5 - coreInset * 0.5 + 0.02;
-    stencilMaxY = Math.min(hallH * 0.44, 2.5);
+  } else if (h >= 26) {
+    anchor = buildSkyscraperArchetype(selectSkyscraperArchetype(hVal, w, d, corpTheme), builder);
   } else {
-    // brutalist_tower_a: Precast concrete citadel with tapered corner armor piers + rooftop GLB HVAC/tank
-    const bodyH = h - 0.62;
-    const coreInset = 0.24;
-    pushBox(POOL_BONE_CONCRETE, 0, bodyH * 0.5, 0, w - coreInset, bodyH, d - coreInset);
-
-    const lowerPierH = bodyH * 0.52;
-    const corniceH = 0.26;
-    const corniceY = bodyH - corniceH * 0.5 - 0.04;
-    const upperPierTop = bodyH - corniceH - 0.08;
-    const upperPierH = Math.max(0.4, upperPierTop - lowerPierH);
-    const lbx = w * 0.5 - 0.48;
-    const lbz = d * 0.5 - 0.48;
-    const ubx = w * 0.5 - 0.45;
-    const ubz = d * 0.5 - 0.45;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        pushBox(POOL_DARK_STEEL, sx * lbx, lowerPierH * 0.5, sz * lbz, 0.96, lowerPierH, 0.96);
-        pushBox(
-          POOL_DARK_STEEL,
-          sx * ubx,
-          lowerPierH + upperPierH * 0.5,
-          sz * ubz,
-          0.78,
-          upperPierH,
-          0.78
-        );
-      }
-    }
-
-    pushBox(POOL_LOUVER, 0, Math.min(bodyH * 0.44, 3.4), 0, w - 0.14, 1.1, d - 0.14, false, false);
-    pushBox(POOL_DARK_STEEL, 0, corniceY, 0, w - 0.02, corniceH, d - 0.02);
-    const deckTop = addParapetAndRoof(w, d, h, 0.62, 0.44, POOL_BONE_CONCRETE, false);
-
-    pushRooftopGLB(assetLoader, parts, 'roof_hvac', cx - w * 0.16, deckTop, cz - d * 0.08, 2.0, 1.1, 1.7, 0);
-    pushRooftopGLB(assetLoader, parts, 'roof_tank', cx + w * 0.18, deckTop, cz + d * 0.1, 1.6, 1.0, 1.6, 0);
-    stencilZ = d * 0.5 - coreInset * 0.5 + 0.02;
-    stencilMaxY = Math.min(bodyH * 0.25, 2.2);
+    anchor = buildIndustrialArchetype(selectIndustrialArchetype(hVal, w, d, h, corpTheme), builder);
   }
 
-  // Place varied asymmetric stencils only in Showcase mode (Phase 4B uses clean demo grayboxes)
-  const isLandmark =
-    isShowcase &&
+  // Place varied asymmetric noir stencils on ~25% of larger organic buildings & Showcase landmarks
+  const canPlaceStencil =
+    stencilTexCount > 0 &&
     !isWallArchetype &&
     w >= 8 &&
+    d >= 6 &&
     h >= 10 &&
-    (hVal % 5 === 0 || block.id === 'sc_b_tower_a' || block.id === 'sc_b_gantry');
-  if (isLandmark) {
-    const texIdx = hVal % 4;
+    (hVal % 4 === 0 ||
+      anchor.preferCorpStencil ||
+      (isShowcase &&
+        (block.id === 'sc_b_tower_a' ||
+          block.id === 'sc_b_gantry' ||
+          block.id === 'sc_b_hq' ||
+          hVal % 3 === 0)));
+
+  if (canPlaceStencil) {
+    const extraCount = Math.max(0, stencilTexCount - baseStencilCount);
+    let texIdx: number;
+    if (anchor.preferCorpStencil && extraCount > 0) {
+      const corpOffset = corpTheme === 'KUROGANE' ? 0 : corpTheme === 'VANGUARD' ? 1 : 2;
+      texIdx = baseStencilCount + (corpOffset % extraCount);
+    } else {
+      texIdx = hVal % stencilTexCount;
+    }
     const sideSign = (hVal & 1) === 0 ? 1 : -1;
-    const lx = sideSign * Math.min(stencilSpanW * 0.24, Math.max(0.8, stencilSpanW * 0.5 - 1.9));
-    const sw = Math.min(2.3, stencilSpanW * 0.32);
+    const lx = sideSign * Math.min(anchor.stencilSpanW * 0.24, Math.max(0.8, anchor.stencilSpanW * 0.5 - 1.9));
+    const sw = Math.min(2.4, anchor.stencilSpanW * 0.32);
     const sh = sw * 0.5;
-    pushStencil(lx, Math.max(1.2, stencilMaxY), stencilZ, sw, sh, 0, texIdx);
+    pushStencil(lx, Math.max(1.2, anchor.stencilMaxY), anchor.stencilZ, sw, sh, 0, texIdx);
   }
 
   // Transform all local building parts into world space using Three.js +Y rotation
@@ -815,10 +599,16 @@ export function buildFullWallBuildings(
   roofTex: THREE.CanvasTexture,
   roofBump: THREE.CanvasTexture,
   roofRough: THREE.CanvasTexture,
-  wallDecalTextures: THREE.CanvasTexture[]
+  wallDecalTextures: THREE.CanvasTexture[],
+  phase5?: Phase5BuildingTextures
 ): void {
   const fullWalls = map.blocks.filter((b) => b.coverType === 'FULL_WALL');
   if (fullWalls.length === 0) return;
+
+  const allStencilTextures =
+    phase5?.extraStencils && phase5.extraStencils.length > 0
+      ? [...wallDecalTextures, ...phase5.extraStencils]
+      : wallDecalTextures;
 
   const makePoolMaterial = (
     poolIdx: number,
@@ -969,6 +759,179 @@ export function buildFullWallBuildings(
         fovDimFactor: 0.36,
         sharedUniforms,
       });
+    } else if (poolIdx === POOL_BOARD_CONCRETE) {
+      const pbr = phase5?.boardConcrete;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? shadeColor : shadeIdx >= 0 ? shadeColor : 0xd4dbe3,
+        map: pbr?.map ?? concreteTex,
+        bumpMap: pbr?.bump ?? concreteBump,
+        bumpScale: 0.05,
+        roughnessMap: pbr?.rough ?? concreteRough,
+        roughness: 1.0,
+        metalness: 0.1,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_PRECAST_STAINED) {
+      const pbr = phase5?.precastStained;
+      mat = createCyberpunkWorldMaterial({
+        color: shadeColor,
+        map: pbr?.map ?? boneTex,
+        bumpMap: pbr?.bump ?? boneBump,
+        bumpScale: 0.048,
+        roughnessMap: pbr?.rough ?? boneRough,
+        roughness: 1.0,
+        metalness: 0.09,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_KUROGANE_STEEL) {
+      const pbr = phase5?.kuroganeSteel;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? 0xffffff : 0xd8e4f0,
+        map: pbr?.map ?? darkSteelTex,
+        bumpMap: pbr?.bump ?? darkSteelBump,
+        bumpScale: 0.042,
+        roughnessMap: pbr?.rough ?? darkSteelRough,
+        roughness: 1.0,
+        metalness: 0.46,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.38,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_VANGUARD_ARMOR) {
+      const pbr = phase5?.vanguardArmor;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? 0xffffff : 0xc9cfc4,
+        map: pbr?.map ?? rustTex,
+        bumpMap: pbr?.bump ?? rustBump,
+        bumpScale: 0.05,
+        roughnessMap: pbr?.rough ?? rustRough,
+        roughness: 1.0,
+        metalness: 0.34,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_AEGIS_CONCRETE) {
+      const pbr = phase5?.aegisConcrete;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? 0xffffff : 0xe8e2d2,
+        map: pbr?.map ?? boneTex,
+        bumpMap: pbr?.bump ?? boneBump,
+        bumpScale: 0.045,
+        roughnessMap: pbr?.rough ?? boneRough,
+        roughness: 1.0,
+        metalness: 0.1,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_CORRUGATED) {
+      const pbr = phase5?.corrugated;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? 0xffffff : 0xcfd6de,
+        map: pbr?.map ?? alloyTex,
+        bumpMap: pbr?.bump ?? alloyBump,
+        bumpScale: 0.055,
+        roughnessMap: pbr?.rough ?? alloyRough,
+        roughness: 1.0,
+        metalness: 0.32,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_WINDOW_BAND) {
+      const pbr = phase5?.windowBand;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? 0xffffff : 0x203042,
+        map: pbr?.map ?? darkSteelTex,
+        bumpMap: pbr?.bump ?? darkSteelBump,
+        bumpScale: 0.03,
+        roughnessMap: pbr?.rough ?? darkSteelRough,
+        roughness: pbr ? 0.65 : 0.32,
+        metalness: 0.62,
+        emissive: pbr?.emissive ? 0xffffff : 0x486e8a,
+        emissiveMap: pbr?.emissive,
+        emissiveIntensity: pbr?.emissive ? 0.65 : 0.22,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.4,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_BULKHEAD_ARMOR) {
+      const pbr = phase5?.bulkheadArmor;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? 0xffffff : 0xbcc4cc,
+        map: pbr?.map ?? darkSteelTex,
+        bumpMap: pbr?.bump ?? darkSteelBump,
+        bumpScale: 0.055,
+        roughnessMap: pbr?.rough ?? darkSteelRough,
+        roughness: 1.0,
+        metalness: 0.44,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.37,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_HAZARD_CHEVRON) {
+      const pbr = phase5?.hazardChevron;
+      mat = createCyberpunkWorldMaterial({
+        color: pbr ? 0xffffff : 0xd4a62a,
+        map: pbr?.map ?? genTex,
+        bumpMap: pbr?.bump ?? genBump,
+        bumpScale: 0.04,
+        roughnessMap: pbr?.rough ?? genRough,
+        roughness: 1.0,
+        metalness: 0.16,
+        topSideContrast: true,
+        contactAO: true,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.37,
+        sharedUniforms,
+      });
     } else if (poolIdx === POOL_ACCENT_AMBER) {
       mat = createCyberpunkWorldMaterial({
         color: 0xff9633,
@@ -988,6 +951,34 @@ export function buildFullWallBuildings(
         color: 0x38bdf8,
         emissive: 0x38bdf8,
         emissiveIntensity: 0.48,
+        roughness: 0.42,
+        metalness: 0.22,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.42,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_ACCENT_VANGUARD) {
+      mat = createCyberpunkWorldMaterial({
+        color: 0xf97316,
+        emissive: 0xf97316,
+        emissiveIntensity: 0.54,
+        roughness: 0.42,
+        metalness: 0.22,
+        transparent,
+        opacity: 1.0,
+        depthWrite: !transparent,
+        side: THREE.FrontSide,
+        fovDimFactor: 0.42,
+        sharedUniforms,
+      });
+    } else if (poolIdx === POOL_ACCENT_AEGIS) {
+      mat = createCyberpunkWorldMaterial({
+        color: 0xeab308,
+        emissive: 0xeab308,
+        emissiveIntensity: 0.52,
         roughness: 0.42,
         metalness: 0.22,
         transparent,
@@ -1034,14 +1025,14 @@ export function buildFullWallBuildings(
     })
   );
 
-  ctx.cutaway.sharedStencilMats = wallDecalTextures.map((tex) =>
+  ctx.cutaway.sharedStencilMats = allStencilTextures.map((tex) =>
     ctx.tracker.trackMat(createNoirDecalMaterial(tex, sharedUniforms, { fovDimFactor: 0.36 }))
   );
   ctx.cutaway.makeGhostMat = (poolIdx, shadeIdx) => makePoolMaterial(poolIdx, shadeIdx, true);
   ctx.cutaway.makeGhostStencilMat = (texIdx: number) =>
     ctx.tracker.trackMat(
       createNoirDecalMaterial(
-        wallDecalTextures[texIdx % wallDecalTextures.length],
+        allStencilTextures[texIdx % allStencilTextures.length],
         sharedUniforms,
         { fovDimFactor: 0.36 }
       )
@@ -1060,11 +1051,20 @@ export function buildFullWallBuildings(
   const shadowOctMatrices: THREE.Matrix4[] = [];
   const shadowCustomGeos: THREE.BufferGeometry[] = [];
   const isShowcase = map.id === 'showcase_v1';
+  const corpTheme: CorpTheme = map.layout?.corpTheme ?? 'KUROGANE';
 
   for (const b of fullWalls) {
     const shadeIdx = hashBlockId(b.id) % BUILDING_SHADE_PALETTE.length;
     const shadeHex = BUILDING_SHADE_PALETTE[shadeIdx];
-    const parts = composeBuildingParts(ctx.assetLoader, b, shadeHex, isShowcase);
+    const parts = composeBuildingParts(
+      ctx.assetLoader,
+      b,
+      shadeHex,
+      isShowcase,
+      corpTheme,
+      allStencilTextures.length,
+      wallDecalTextures.length
+    );
     for (const p of parts) {
       if (p.castShadow !== false) {
         if (p.customGeo) {
@@ -1073,13 +1073,7 @@ export function buildFullWallBuildings(
           shadowCylMatrices.push(p.matrix);
         } else if (p.poolIdx === POOL_OCTAGON || p.poolIdx === POOL_DARK_STEEL_OCT) {
           shadowOctMatrices.push(p.matrix);
-        } else if (
-          p.poolIdx === POOL_CONCRETE ||
-          p.poolIdx === POOL_ALLOY ||
-          p.poolIdx === POOL_DARK_STEEL ||
-          p.poolIdx === POOL_BONE_CONCRETE ||
-          p.poolIdx === POOL_RUST_ALLOY
-        ) {
+        } else if (isOpaqueBoxShadowPool(p.poolIdx)) {
           shadowBoxMatrices.push(p.matrix);
         }
       }
@@ -1221,7 +1215,7 @@ export function buildFullWallBuildings(
         }
 
         const matPoolIdx = normalizeMaterialPool(p.poolIdx);
-        const metersPerTile = getPoolMetersPerTile(matPoolIdx);
+        const metersPerTile = getExtendedPoolMetersPerTile(matPoolIdx);
 
         let transformed: THREE.BufferGeometry;
         if (p.customGeo) {
@@ -1237,7 +1231,7 @@ export function buildFullWallBuildings(
           }
         }
 
-        const shadeIdx = matPoolIdx === POOL_CONCRETE ? wing.shadeIdx : -1;
+        const shadeIdx = isShadedConcretePool(matPoolIdx) ? wing.shadeIdx : -1;
         const bKey = `${matPoolIdx}:${shadeIdx}`;
         let bucket = buckets.get(bKey);
         if (!bucket) {
