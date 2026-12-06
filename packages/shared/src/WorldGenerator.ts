@@ -7,10 +7,8 @@ import {
   insetConvexPolygon,
   isConvexPolygon,
   obbsStrictOverlap,
-  orientationDeltaRotationY,
   polygonArea,
   polygonCentroid,
-  rotatePoint90,
   type Vec2,
 } from './geometry.js';
 import {
@@ -499,14 +497,10 @@ function buildEdgeBoundary(
   }
 }
 
-function rotateCardinal(side: CardinalSide, deg: MapOrientationDeg): CardinalSide {
-  const order: CardinalSide[] = ['N', 'E', 'S', 'W'];
-  const idx = order.indexOf(side);
-  return order[(idx + (deg / 90)) % 4];
-}
-
 /**
  * Generates a deterministic 540m x 540m Outer Layer organic city layout (Phase 4A v3).
+ * - Always generated in canonical world orientation (Bulkhead on North -Z when present);
+ *   `orientationDeg` is preserved as metadata for initial spawn camera yaw / future minimap HUD.
  * - Open at-grade ruined Highway & Freight Rail with intermittent wrecks/medians & natural intersections (NO overpasses).
  * - Optional Inner-City Bulkhead Wall (~45% of seeds) vs chaotic collapse/convoy boundaries on all 4 edges.
  * - Abandoned Evacuation Checkpoint at the highway mouth.
@@ -538,6 +532,15 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     E: pickChaotic(),
     W: pickChaotic(),
   };
+  // Ensure outer sectors always show chaotic collapse/convoy storytelling (not 4 plain quarantine walls)
+  const nonBhSides = (['N', 'S', 'E', 'W'] as CardinalSide[]).filter(
+    (side) => canonicalBoundaries[side] !== 'BULKHEAD'
+  );
+  const chaoticCount = nonBhSides.filter((side) => canonicalBoundaries[side] !== 'QUARANTINE_WALL').length;
+  if (chaoticCount < 2 && nonBhSides.length >= 2) {
+    canonicalBoundaries[nonBhSides[0]] = 'COLLAPSE_BLOCKADE';
+    canonicalBoundaries[nonBhSides[nonBhSides.length - 1]] = 'JACKKNIFED_CONVOY';
+  }
 
   buildEdgeBoundary('N', canonicalBoundaries.N, rng, blocks);
   buildEdgeBoundary('S', canonicalBoundaries.S, rng, blocks);
@@ -662,8 +665,9 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     }
   }
 
-  // Abandoned Evacuation Checkpoint at one mouth of the Highway
-  const cpOnWest = canonicalBoundaries.W === 'JACKKNIFED_CONVOY' || (canonicalBoundaries.E !== 'JACKKNIFED_CONVOY' && rng() < 0.5);
+  const cpOnWest =
+    canonicalBoundaries.W === 'JACKKNIFED_CONVOY' ||
+    (canonicalBoundaries.E !== 'JACKKNIFED_CONVOY' && rng() < 0.5);
   const cpSegA = cpOnWest ? hwyPoints[0] : hwyPoints[3];
   const cpSegB = cpOnWest ? hwyPoints[1] : hwyPoints[2];
   const cpLen = Math.hypot(cpSegB.x - cpSegA.x, cpSegB.z - cpSegA.z);
@@ -1263,88 +1267,9 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
   }
 
   // ---------------------------------------------------------------------------
-  // 9. Exact 0° / 90° / 180° / 270° Rigid Rotation Transform
+  // 9. Return Canonical World Layout (orientationDeg kept as camera/HUD metadata)
   // ---------------------------------------------------------------------------
-  const rotDelta = orientationDeltaRotationY(orientationDeg);
-  const xformPt = (p: Vec2): Vec2 => {
-    const r = rotatePoint90(p.x, p.z, orientationDeg);
-    return { x: round2(r.x), z: round2(r.z) };
-  };
-
-  const finalBlocks: MapColliderBlock[] = blocks.map((b) => {
-    const p = xformPt({ x: b.x, z: b.z });
-    return { ...b, x: p.x, z: p.z, rotationY: b.rotationY + rotDelta };
-  });
-
-  const finalArteries: MapArtery[] = arteries.map((a) => ({
-    ...a,
-    points: a.points.map(xformPt),
-  }));
-
-  const finalCrossings: ArteryCrossing[] = crossings.map((cr) => {
-    const p = xformPt({ x: cr.x, z: cr.z });
-    return { ...cr, x: p.x, z: p.z, rotationY: cr.rotationY + rotDelta };
-  });
-
-  const finalCityBlocks: CityBlock[] = cityBlocks.map((cb) => ({
-    ...cb,
-    polygon: ensurePositiveWinding(cb.polygon.map(xformPt)),
-    centroid: xformPt(cb.centroid),
-    ...(cb.gates
-      ? {
-          gates: cb.gates.map((g) => {
-            const gp = xformPt({ x: g.x, z: g.z });
-            const gn = rotatePoint90(g.normalX, g.normalZ, orientationDeg);
-            return { ...g, x: gp.x, z: gp.z, normalX: round2(gn.x), normalZ: round2(gn.z) };
-          }),
-        }
-      : {}),
-  }));
-
-  const finalUtilities: CityUtilitySite[] = cityUtilities.map((u) => {
-    const p = xformPt({ x: u.x, z: u.z });
-    return {
-      ...u,
-      x: p.x,
-      z: p.z,
-      ...(u.polygon ? { polygon: ensurePositiveWinding(u.polygon.map(xformPt)) } : {}),
-    };
-  });
-
-  const finalPipes: OverheadPipeRun[] = overheadPipes.map((pipe) => ({
-    ...pipe,
-    points: pipe.points.map(xformPt),
-  }));
-
-  const cpPt = xformPt({ x: evacCheckpoint.x, z: evacCheckpoint.z });
-  const finalEvacCheckpoint: EvacCheckpoint = {
-    ...evacCheckpoint,
-    x: cpPt.x,
-    z: cpPt.z,
-    rotationY: evacCheckpoint.rotationY + rotDelta,
-    edge: rotateCardinal(evacCheckpoint.edge, orientationDeg),
-  };
-
-  const finalAnchors: ObjectiveAnchor[] = objectiveAnchors.map((a) => {
-    const p = xformPt({ x: a.x, z: a.z });
-    return { ...a, x: p.x, z: p.z };
-  });
-
-  const finalZones: MapZone[] = zones.map((z) => {
-    const p = xformPt({ x: z.x, z: z.z });
-    return { ...z, x: p.x, z: p.z };
-  });
-
-  const finalBoundaries: Record<CardinalSide, BoundaryKind> = {
-    N: 'QUARANTINE_WALL',
-    S: 'QUARANTINE_WALL',
-    E: 'QUARANTINE_WALL',
-    W: 'QUARANTINE_WALL',
-  };
-  for (const side of ['N', 'S', 'E', 'W'] as CardinalSide[]) {
-    finalBoundaries[rotateCardinal(side, orientationDeg)] = canonicalBoundaries[side];
-  }
-  const bulkheadEdge = hasBulkhead ? rotateCardinal('N', orientationDeg) : null;
+  const bulkheadEdge: CardinalSide | null = hasBulkhead ? 'N' : null;
 
   return {
     id: `outer_${corpTheme.toLowerCase()}_${seedStr}_r${orientationDeg}`,
@@ -1356,17 +1281,17 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
       corpTheme,
       orientationDeg,
       bulkheadEdge,
-      boundaries: finalBoundaries,
-      arteries: finalArteries,
-      crossings: finalCrossings,
-      cityBlocks: finalCityBlocks,
-      cityUtilities: finalUtilities,
-      overheadPipes: finalPipes,
-      evacCheckpoint: finalEvacCheckpoint,
-      objectiveAnchors: finalAnchors,
+      boundaries: canonicalBoundaries,
+      arteries,
+      crossings,
+      cityBlocks,
+      cityUtilities,
+      overheadPipes,
+      evacCheckpoint,
+      objectiveAnchors,
     },
-    blocks: finalBlocks,
-    zones: finalZones,
+    blocks,
+    zones,
     lootSpawns: [],
   };
 }

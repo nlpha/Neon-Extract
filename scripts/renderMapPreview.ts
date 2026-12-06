@@ -468,7 +468,7 @@ function renderMapToSvg(
         size: 12,
         bold: true,
       },
-      { text: `Orientation: ${layout.orientationDeg}°`, color: '#cbd5e1', size: 12 },
+      { text: `Spawn View/HUD Yaw: ${layout.orientationDeg}°`, color: '#cbd5e1', size: 12 },
       { text: `Bounds: ${map.bounds.width}m x ${map.bounds.depth}m (Nav ${map.navGridCellSize}m)`, color: '#94a3b8', size: 12 },
       { text: '------------------------------------', color: '#1e293b', size: 12 },
       { text: `At-Grade Arteries: ${layout.arteries.map((a) => a.kind).join(' + ')}`, color: '#f59e0b', size: 12 },

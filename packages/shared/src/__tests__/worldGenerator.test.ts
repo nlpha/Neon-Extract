@@ -100,9 +100,7 @@ test('WorldGenerator produces valid 540m v3 layouts with open arteries, mega-com
   assert.ok(sawBreach, 'Expected at least one blown-out compound BREACH');
 });
 
-test('WorldGenerator supports all 4 orientations (0/90/180/270) with symmetric structure', () => {
-  const expectedBulkhead: Record<number, string> = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
-
+test('WorldGenerator keeps canonical world geometry and stores orientationDeg as camera/HUD metadata', () => {
   const base = generateOuterLayerMap({
     seed: 'orient-test',
     corpTheme: 'VANGUARD',
@@ -119,10 +117,12 @@ test('WorldGenerator supports all 4 orientations (0/90/180/270) with symmetric s
     });
     const res = validateMap(m);
     assert.equal(res.valid, true, `Orientation ${deg}° failed: ${res.errors.join('; ')}`);
-    assert.equal(m.layout!.bulkheadEdge, expectedBulkhead[deg]);
-    assert.equal(m.layout!.cityBlocks.length, base.layout!.cityBlocks.length);
-    assert.equal(m.layout!.cityUtilities.length, base.layout!.cityUtilities.length);
-    assert.equal(m.layout!.overheadPipes.length, base.layout!.overheadPipes.length);
+    assert.equal(m.layout!.orientationDeg, deg);
+    assert.equal(m.layout!.bulkheadEdge, 'N');
+    assert.deepEqual(m.blocks, base.blocks);
+    assert.deepEqual(m.layout!.cityBlocks, base.layout!.cityBlocks);
+    assert.deepEqual(m.layout!.cityUtilities, base.layout!.cityUtilities);
+    assert.deepEqual(m.layout!.overheadPipes, base.layout!.overheadPipes);
   }
 });
 
