@@ -64,8 +64,58 @@ export function buildGround(
   asphaltBump.repeat.set(repX, repZ);
   asphaltRough.repeat.set(repX, repZ);
 
-  const groundGeo = ctx.tracker.trackGeo(new THREE.PlaneGeometry(map.bounds.width, map.bounds.depth));
-  groundGeo.rotateX(-Math.PI / 2);
+  const pitHoles: Array<{ x: number; z: number; r: number }> = [];
+  if (map.layout?.cityUtilities) {
+    for (const u of map.layout.cityUtilities) {
+      if (u.pitRadius > 0.25) {
+        pitHoles.push({ x: u.x, z: u.z, r: Math.max(0.5, u.pitRadius - 0.12) });
+      } else if (u.kind === 'COOLING_BASIN' && u.radius > 1.0) {
+        pitHoles.push({ x: u.x, z: u.z, r: Math.max(0.5, u.radius * 0.6) });
+      }
+    }
+  }
+
+  let groundGeo: THREE.BufferGeometry;
+  if (pitHoles.length > 0) {
+    const hwG = map.bounds.width * 0.5;
+    const hdG = map.bounds.depth * 0.5;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hwG, -hdG);
+    shape.lineTo(hwG, -hdG);
+    shape.lineTo(hwG, hdG);
+    shape.lineTo(-hwG, hdG);
+    shape.closePath();
+    for (const h of pitHoles) {
+      const hole = new THREE.Path();
+      hole.absarc(h.x, h.z, h.r, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+    }
+    const shaped = new THREE.ShapeGeometry(shape, 20);
+    shaped.rotateX(Math.PI / 2);
+    const idx = shaped.getIndex();
+    if (idx) {
+      for (let i = 0; i < idx.count; i += 3) {
+        const b = idx.getX(i + 1);
+        const c = idx.getX(i + 2);
+        idx.setX(i + 1, c);
+        idx.setX(i + 2, b);
+      }
+      idx.needsUpdate = true;
+    }
+    shaped.computeVertexNormals();
+    const pos = shaped.getAttribute('position');
+    const uv = new Float32Array(pos.count * 2);
+    // Match PlaneGeometry UVs where texture.repeat is (repX, repZ), so normalized 0..1 across bounds
+    for (let i = 0; i < pos.count; i++) {
+      uv[i * 2] = (pos.getX(i) + hwG) / map.bounds.width;
+      uv[i * 2 + 1] = (pos.getZ(i) + hdG) / map.bounds.depth;
+    }
+    shaped.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    groundGeo = ctx.tracker.trackGeo(shaped);
+  } else {
+    groundGeo = ctx.tracker.trackGeo(new THREE.PlaneGeometry(map.bounds.width, map.bounds.depth));
+    groundGeo.rotateX(-Math.PI / 2);
+  }
 
   const groundMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
