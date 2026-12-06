@@ -1,3 +1,4 @@
+import type { DevTools } from '../dev/DevTools.js';
 import type { CameraController } from '../engine/CameraController.js';
 import type { NetClient } from '../net/NetClient.js';
 import type { HUD } from '../ui/HUD.js';
@@ -6,6 +7,7 @@ export interface InputControllerContext {
   camCtrl: CameraController;
   hud: HUD;
   net: NetClient;
+  devTools?: DevTools | null;
   isActiveRaid: () => boolean;
   isShowcaseMode: () => boolean;
   getPlayerPosition: () => { x: number; z: number };
@@ -30,6 +32,10 @@ export class InputController {
     this.middleDragging = false;
   }
 
+  public getHeldKeys(): ReadonlySet<string> {
+    return this.keys;
+  }
+
   public applyCameraRotation(dtSec: number): void {
     if (this.keys.has('KeyQ')) this.ctx.camCtrl.rotateYaw(2.1 * dtSec);
     if (this.keys.has('KeyE')) this.ctx.camCtrl.rotateYaw(-2.1 * dtSec);
@@ -51,9 +57,22 @@ export class InputController {
   }
 
   public bind(): void {
-    const { camCtrl, hud, net } = this.ctx;
+    const { camCtrl, hud, net, devTools } = this.ctx;
 
     window.addEventListener('keydown', (e) => {
+      if (devTools) {
+        const wasFreeCam = devTools.freeCamActive;
+        if (devTools.handleKeyDown(e)) {
+          if (!wasFreeCam && devTools.freeCamActive) {
+            net.latched.firingHeld = false;
+          }
+          return;
+        }
+        if (devTools.freeCamActive) {
+          this.keys.add(e.code);
+          return;
+        }
+      }
       if (this.ctx.isShowcaseMode()) {
         this.keys.add(e.code);
         if (e.code === 'KeyV') {
@@ -136,6 +155,14 @@ export class InputController {
     });
 
     window.addEventListener('mousedown', (e) => {
+      if (devTools?.freeCamActive) {
+        if (e.button === 1) {
+          e.preventDefault();
+          this.middleDragging = true;
+          this.lastDragX = e.clientX;
+        }
+        return;
+      }
       if (this.ctx.isShowcaseMode()) {
         if (e.button === 1) {
           e.preventDefault();
@@ -165,12 +192,17 @@ export class InputController {
       else if (e.button === 1) this.middleDragging = false;
     });
 
-    window.addEventListener('wheel', (e) => {
-      if (!this.ctx.isActiveRaid() || hud.inventoryOpen || hud.containerOpen) return;
-      if (Math.abs(e.deltaY) > 0) {
-        net.latched.activeWeaponSlot = net.latched.activeWeaponSlot === 0 ? 1 : 0;
-      }
-    });
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (devTools?.handleWheel(e)) return;
+        if (!this.ctx.isActiveRaid() || hud.inventoryOpen || hud.containerOpen) return;
+        if (Math.abs(e.deltaY) > 0) {
+          net.latched.activeWeaponSlot = net.latched.activeWeaponSlot === 0 ? 1 : 0;
+        }
+      },
+      { passive: false }
+    );
 
     window.addEventListener('contextmenu', (e) => e.preventDefault());
 

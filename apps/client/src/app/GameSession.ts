@@ -9,6 +9,7 @@ import {
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 import { SpatialAudio } from '../audio/SpatialAudio.js';
+import { DevTools } from '../dev/DevTools.js';
 import { AimIndicator } from '../engine/AimIndicator.js';
 import type { AssetLoader } from '../engine/AssetLoader.js';
 import { AIM_PLANE_Y } from '../engine/CameraController.js';
@@ -31,6 +32,7 @@ export interface GameSessionOptions {
   pipeline: RenderPipeline;
   assetLoader: AssetLoader;
   mapDef: MapDefinition;
+  enableDevTools?: boolean;
 }
 
 function disposeAimIndicator(ind: AimIndicator): void {
@@ -67,6 +69,7 @@ export class GameSession {
   private readonly hud: HUD;
   private readonly lobby: LobbyUI;
   private readonly input: InputController;
+  private readonly devTools: DevTools | null;
 
   private readonly showcaseOverlay: HTMLElement;
   private readonly showcaseMetaEl: HTMLElement;
@@ -165,10 +168,15 @@ export class GameSession {
       }
     );
 
+    this.devTools = opts.enableDevTools
+      ? new DevTools(this.appEl, this.pipeline.scene, this.pipeline.camCtrl, opts.mapDef)
+      : null;
+
     this.input = new InputController({
       camCtrl: this.pipeline.camCtrl,
       hud: this.hud,
       net: this.net,
+      devTools: this.devTools,
       isActiveRaid: () => this.activeRaid,
       isShowcaseMode: () => this.showcaseMode,
       getPlayerPosition: () => this.prediction.getInterpolatedPosition(),
@@ -226,6 +234,7 @@ export class GameSession {
     this.pipeline.scene.add(this.mapRenderer.group, this.aimIndicator.group);
     this.prediction = await PredictionEngine.create(nextMap);
     this.hud.setMap(nextMap);
+    this.devTools?.setMap(nextMap);
   }
 
   private async enterShowcaseMode(): Promise<void> {
@@ -256,6 +265,7 @@ export class GameSession {
 
   private async exitShowcaseMode(): Promise<void> {
     if (!this.showcaseMode) return;
+    this.devTools?.disableFreeCam();
     this.showcaseMode = false;
     this.showcaseData = null;
     this.showcaseOverlay.style.display = 'none';
@@ -268,6 +278,7 @@ export class GameSession {
   }
 
   private resetRaidSession(): void {
+    this.devTools?.disableFreeCam();
     this.input.reset();
     this.net.latched.firingHeld = false;
     this.latestSnap = null;
@@ -386,12 +397,19 @@ export class GameSession {
 
   private updateRaidFrame(dtMs: number, dtSec: number, now: number, snap: ServerSnapshotPacket): void {
     const { camCtrl } = this.pipeline;
-    this.input.applyCameraRotation(dtSec);
-    const { moveX, moveZ } = this.input.getMovementVector();
+    const freeCam = this.devTools?.freeCamActive ?? false;
+    let moveX = 0;
+    let moveZ = 0;
+    let cursor = { x: 0, z: 0 };
 
-    const playerPos = this.prediction.getInterpolatedPosition();
-    const cursor = this.input.getAimCursor();
-    this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
+    if (!freeCam) {
+      this.input.applyCameraRotation(dtSec);
+      ({ moveX, moveZ } = this.input.getMovementVector());
+
+      const playerPos = this.prediction.getInterpolatedPosition();
+      cursor = this.input.getAimCursor();
+      this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
+    }
 
     this.prediction.advanceFrame(dtMs, moveX, moveZ, (mx, mz) =>
       this.net.sendInput(mx, mz, this.lastAimYaw)
@@ -401,16 +419,32 @@ export class GameSession {
     const sandeActive = snap.self.statusEffects.includes('SANDEVISTAN');
     const spawnProtect = snap.self.statusEffects.includes('SPAWN_PROTECT');
 
-    camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
-    this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
-    const renderCursor = this.input.getAimCursor();
-    this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
-    this.audio.updateListener(updatedPos.x, updatedPos.z, camCtrl.yaw);
+    let focusX = updatedPos.x;
+    let focusZ = updatedPos.z;
+    let renderCursor = cursor;
 
-    const hasWideLens = this.currentInv?.loadout.implants.optics?.itemId === 'wide_angle_lens';
-    const fovDeg = DEFAULT_FOV_DEG + (hasWideLens ? 25 : 0);
-    this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, fovDeg, DEFAULT_FOV_RANGE_M);
-    this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
+    if (freeCam && this.devTools) {
+      const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
+      focusX = fc.x;
+      focusZ = fc.z;
+      this.pipeline.updateShadowFocus(focusX, focusZ);
+      this.audio.updateListener(focusX, focusZ, camCtrl.yaw);
+      this.visibility.setFullBright();
+      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
+    } else {
+      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
+      this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
+      renderCursor = this.input.getAimCursor();
+      this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
+      this.audio.updateListener(updatedPos.x, updatedPos.z, camCtrl.yaw);
+
+      const hasWideLens = this.currentInv?.loadout.implants.optics?.itemId === 'wide_angle_lens';
+      const fovDeg = DEFAULT_FOV_DEG + (hasWideLens ? 25 : 0);
+      this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, fovDeg, DEFAULT_FOV_RANGE_M);
+      this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
+    }
+
     this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
     this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, 1.0, updatedPos.z);
 
@@ -422,7 +456,7 @@ export class GameSession {
     const { entities } = this.net.getInterpolatedEntities();
     this.entityRenderer.updateRemoteEntities(
       entities,
-      (ex, ez) => this.visibility.isPointInVisualFov(ex, ez),
+      (ex, ez) => freeCam || this.visibility.isPointInVisualFov(ex, ez),
       now * 0.001
     );
 
@@ -450,15 +484,19 @@ export class GameSession {
         : null;
 
     this.mapRenderer.updateExtractionZones(snap.extractionZones, now * 0.001);
-    this.mapRenderer.updateAtmosphere(dtSec, updatedPos.x, updatedPos.z);
-    this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
-    this.mapRenderer.updateCutaway(
-      dtSec,
-      camCtrl.camera.position,
-      this.sharedUniforms.uPlayerPos.value,
-      this.cursorVec
-    );
-    this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
+    this.mapRenderer.updateAtmosphere(dtSec, focusX, focusZ);
+    if (freeCam) {
+      this.mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, this.sharedUniforms.uPlayerPos.value);
+    } else {
+      this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
+      this.mapRenderer.updateCutaway(
+        dtSec,
+        camCtrl.camera.position,
+        this.sharedUniforms.uPlayerPos.value,
+        this.cursorVec
+      );
+      this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
+    }
 
     let targetExtract = this.extractPads[0] ?? null;
     if (this.extractPads.length > 1) {
@@ -494,47 +532,73 @@ export class GameSession {
 
   private updateShowcaseFrame(dtMs: number, dtSec: number, now: number, data: ShowcaseSceneData): void {
     const { camCtrl } = this.pipeline;
-    this.input.applyCameraRotation(dtSec);
-    const { moveX, moveZ } = this.input.getMovementVector();
+    const freeCam = this.devTools?.freeCamActive ?? false;
+    let moveX = 0;
+    let moveZ = 0;
+    let cursor = { x: 0, z: 0 };
 
-    const playerPos = this.prediction.getInterpolatedPosition();
-    const cursor = this.input.getAimCursor();
-    this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
+    if (!freeCam) {
+      this.input.applyCameraRotation(dtSec);
+      ({ moveX, moveZ } = this.input.getMovementVector());
+
+      const playerPos = this.prediction.getInterpolatedPosition();
+      cursor = this.input.getAimCursor();
+      this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
+    }
     this.prediction.advanceFrame(dtMs, moveX, moveZ, () => 0);
 
     const updatedPos = this.prediction.getInterpolatedPosition();
-    camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
-    this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
-    const renderCursor = this.input.getAimCursor();
-    this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
+    let focusX = updatedPos.x;
+    let focusZ = updatedPos.z;
+    let renderCursor = cursor;
 
-    if (this.showcaseFullBright) {
+    if (freeCam && this.devTools) {
+      const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
+      focusX = fc.x;
+      focusZ = fc.z;
+      this.pipeline.updateShadowFocus(focusX, focusZ);
       this.visibility.setFullBright();
       this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
     } else {
-      this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
-      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
+      this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
+      renderCursor = this.input.getAimCursor();
+      this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
+
+      if (this.showcaseFullBright) {
+        this.visibility.setFullBright();
+        this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      } else {
+        this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
+        this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      }
+      this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
     }
-    this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
+
     this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
     this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, 1.0, updatedPos.z);
 
     this.entityRenderer.updateLocal(updatedPos.x, updatedPos.z, this.lastAimYaw, false, false);
     this.entityRenderer.updateRemoteEntities(
       data.sampleEntities,
-      (ex, ez) => this.showcaseFullBright || this.visibility.isPointInVisualFov(ex, ez),
+      (ex, ez) => freeCam || this.showcaseFullBright || this.visibility.isPointInVisualFov(ex, ez),
       now * 0.001
     );
     this.mapRenderer.updateExtractionZones([], now * 0.001);
-    this.mapRenderer.updateAtmosphere(dtSec, updatedPos.x, updatedPos.z);
-    this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
-    this.mapRenderer.updateCutaway(
-      dtSec,
-      camCtrl.camera.position,
-      this.sharedUniforms.uPlayerPos.value,
-      this.cursorVec
-    );
-    this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
+    this.mapRenderer.updateAtmosphere(dtSec, focusX, focusZ);
+    if (freeCam) {
+      this.mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, this.sharedUniforms.uPlayerPos.value);
+    } else {
+      this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
+      this.mapRenderer.updateCutaway(
+        dtSec,
+        camCtrl.camera.position,
+        this.sharedUniforms.uPlayerPos.value,
+        this.cursorVec
+      );
+      this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
+    }
 
     for (let i = 0; i < data.labels.length; i++) {
       const lbl = data.labels[i];
@@ -558,6 +622,19 @@ export class GameSession {
 
   private updateLobbyFrame(dtSec: number, now: number): void {
     const { camCtrl } = this.pipeline;
+    if (this.devTools?.freeCamActive) {
+      const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
+      this.pipeline.updateShadowFocus(fc.x, fc.z);
+      this.visibility.setFullBright();
+      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      this.sharedUniforms.uFovCenter.value.set(fc.x, fc.z);
+      this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
+      this.sharedUniforms.uPlayerPos.value.set(fc.x, 1.0, fc.z);
+      this.mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, this.sharedUniforms.uPlayerPos.value);
+      this.mapRenderer.updateExtractionZones([], now * 0.001);
+      this.mapRenderer.updateAtmosphere(dtSec, fc.x, fc.z);
+      return;
+    }
     camCtrl.rotateYaw(0.18 * dtSec);
     camCtrl.update(dtSec, 0, 0, 0, 0);
     this.pipeline.updateShadowFocus(0, 0);
@@ -586,6 +663,19 @@ export class GameSession {
       this.updateShowcaseFrame(dtMs, dtSec, now, this.showcaseData);
     } else {
       this.updateLobbyFrame(dtSec, now);
+    }
+
+    if (this.devTools) {
+      this.devTools.updateHud(now, {
+        fps: this.fpsAvg,
+        tick: this.activeRaid && this.latestSnap ? this.latestSnap.tick : null,
+        playerPos:
+          (this.activeRaid && this.latestSnap) || (this.showcaseMode && this.showcaseData)
+            ? this.prediction.getInterpolatedPosition()
+            : null,
+        cameraPos: this.pipeline.camCtrl.getAnchor(),
+        cameraHeight: this.pipeline.camCtrl.camera.position.y,
+      });
     }
 
     this.vfx.update(dtSec);

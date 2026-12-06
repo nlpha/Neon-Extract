@@ -33,6 +33,7 @@ async function bootstrap(): Promise<void> {
   const appEl = document.getElementById('app')!;
   const searchParams = new URLSearchParams(window.location.search);
   const isEditorMode = searchParams.get('editor') === '1';
+  const isDevToolsEnabled = import.meta.env.DEV || searchParams.get('dev') === '1';
 
   const { mapDef, initialValidation } = await loadInitialMap(isEditorMode);
 
@@ -81,6 +82,7 @@ async function bootstrap(): Promise<void> {
     pipeline,
     assetLoader,
     mapDef,
+    enableDevTools: isDevToolsEnabled,
   });
   await session.start();
 }
