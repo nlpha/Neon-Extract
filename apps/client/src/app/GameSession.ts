@@ -1,0 +1,594 @@
+import * as THREE from 'three';
+import {
+  DEFAULT_FOV_DEG,
+  DEFAULT_FOV_RANGE_M,
+  dirToYaw,
+  type InventorySyncPacket,
+  type MapDefinition,
+  type MapZone,
+  type ServerSnapshotPacket,
+} from '@neon-extract/shared';
+import { SpatialAudio } from '../audio/SpatialAudio.js';
+import { AimIndicator } from '../engine/AimIndicator.js';
+import type { AssetLoader } from '../engine/AssetLoader.js';
+import { AIM_PLANE_Y } from '../engine/CameraController.js';
+import { EntityRenderer } from '../engine/EntityRenderer.js';
+import { MapRenderer } from '../engine/MapRenderer.js';
+import { createSharedShaderUniforms, type SharedShaderUniforms } from '../engine/Shaders.js';
+import { createShowcaseSceneData, type ShowcaseSceneData } from '../engine/ShowcaseMap.js';
+import { VfxManager } from '../engine/VfxManager.js';
+import { VisibilitySystem } from '../engine/VisibilitySystem.js';
+import { ApiClient } from '../net/ApiClient.js';
+import { NetClient } from '../net/NetClient.js';
+import { PredictionEngine } from '../net/Prediction.js';
+import { HUD } from '../ui/HUD.js';
+import { LobbyUI } from '../ui/LobbyUI.js';
+import { InputController } from './InputController.js';
+import type { RenderPipeline } from './RenderPipeline.js';
+
+export interface GameSessionOptions {
+  appEl: HTMLElement;
+  pipeline: RenderPipeline;
+  assetLoader: AssetLoader;
+  mapDef: MapDefinition;
+}
+
+function disposeAimIndicator(ind: AimIndicator): void {
+  const mats = new Set<THREE.Material>();
+  const geos = new Set<THREE.BufferGeometry>();
+  ind.group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      geos.add(obj.geometry);
+      if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+      else if (obj.material) mats.add(obj.material);
+    }
+  });
+  geos.forEach((g) => g.dispose());
+  mats.forEach((m) => m.dispose());
+}
+
+export class GameSession {
+  private readonly appEl: HTMLElement;
+  private readonly pipeline: RenderPipeline;
+  private readonly assetLoader: AssetLoader;
+  private readonly baseMap: MapDefinition;
+  private readonly extractPads: MapZone[];
+
+  private visibility: VisibilitySystem;
+  private readonly sharedUniforms: SharedShaderUniforms;
+  private mapRenderer: MapRenderer;
+  private readonly entityRenderer: EntityRenderer;
+  private readonly vfx: VfxManager;
+  private aimIndicator: AimIndicator;
+  private readonly audio: SpatialAudio;
+  private readonly api: ApiClient;
+  private readonly net: NetClient;
+  private prediction: PredictionEngine;
+  private readonly hud: HUD;
+  private readonly lobby: LobbyUI;
+  private readonly input: InputController;
+
+  private readonly showcaseOverlay: HTMLElement;
+  private readonly showcaseMetaEl: HTMLElement;
+  private readonly showcaseLabelsHost: HTMLElement;
+  private readonly showcaseLabelEls: HTMLElement[] = [];
+
+  private activeRaid = false;
+  private showcaseMode = false;
+  private showcaseFullBright = true;
+  private showcaseData: ShowcaseSceneData | null = null;
+  private latestSnap: ServerSnapshotPacket | null = null;
+  private currentInv: InventorySyncPacket | null = null;
+  private needInitialSnapReset = true;
+
+  private lastTime = performance.now();
+  private fpsAvg = 60;
+  private lastAimYaw = 0;
+  private readonly cursorVec = new THREE.Vector3();
+
+  private constructor(opts: GameSessionOptions, prediction: PredictionEngine) {
+    this.appEl = opts.appEl;
+    this.pipeline = opts.pipeline;
+    this.assetLoader = opts.assetLoader;
+    this.baseMap = opts.mapDef;
+    this.prediction = prediction;
+
+    this.visibility = new VisibilitySystem(opts.mapDef);
+    this.sharedUniforms = createSharedShaderUniforms(this.visibility.maskTexture);
+    this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+
+    this.mapRenderer = new MapRenderer(opts.mapDef, this.sharedUniforms, this.assetLoader);
+    this.entityRenderer = new EntityRenderer();
+    this.vfx = new VfxManager(opts.mapDef);
+    this.aimIndicator = new AimIndicator(opts.mapDef);
+    this.pipeline.scene.add(
+      this.mapRenderer.group,
+      this.entityRenderer.group,
+      this.vfx.group,
+      this.aimIndicator.group
+    );
+
+    this.audio = new SpatialAudio();
+    this.api = new ApiClient();
+    this.net = new NetClient();
+    this.extractPads = opts.mapDef.zones.filter((z) => z.type === 'EXTRACTION_PAD');
+
+    this.showcaseOverlay = document.createElement('div');
+    this.showcaseOverlay.style.cssText =
+      'position:fixed;inset:0;pointer-events:none;z-index:45;display:none;font-family:monospace;';
+    this.showcaseOverlay.innerHTML = `
+    <div style="position:absolute;top:12px;left:12px;pointer-events:auto;background:rgba(12,15,20,0.88);border:1px solid #4a5566;padding:10px 14px;color:#d2dae2;display:flex;align-items:center;gap:12px;">
+      <div>
+        <div style="font-size:13px;font-weight:700;color:#ff9633;">SECTOR 09 // ASSET &amp; ENTITY SHOWCASE</div>
+        <div id="ne-sc-meta" style="font-size:11px;color:#9aa9b8;margin-top:2px;">WASD Move &bull; Q/E or MMB Rotate &bull; V Toggle FOV/Full-Bright &bull; Mode: FULL-BRIGHT</div>
+      </div>
+      <button type="button" id="ne-sc-toggle-fov" class="btn-small">Toggle FOV [V]</button>
+      <button type="button" id="ne-sc-exit" class="btn-small amber">EXIT SHOWCASE</button>
+    </div>
+    <div id="ne-sc-labels"></div>
+  `;
+    this.appEl.appendChild(this.showcaseOverlay);
+    this.showcaseMetaEl = this.showcaseOverlay.querySelector('#ne-sc-meta') as HTMLElement;
+    this.showcaseLabelsHost = this.showcaseOverlay.querySelector('#ne-sc-labels') as HTMLElement;
+
+    this.showcaseOverlay.querySelector('#ne-sc-toggle-fov')!.addEventListener('click', () => {
+      this.toggleShowcaseFov();
+    });
+    this.showcaseOverlay.querySelector('#ne-sc-exit')!.addEventListener('click', () => {
+      void this.exitShowcaseMode();
+    });
+
+    this.hud = new HUD(
+      this.appEl,
+      (pkt) => this.net.sendAction(pkt),
+      () => {
+        this.lobby.show();
+        void this.lobby.refresh();
+      }
+    );
+    this.hud.setMap(opts.mapDef);
+
+    this.lobby = new LobbyUI(
+      this.appEl,
+      this.api,
+      async (callsign) => {
+        this.audio.unlock();
+        const { raidTicket, wsUrl } = await this.api.deploy(callsign);
+        this.needInitialSnapReset = true;
+        await this.net.connectWithTicket(raidTicket, wsUrl);
+        this.lobby.hide();
+        this.activeRaid = true;
+        this.hud.showRaidHud();
+      },
+      () => {
+        void this.enterShowcaseMode();
+      }
+    );
+
+    this.input = new InputController({
+      camCtrl: this.pipeline.camCtrl,
+      hud: this.hud,
+      net: this.net,
+      isActiveRaid: () => this.activeRaid,
+      isShowcaseMode: () => this.showcaseMode,
+      getPlayerPosition: () => this.prediction.getInterpolatedPosition(),
+      onToggleShowcaseFov: () => this.toggleShowcaseFov(),
+      onExitShowcase: () => {
+        void this.exitShowcaseMode();
+      },
+    });
+
+    this.bindNetEvents();
+    this.input.bind();
+  }
+
+  public static async create(opts: GameSessionOptions): Promise<GameSession> {
+    const prediction = await PredictionEngine.create(opts.mapDef);
+    return new GameSession(opts, prediction);
+  }
+
+  public async start(): Promise<void> {
+    await this.api.ensureGuestAuth();
+    await this.lobby.refresh();
+    if (new URLSearchParams(window.location.search).get('showcase') === '1') {
+      await this.enterShowcaseMode();
+    }
+    this.lastTime = performance.now();
+    requestAnimationFrame(this.frame);
+  }
+
+  private toggleShowcaseFov(): void {
+    this.showcaseFullBright = !this.showcaseFullBright;
+    this.updateShowcaseMeta();
+  }
+
+  private updateShowcaseMeta(): void {
+    this.showcaseMetaEl.textContent = `WASD Move \u2022 Q/E or MMB Rotate \u2022 V Toggle FOV/Full-Bright \u2022 Mode: ${
+      this.showcaseFullBright ? 'FULL-BRIGHT' : 'FOV CONE (115\u00B0 / 30m)'
+    }`;
+  }
+
+  private async swapSceneMap(nextMap: MapDefinition): Promise<void> {
+    this.pipeline.scene.remove(this.mapRenderer.group, this.aimIndicator.group);
+    this.mapRenderer.dispose();
+    disposeAimIndicator(this.aimIndicator);
+    this.visibility.maskTexture.dispose();
+    this.prediction.dispose();
+    this.entityRenderer.clearRemoteEntities();
+    this.vfx.clear();
+    this.vfx.setMap(nextMap);
+
+    this.visibility = new VisibilitySystem(nextMap);
+    this.sharedUniforms.uFovMaskTex.value = this.visibility.maskTexture;
+    this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+    this.mapRenderer = new MapRenderer(nextMap, this.sharedUniforms, this.assetLoader);
+    this.aimIndicator = new AimIndicator(nextMap);
+    this.pipeline.scene.add(this.mapRenderer.group, this.aimIndicator.group);
+    this.prediction = await PredictionEngine.create(nextMap);
+    this.hud.setMap(nextMap);
+  }
+
+  private async enterShowcaseMode(): Promise<void> {
+    if (this.showcaseMode || this.activeRaid) return;
+    this.showcaseData = createShowcaseSceneData();
+    await this.swapSceneMap(this.showcaseData.map);
+    const spawn = this.showcaseData.map.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
+    this.prediction.resetPosition(spawn?.x ?? 0, spawn?.z ?? 12);
+    this.pipeline.camCtrl.yaw = 0;
+
+    this.showcaseLabelsHost.innerHTML = '';
+    this.showcaseLabelEls.length = 0;
+    for (const lbl of this.showcaseData.labels) {
+      const el = document.createElement('div');
+      el.textContent = lbl.text;
+      el.style.cssText =
+        'position:absolute;transform:translate(-50%,-100%);background:rgba(12,15,20,0.82);border:1px solid rgba(140,155,170,0.55);color:#d2dae2;padding:2px 6px;font-size:10px;white-space:nowrap;pointer-events:none;';
+      this.showcaseLabelsHost.appendChild(el);
+      this.showcaseLabelEls.push(el);
+    }
+
+    this.showcaseMode = true;
+    this.showcaseFullBright = true;
+    this.updateShowcaseMeta();
+    this.lobby.hide();
+    this.showcaseOverlay.style.display = 'block';
+  }
+
+  private async exitShowcaseMode(): Promise<void> {
+    if (!this.showcaseMode) return;
+    this.showcaseMode = false;
+    this.showcaseData = null;
+    this.showcaseOverlay.style.display = 'none';
+    this.showcaseLabelsHost.innerHTML = '';
+    this.showcaseLabelEls.length = 0;
+    this.input.reset();
+    await this.swapSceneMap(this.baseMap);
+    this.lobby.show();
+    void this.lobby.refresh();
+  }
+
+  private resetRaidSession(): void {
+    this.input.reset();
+    this.net.latched.firingHeld = false;
+    this.latestSnap = null;
+    this.currentInv = null;
+    this.entityRenderer.clearRemoteEntities();
+    this.vfx.clear();
+  }
+
+  private bindNetEvents(): void {
+    const { camCtrl } = this.pipeline;
+
+    this.net.onJoinAck = () => {
+      this.needInitialSnapReset = true;
+    };
+
+    this.net.onDisconnect = () => {
+      if (!this.activeRaid) return;
+      this.activeRaid = false;
+      this.resetRaidSession();
+      this.hud.showPostRaid(
+        'CONNECTION LOST',
+        'Disconnected from Sector 09 server. Return to Stash Hub to redeploy or reconnect.'
+      );
+    };
+
+    this.net.onInventorySync = (inv) => {
+      this.currentInv = inv;
+      this.hud.updateInventorySync(inv);
+    };
+
+    this.net.onContainerSync = (cont) => {
+      this.hud.updateContainerSync(cont);
+    };
+
+    this.net.onSnapshot = (snap) => {
+      this.latestSnap = snap;
+      if (this.needInitialSnapReset) {
+        this.needInitialSnapReset = false;
+        this.prediction.resetPosition(snap.self.x, snap.self.z);
+      } else {
+        this.prediction.reconcile(snap);
+      }
+
+      this.vfx.spawnCombatEvents(snap.combatEvents, (x, z, weaponId) => {
+        this.audio.playCoverImpact(x, z, weaponId);
+      });
+      let localRecoilApplied = false;
+      let hitConfirmShield = false;
+      let hitConfirmHp = false;
+      for (const ev of snap.combatEvents) {
+        if (
+          !localRecoilApplied &&
+          ev.kind === 'TRACER' &&
+          ev.sourceId === this.net.selfEntityId &&
+          ev.toX !== undefined &&
+          ev.toZ !== undefined &&
+          ev.weaponId !== 'mono_blade'
+        ) {
+          localRecoilApplied = true;
+          const mag =
+            ev.weaponId === 'breacher_shotgun'
+              ? 0.18
+              : ev.weaponId === 'helios_rail'
+                ? 0.15
+                : ev.weaponId === 'kestrel_ar'
+                  ? 0.11
+                  : 0.08;
+          camCtrl.addRecoilKick(ev.toX - ev.fromX, ev.toZ - ev.fromZ, mag);
+        } else if (ev.kind === 'HIT_CONFIRM') {
+          if (ev.isShieldHit) hitConfirmShield = true;
+          else hitConfirmHp = true;
+        } else if (ev.kind === 'DAMAGE_TAKEN') {
+          this.hud.triggerDamageFlash();
+          this.audio.playDamageTaken(Boolean(ev.isShieldHit));
+          camCtrl.addDamageJolt(ev.isShieldHit ? 0.11 : 0.17);
+        }
+      }
+      if (hitConfirmShield) this.audio.playHitConfirm(true);
+      if (hitConfirmHp) this.audio.playHitConfirm(false);
+      for (const sev of snap.soundEvents) {
+        this.audio.playSoundEvent(sev);
+      }
+      this.vfx.syncIntelPings(snap.intelPings, snap.serverTime);
+    };
+
+    this.net.onRaidEvent = (ev) => {
+      if (ev.event === 'VAULT_RESTOCKED') {
+        this.hud.showToast('R&D VAULTS RESTOCKED');
+        return;
+      }
+      if (ev.event === 'SECTOR_RESET_WARNING') {
+        this.hud.showToast(`BLACKOUT SURGE IN ${ev.secondsUntilPurge ?? 60}s`);
+        return;
+      }
+
+      this.activeRaid = false;
+      this.resetRaidSession();
+      this.net.close();
+      if (ev.event === 'EXTRACT_SUCCESS') {
+        const ovText =
+          (ev.overflowCount ?? 0) > 0
+            ? ` (${ev.overflowCount} item(s) placed in Extraction Overflow)`
+            : '';
+        this.hud.showPostRaid(
+          'EXTRACTION COMPLETE',
+          `Banked ${ev.creditsExtracted ?? 0} Credits and ${ev.itemsExtractedCount ?? 0} item(s).${ovText}`
+        );
+      } else if (ev.event === 'PLAYER_DIED') {
+        this.hud.showPostRaid(
+          'SIGNAL TERMINATED',
+          `Eliminated by ${ev.killerName ?? 'Hostile Threat'}. Neural Cache contents preserved.`
+        );
+      }
+    };
+  }
+
+  private updateRaidFrame(dtMs: number, dtSec: number, now: number, snap: ServerSnapshotPacket): void {
+    const { camCtrl } = this.pipeline;
+    this.input.applyCameraRotation(dtSec);
+    const { moveX, moveZ } = this.input.getMovementVector();
+
+    const playerPos = this.prediction.getInterpolatedPosition();
+    const cursor = this.input.getAimCursor();
+    this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
+
+    this.prediction.advanceFrame(dtMs, moveX, moveZ, (mx, mz) =>
+      this.net.sendInput(mx, mz, this.lastAimYaw)
+    );
+
+    const updatedPos = this.prediction.getInterpolatedPosition();
+    const sandeActive = snap.self.statusEffects.includes('SANDEVISTAN');
+    const spawnProtect = snap.self.statusEffects.includes('SPAWN_PROTECT');
+
+    camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
+    this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
+    const renderCursor = this.input.getAimCursor();
+    this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
+    this.audio.updateListener(updatedPos.x, updatedPos.z, camCtrl.yaw);
+
+    const hasWideLens = this.currentInv?.loadout.implants.optics?.itemId === 'wide_angle_lens';
+    const fovDeg = DEFAULT_FOV_DEG + (hasWideLens ? 25 : 0);
+    this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, fovDeg, DEFAULT_FOV_RANGE_M);
+    this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
+    this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
+    this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, 1.0, updatedPos.z);
+
+    this.entityRenderer.updateLocal(updatedPos.x, updatedPos.z, this.lastAimYaw, spawnProtect, sandeActive);
+    if (sandeActive) {
+      this.vfx.spawnSandevistanGhost(dtSec, updatedPos.x, updatedPos.z, this.lastAimYaw);
+    }
+
+    const { entities } = this.net.getInterpolatedEntities();
+    this.entityRenderer.updateRemoteEntities(
+      entities,
+      (ex, ez) => this.visibility.isPointInVisualFov(ex, ez),
+      now * 0.001
+    );
+
+    if (this.hud.containerOpen && this.hud.openContainerId) {
+      const openEnt = entities.find((e) => e.id === this.hud.openContainerId);
+      if (!openEnt || Math.hypot(openEnt.x - updatedPos.x, openEnt.z - updatedPos.z) > 4.0) {
+        this.hud.closeContainer();
+      }
+    }
+
+    const nearCont = entities.find(
+      (e) =>
+        e.kind === 'LOOT_CONTAINER' &&
+        Math.hypot(e.x - updatedPos.x, e.z - updatedPos.z) <= 3.5
+    );
+    const nearLoot = entities.find(
+      (e) => e.kind === 'LOOT' && Math.hypot(e.x - updatedPos.x, e.z - updatedPos.z) <= 2.8
+    );
+    const promptText = nearCont
+      ? nearCont.itemId === 'VAULT'
+        ? '[F] INSPECT R&D VAULT'
+        : '[F] INSPECT DEATH BOX'
+      : nearLoot
+        ? '[F] PICK UP LOOT'
+        : null;
+
+    this.mapRenderer.updateExtractionZones(snap.extractionZones, now * 0.001);
+    this.mapRenderer.updateAtmosphere(dtSec, updatedPos.x, updatedPos.z);
+    this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
+    this.mapRenderer.updateCutaway(
+      dtSec,
+      camCtrl.camera.position,
+      this.sharedUniforms.uPlayerPos.value,
+      this.cursorVec
+    );
+    this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
+
+    let targetExtract = this.extractPads[0] ?? null;
+    if (this.extractPads.length > 1) {
+      const activeZone = snap.extractionZones.find((ez) => ez.beaconActive);
+      if (activeZone) {
+        const matched = this.extractPads.find((p) => p.id === activeZone.zoneId);
+        if (matched) targetExtract = matched;
+      } else {
+        let bestDistSq = Infinity;
+        for (const pad of this.extractPads) {
+          const dx = pad.x - updatedPos.x;
+          const dz = pad.z - updatedPos.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            targetExtract = pad;
+          }
+        }
+      }
+    }
+
+    const padScreenPos = targetExtract
+      ? camCtrl.projectToScreen(
+          targetExtract.x,
+          0.5,
+          targetExtract.z,
+          window.innerWidth,
+          window.innerHeight
+        )
+      : null;
+    this.hud.update(snap, this.fpsAvg, camCtrl.yaw, padScreenPos, promptText);
+  }
+
+  private updateShowcaseFrame(dtMs: number, dtSec: number, now: number, data: ShowcaseSceneData): void {
+    const { camCtrl } = this.pipeline;
+    this.input.applyCameraRotation(dtSec);
+    const { moveX, moveZ } = this.input.getMovementVector();
+
+    const playerPos = this.prediction.getInterpolatedPosition();
+    const cursor = this.input.getAimCursor();
+    this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
+    this.prediction.advanceFrame(dtMs, moveX, moveZ, () => 0);
+
+    const updatedPos = this.prediction.getInterpolatedPosition();
+    camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
+    this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
+    const renderCursor = this.input.getAimCursor();
+    this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
+
+    if (this.showcaseFullBright) {
+      this.visibility.setFullBright();
+      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+    } else {
+      this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
+      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+    }
+    this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
+    this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
+    this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, 1.0, updatedPos.z);
+
+    this.entityRenderer.updateLocal(updatedPos.x, updatedPos.z, this.lastAimYaw, false, false);
+    this.entityRenderer.updateRemoteEntities(
+      data.sampleEntities,
+      (ex, ez) => this.showcaseFullBright || this.visibility.isPointInVisualFov(ex, ez),
+      now * 0.001
+    );
+    this.mapRenderer.updateExtractionZones([], now * 0.001);
+    this.mapRenderer.updateAtmosphere(dtSec, updatedPos.x, updatedPos.z);
+    this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
+    this.mapRenderer.updateCutaway(
+      dtSec,
+      camCtrl.camera.position,
+      this.sharedUniforms.uPlayerPos.value,
+      this.cursorVec
+    );
+    this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
+
+    for (let i = 0; i < data.labels.length; i++) {
+      const lbl = data.labels[i];
+      const el = this.showcaseLabelEls[i];
+      const proj = camCtrl.projectToScreen(
+        lbl.x,
+        lbl.y,
+        lbl.z,
+        window.innerWidth,
+        window.innerHeight
+      );
+      if (proj.inFront) {
+        el.style.display = 'block';
+        el.style.left = `${Math.round(proj.x)}px`;
+        el.style.top = `${Math.round(proj.y)}px`;
+      } else {
+        el.style.display = 'none';
+      }
+    }
+  }
+
+  private updateLobbyFrame(dtSec: number, now: number): void {
+    const { camCtrl } = this.pipeline;
+    camCtrl.rotateYaw(0.18 * dtSec);
+    camCtrl.update(dtSec, 0, 0, 0, 0);
+    this.pipeline.updateShadowFocus(0, 0);
+    this.visibility.update(0, 0, now * 0.0004, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
+    this.sharedUniforms.uFovCenter.value.set(0, 0);
+    this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
+    this.sharedUniforms.uPlayerPos.value.set(0, 1.0, 0);
+    this.mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, this.sharedUniforms.uPlayerPos.value);
+    this.mapRenderer.updateExtractionZones([], now * 0.001);
+    this.mapRenderer.updateAtmosphere(dtSec, 0, 0);
+  }
+
+  private readonly frame = (now: number): void => {
+    requestAnimationFrame(this.frame);
+    const dtMs = Math.min(100, now - this.lastTime);
+    const dtSec = dtMs / 1000;
+    this.lastTime = now;
+
+    if (dtSec > 0) {
+      this.fpsAvg = this.fpsAvg * 0.92 + (1 / dtSec) * 0.08;
+    }
+
+    if (this.activeRaid && this.latestSnap) {
+      this.updateRaidFrame(dtMs, dtSec, now, this.latestSnap);
+    } else if (this.showcaseMode && this.showcaseData) {
+      this.updateShowcaseFrame(dtMs, dtSec, now, this.showcaseData);
+    } else {
+      this.updateLobbyFrame(dtSec, now);
+    }
+
+    this.vfx.update(dtSec);
+    this.pipeline.render();
+  };
+}
