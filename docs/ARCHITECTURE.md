@@ -10,7 +10,7 @@
 ## Locked Gameplay Pillars (Built in Phases 1–3)
 - **Zero-Friction Solo PvPvE:** Instant drop-in with a free starter kit, 15-minute raid timer, extract to keep loot.
 - **Vision & Camera:** Cursor-driven FOV cone (`115° / 30m` client, server-culled), `Q`/`E` + Middle-Mouse 360° camera rotation, whole-building ghost cutaway.
-- **2D Authoritative Physics (`y = 0`):** Movement, OBB cover, and hitscan (`AIM_PLANE_Y = 0.9`) run on a flat 2D plane. Verticality is visual (`y < 0` trenches/canals, `y > 4m` overhead pipes/bridges).
+- **2D Authoritative Physics (`y = 0`):** Movement, OBB cover, and hitscan (`AIM_PLANE_Y = 0.9`) run on a flat 2D plane. Verticality is visual (`y < 0` recessed utility shafts/pits, `y > 4m` overhead industrial pipes/gantries).
 - **Tarkov Grid & Body Rig:** Spatial grid backpack (`R` to rotate), anatomical Body Rig slots, drag-only looting/equipping, 1-slot Neural Cache, Death Boxes from slain Proxies and AI.
 
 ## World & Lore
@@ -21,7 +21,7 @@
   - **Vanguard (Global Megacorp):** Ruggedness, raw stopping power, military-industrial brutality.
   - **Aegis (Local Giant):** Built and runs the city's grids and infrastructure; utilitarian, heavy-duty civic/industrial gear.
 - **External Arms Exporters (Zero Territory — Loot & Flavor Only):** Outside manufacturers that didn't build the city still flood it with weapons and gear: **Tianhe Arms** (high-end smart-weapons), **Helios Dynamics** (rail & energy hardware), and **Kombinat** (cheap, brutal mass-market street arms).
-- **Territory Cohesion & Layer Scope:** Each `540m × 540m` raid locks to **1 dominant corp** (`KUROGANE`, `VANGUARD`, or `AEGIS`) embedded in the shared decaying city. Map 1 is the Outer Industrial Layer (T1–T4 gear); Inner-City regions (T5+ tech) are future content teased beyond the Bulkhead Wall.
+- **Territory Cohesion & Layer Scope:** Each `540m × 540m` raid locks to **1 dominant corp** (`KUROGANE`, `VANGUARD`, or `AEGIS`) embedded in the shared decaying city. Map 1 is the Outer Industrial Layer (T1–T4 gear); Inner-City regions (T5+ tech) are future content teased beyond the Bulkhead Wall (which appears on Inner-adjacent sectors, while deep Outer sectors are bounded on all four edges by chaotic evacuation collapse/convoy blockades).
 
 ## Art Direction
 - **Theme:** Post-apocalyptic, dark brutalist cyberpunk mega-industrial city.

@@ -1,29 +1,21 @@
-# Current Task — Phase 4B: Block Population (`STREET` / `ALLEY` / `COMPOUND`) & Live Walkable Integration
+# Current Task — Phase 4A (Completed): Seeded `540m` Organic City Layout & Preview QA
 
-## Goal
-Restore the `ALLEY` block archetype, populate every carved block with playable OBB buildings, cover, and loot spawns in a dedicated `BlockPopulator.ts` module, and wire a generated `540m × 540m` seed into the live client/server demo using existing assets so you can walk and fight in it.
+## Status
+**Phase 4A is complete** and committed on `phase-4-environment`. Ready to start **Phase 4B** (block cover/interior population + live client/server demo wiring using existing assets).
 
-## Scope
-1. **Restore `ALLEY` Archetype (`mapSchema.ts`, `WorldGenerator.ts`, `renderMapPreview.ts`, `worldGenerator.test.ts`):**
-   - Expand `BlockArchetype` to `'STREET' | 'ALLEY' | 'COMPOUND'`.
-   - Assign a subset (~30–40%) of non-compound blocks as `ALLEY` (tight CQB slum/service blocks) and render them distinctly in `map:preview`.
-2. **Modular Block Population (`packages/shared/src/BlockPopulator.ts` — do NOT append to `WorldGenerator.ts`):**
-   - Keep `WorldGenerator.ts` focused on macro-layout; call `BlockPopulator.ts` to fill each carved block polygon with valid OBBs (`FULL_WALL`, `MID_COVER`, `LOW_COVER`) and `lootSpawns`:
-     - **`STREET`:** 2–3 chunky brutalist buildings, open courtyard/flanking lanes, mid-range street cover (`15–25m` sightlines).
-     - **`ALLEY`:** Dense staggered shanties/containers with tight `3–6m` crooked CQB walkways and blind corners (`4–12m` sightlines).
-     - **`COMPOUND`:** Structured corporate interior (guard booths near gates/breaches, central vault/facility structures, armored yard cover, higher-tier loot near the `COMPOUND_CORE` anchor).
-   - Ensure all generated OBBs stay inside their parent block polygons, keep gates/breaches unblocked, and pass `validateMap` full walkability checks.
-3. **Live Client/Server Integration (`apps/server`, `apps/client`):**
-   - Load a generated `540m` Outer Layer seed into `SimulationWorld` and `MapRenderer` using **existing textures/materials/props** (do not strip or rebuild 3D art kits yet).
-   - Verify FOV cone, ghost cutaway, OBB collisions, and `< 5ms` server tick performance on the live `540m` map.
+## What Was Built (Phase 4A)
+1. **Macro-Skeleton (`packages/shared/src/WorldGenerator.ts`):**
+   - Fixed `540m × 540m` footprint (`2.0m` nav-grid) generated in canonical world orientation (Bulkhead on North `-Z` when present); `orientationDeg` (`0° / 90° / 180° / 270°`) is preserved as metadata for initial spawn camera yaw and future HUD/minimap rotation.
+   - **Optional Bulkhead & Chaotic Sector Boundaries:** ~45% of seeds feature the Sealed Inner-City Bulkhead Wall on North; deep Outer-District seeds are sealed on all four edges by mixed chaotic blockages (`COLLAPSE_BLOCKADE`, `JACKKNIFED_CONVOY`, `QUARANTINE_WALL`).
+   - **Open At-Grade Arteries (No Overpasses / No Canals):** 1–2 major at-grade (`y = 0`) thoroughfares—a ruined multi-lane `HIGHWAY` (with low median dividers, wrecked convoy cover, and an abandoned `evacCheckpoint` at one mouth) plus an optional diagonal `FREIGHT_RAIL` (with intermittent derailed boxcar cover)—walkable across almost anywhere with clean `INTERSECTION` / `GRADE_CROSSING` gaps.
+2. **Two-Tier Organic Carving, City Utilities & Overhead Pipes:**
+   - **Block Archetypes (`STREET` / `COMPOUND`, no `ALLEY`):** Reserves **3–5 mega-`COMPOUND` super-blocks** (3–4 street blocks combined, walled with mitered `FULL_WALL` perimeters and 2–3 `GATE` / blown-out `BREACH` openings, driven by `corpTheme`) before subdividing remaining fabric into organic `STREET` blocks.
+   - **`CITY_UTILITIES` (2–4 per map):** Reserves open industrial/civic set-piece parcels (`VENTILATION_SHAFT`, `TURBINE_WELL`, `INCINERATOR_PIT`, `SINKHOLE_CHASM`, `SUBSTATION_YARD`, `PIPE_MANIFOLD_HUB`, `CARGO_GANTRY_YARD`, `COOLING_BASIN`) with corp-flavored synergy.
+   - **Overhead Industrial Pipe Runs (`y > 4m`):** 2–3 visual-only elevated conduit runs (`STEAM_CONDUIT`, `COOLANT_MAIN`, `POWER_TRUSS`) connecting `CITY_UTILITIES` into nearby `COMPOUND`s and the Bulkhead Wall.
+   - Reserves **2–4 clean POI/objective anchor slots** per map.
+3. **Validation & Visual QA (`validateMap.ts`, `scripts/renderMapPreview.ts`):**
+   - Exact 2D SAT overlap checks for `FULL_WALL` colliders and `cityBlocks`, layout invariants, and single-component walkable connectivity (`>= 2.0m` clearance).
+   - `npm run map:preview -- --batch` (and `--seed=... --corp=... --rot=...`) renders 2D SVG blueprints across all 3 `corpTheme` values and orientations.
 
-## Out of Scope (Do Not Build Yet)
-- No Phase 5 3D art kit overhaul or stripping existing working assets.
-- No 10–12 player scaling or min-distance spawn/extract routing overhaul (Phase 4C).
-- No pre-drop contracts, Territory matchmaking pools, roguelike map events, or `MapFixture` mechanics.
-- No `?editor=1` parcel template authoring.
-
-## Done Criteria
-- `npm run build` and `npm test` pass (determinism, zero overlapping blocks/OBBs, `STREET` / `ALLEY` / `COMPOUND` coverage, zero isolated nav islands).
-- `npm run map:preview` shows populated buildings, cover, and distinct `ALLEY` vs. `STREET` vs. `COMPOUND` layouts.
-- Live browser check confirms you can drop into a generated `540m` seed, walk through all 3 archetypes, and shoot/occlude cleanly at `60+ FPS`.
+## Next Up (Phase 4B)
+- Populate `STREET` and `COMPOUND` blocks with OBB cover + interiors, and wire generated `540m` maps into the live client/server demo using existing assets (no 3D art rewrite yet).
