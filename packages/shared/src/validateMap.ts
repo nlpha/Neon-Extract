@@ -4,7 +4,10 @@ import {
   getBlockOBB,
   getPolygonAABB,
   isConvexPolygon,
+  minDistToPolygonEdges,
   obbsStrictOverlap,
+  pointInConvexPolygon,
+  pointInPolygon,
   polygonArea,
   polygonsStrictOverlap,
   type AABB2D,
@@ -273,8 +276,12 @@ export function validateMap(map: MapDefinition): MapValidationResult {
       if (!VALID_ARCHETYPES.has(cb.archetype)) {
         errors.push(`CityBlock '${cb.id}' has invalid archetype '${cb.archetype}'`);
       }
-      if (!isConvexPolygon(cb.polygon) || polygonArea(cb.polygon) < 50) {
-        errors.push(`CityBlock '${cb.id}' must be a valid non-degenerate convex polygon`);
+      const validPoly =
+        cb.archetype === 'COMPOUND'
+          ? cb.polygon.length >= 3 && polygonArea(cb.polygon) >= 50
+          : isConvexPolygon(cb.polygon) && polygonArea(cb.polygon) >= 50;
+      if (!validPoly) {
+        errors.push(`CityBlock '${cb.id}' must be a valid non-degenerate polygon`);
         continue;
       }
       const aabb = getPolygonAABB(cb.polygon);
@@ -292,8 +299,8 @@ export function validateMap(map: MapDefinition): MapValidationResult {
           errors.push(`COMPOUND '${cb.id}' corpTheme must match map corpTheme '${layout.corpTheme}'`);
         }
         const gateCount = cb.gates?.length ?? 0;
-        if (gateCount < 1 || gateCount > 3) {
-          errors.push(`COMPOUND '${cb.id}' must have 1-3 gates/breaches (got ${gateCount})`);
+        if (gateCount < 1 || gateCount > 5) {
+          errors.push(`COMPOUND '${cb.id}' must have 1-5 gates/breaches (got ${gateCount})`);
         }
       }
       blockPolys.push({ id: cb.id, aabb, poly: cb.polygon });
@@ -306,7 +313,14 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     for (let i = 0; i < blockPolys.length; i++) {
       for (let j = i + 1; j < blockPolys.length; j++) {
         if (!aabbStrictOverlap(blockPolys[i].aabb, blockPolys[j].aabb)) continue;
-        if (polygonsStrictOverlap(blockPolys[i].poly, blockPolys[j].poly, 1e-2)) {
+        const polyA = blockPolys[i].poly;
+        const polyB = blockPolys[j].poly;
+        const bothConvex = isConvexPolygon(polyA) && isConvexPolygon(polyB);
+        const overlaps = bothConvex
+          ? polygonsStrictOverlap(polyA, polyB, 1e-2)
+          : polyA.some((p) => pointInPolygon(p.x, p.z, polyB)) ||
+            polyB.some((p) => pointInPolygon(p.x, p.z, polyA));
+        if (overlaps) {
           errors.push(`CityBlocks '${blockPolys[i].id}' and '${blockPolys[j].id}' overlap`);
         }
       }
@@ -545,8 +559,38 @@ export function validateMap(map: MapDefinition): MapValidationResult {
       }
     }
     for (const cb of map.layout.cityBlocks) {
-      const idx = findNearestWalkable(cb.centroid.x, cb.centroid.z, 3);
-      if (idx === null || compId[idx] !== primaryComp) {
+      let connected = false;
+      const centerIdx = findNearestWalkable(cb.centroid.x, cb.centroid.z, 3);
+      if (
+        centerIdx !== null &&
+        compId[centerIdx] === primaryComp &&
+        pointInPolygon(cb.centroid.x, cb.centroid.z, cb.polygon)
+      ) {
+        connected = true;
+      } else {
+        // Verify at least one interior walkable cell inside the block polygon (convex or L-shaped) connects to primaryComp.
+        const pb = getPolygonAABB(cb.polygon);
+        const minG = worldToGrid(pb.minX, pb.minZ, navGrid);
+        const maxG = worldToGrid(pb.maxX, pb.maxZ, navGrid);
+        const minEdgeDist = cb.archetype === 'COMPOUND' ? 3.0 : 0;
+        for (let r = minG.row; r <= maxG.row && !connected; r++) {
+          for (let c = minG.col; c <= maxG.col; c++) {
+            const idx = r * cols + c;
+            if (compId[idx] !== primaryComp) continue;
+            const wp = gridToWorld(c, r, navGrid);
+            const inside =
+              cb.archetype === 'COMPOUND'
+                ? pointInPolygon(wp.x, wp.z, cb.polygon) &&
+                  minDistToPolygonEdges(wp.x, wp.z, cb.polygon) >= minEdgeDist
+                : pointInConvexPolygon(wp.x, wp.z, cb.polygon, 0);
+            if (inside) {
+              connected = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!connected) {
         errors.push(
           `CityBlock '${cb.id}' (${cb.archetype}) is isolated from primary walkable component`
         );

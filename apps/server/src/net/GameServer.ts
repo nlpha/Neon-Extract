@@ -28,7 +28,7 @@ interface ConnectedClient {
 }
 
 export class GameServer {
-  public readonly map: MapDefinition;
+  public map: MapDefinition;
   public readonly instances: InstanceManager;
   public readonly db: DbWorkerClient;
   public readonly httpServer: http.Server;
@@ -50,7 +50,16 @@ export class GameServer {
     this.instances = instances;
     this.db = db;
     this.httpRouter = new HttpRouter({
-      map,
+      getMap: () => this.map,
+      replaceMap: async (nextMap) => {
+        const validation = validateMap(nextMap);
+        if (!validation.valid) {
+          throw new Error(`Map validation failed: ${validation.errors.join('; ')}`);
+        }
+        this.map = nextMap;
+        this.tickets.clear();
+        await this.instances.replaceMap(nextMap);
+      },
       instances,
       db,
       tickets: this.tickets,

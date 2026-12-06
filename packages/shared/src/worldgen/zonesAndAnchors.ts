@@ -42,11 +42,64 @@ export function placeZonesAndAnchors(input: ZonesAndAnchorsInput): ZonesAndAncho
     lootSpawns: [],
   };
   const nav = rasterizeNavGrid(tempMapForNav, 1.0, true);
+  const totalCells = nav.cols * nav.rows;
+  const reachable = new Uint8Array(totalCells);
 
-  const snapWalkable = (wx: number, wz: number, maxRadius = 24): Vec2 => {
+  const snapAnyWalkable = (wx: number, wz: number, maxRadius = 24): number | null => {
     const start = worldToGrid(wx, wz, nav);
     const idx0 = start.row * nav.cols + start.col;
-    if (nav.blocked[idx0] === 0) {
+    if (nav.blocked[idx0] === 0) return idx0;
+    for (let r = 1; r <= maxRadius; r++) {
+      for (let dr = -r; dr <= r; dr++) {
+        for (let dc = -r; dc <= r; dc++) {
+          if (Math.abs(dr) !== r && Math.abs(dc) !== r) continue;
+          const nc = start.col + dc;
+          const nr = start.row + dr;
+          if (nc >= 1 && nc < nav.cols - 1 && nr >= 1 && nr < nav.rows - 1) {
+            const idx = nr * nav.cols + nc;
+            if (nav.blocked[idx] === 0) return idx;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  // Flood-fill primary walkable component from the first southern spawn candidate
+  const seedIdx = snapAnyWalkable(-190, 250, 32) ?? snapAnyWalkable(0, 250, 48);
+  if (seedIdx !== null) {
+    const queue = new Int32Array(totalCells);
+    let head = 0;
+    let tail = 0;
+    reachable[seedIdx] = 1;
+    queue[tail++] = seedIdx;
+    while (head < tail) {
+      const curr = queue[head++];
+      const col = curr % nav.cols;
+      const row = (curr - col) / nav.cols;
+      if (col + 1 < nav.cols && reachable[curr + 1] === 0 && nav.blocked[curr + 1] === 0) {
+        reachable[curr + 1] = 1;
+        queue[tail++] = curr + 1;
+      }
+      if (col - 1 >= 0 && reachable[curr - 1] === 0 && nav.blocked[curr - 1] === 0) {
+        reachable[curr - 1] = 1;
+        queue[tail++] = curr - 1;
+      }
+      if (row + 1 < nav.rows && reachable[curr + nav.cols] === 0 && nav.blocked[curr + nav.cols] === 0) {
+        reachable[curr + nav.cols] = 1;
+        queue[tail++] = curr + nav.cols;
+      }
+      if (row - 1 >= 0 && reachable[curr - nav.cols] === 0 && nav.blocked[curr - nav.cols] === 0) {
+        reachable[curr - nav.cols] = 1;
+        queue[tail++] = curr - nav.cols;
+      }
+    }
+  }
+
+  const snapWalkable = (wx: number, wz: number, maxRadius = 28): Vec2 => {
+    const start = worldToGrid(wx, wz, nav);
+    const idx0 = start.row * nav.cols + start.col;
+    if (nav.blocked[idx0] === 0 && reachable[idx0] === 1) {
       const p = gridToWorld(start.col, start.row, nav);
       return { x: round2(p.x), z: round2(p.z) };
     }
@@ -57,7 +110,8 @@ export function placeZonesAndAnchors(input: ZonesAndAnchorsInput): ZonesAndAncho
           const nc = start.col + dc;
           const nr = start.row + dr;
           if (nc >= 1 && nc < nav.cols - 1 && nr >= 1 && nr < nav.rows - 1) {
-            if (nav.blocked[nr * nav.cols + nc] === 0) {
+            const idx = nr * nav.cols + nc;
+            if (nav.blocked[idx] === 0 && reachable[idx] === 1) {
               const p = gridToWorld(nc, nr, nav);
               return { x: round2(p.x), z: round2(p.z) };
             }
@@ -107,8 +161,18 @@ export function placeZonesAndAnchors(input: ZonesAndAnchorsInput): ZonesAndAncho
   };
 
   const compoundBlocks = cityBlocks.filter((b) => b.archetype === 'COMPOUND');
+  let vaultSeq = 1;
   for (const comp of compoundBlocks.slice(0, 2)) {
-    addAnchor('COMPOUND_CORE', comp.centroid.x, comp.centroid.z, 9.0, comp.id);
+    if (addAnchor('COMPOUND_CORE', comp.centroid.x, comp.centroid.z, 9.0, comp.id)) {
+      const anc = objectiveAnchors[objectiveAnchors.length - 1];
+      zones.push({
+        id: `vault_${vaultSeq++}`,
+        type: 'RD_VAULT',
+        x: anc.x,
+        z: anc.z,
+        radius: 3.5,
+      });
+    }
   }
   if (cityUtilities.length > 0) {
     const u = cityUtilities[0];

@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getBlockAABB,
-  getBlockExtents,
   type AABB2D,
   type MapColliderBlock,
   type MapDefinition,
@@ -99,12 +98,12 @@ export function composeBuildingParts(
   isShowcase: boolean
 ): PartSpec[] {
   const parts: PartSpec[] = [];
-  const { halfW, halfD } = getBlockExtents(block);
-  const w = halfW * 2;
-  const d = halfD * 2;
+  const w = block.width;
+  const d = block.depth;
   const h = block.visualHeight;
-  const cx = block.x;
-  const cz = block.z;
+  // Build all parts in local building space centered at (0, 0), then transform by (x, z, rotationY) at the end.
+  const cx = 0;
+  const cz = 0;
   const arch = block.meshId;
   const hVal = hashBlockId(block.id);
 
@@ -271,7 +270,49 @@ export function composeBuildingParts(
   let stencilMaxY = h * 0.35;
   let stencilSpanW = w;
 
-  if (arch === 'brutalist_tower_b') {
+  const isWallArchetype =
+    arch.includes('wall') ||
+    arch.includes('bulkhead') ||
+    arch.includes('blockade') ||
+    arch.includes('convoy') ||
+    arch.includes('quarantine') ||
+    Math.min(w, d) < 3.6;
+
+  if (isWallArchetype) {
+    // Brutalist perimeter / compound / bulkhead / blockade wall slab with subtle coping
+    const isBulkhead = arch.includes('bulkhead');
+    const isConvoy = arch.includes('convoy');
+    const mainPool = isBulkhead
+      ? POOL_DARK_STEEL
+      : isConvoy
+        ? POOL_RUST_ALLOY
+        : POOL_CONCRETE;
+    const capH = Math.min(0.3, h * 0.12);
+    const bodyH = Math.max(0.5, h - capH);
+    pushBox(mainPool, 0, bodyH * 0.5, 0, w, bodyH, d, mainPool === POOL_CONCRETE);
+    pushBox(POOL_ROOF, 0, bodyH + capH * 0.5, 0, w + 0.04, capH, d + 0.04, false, false);
+    if (isBulkhead) {
+      pushBox(POOL_ACCENT_CRIMSON, 0, h * 0.82, 0, w - 0.1, 0.28, d + 0.08, false, false);
+    }
+  } else if (!isShowcase) {
+    // Pure Phase 4B gray-box demo building massing (art pass deferred to Phase 5)
+    const isHq = arch === 'demo_hq';
+    const bodyPool = isHq ? POOL_DARK_STEEL : POOL_CONCRETE;
+    const capH = 0.35;
+    const bodyH = Math.max(0.5, h - capH);
+    pushBox(bodyPool, 0, bodyH * 0.5, 0, w, bodyH, d, !isHq);
+    pushBox(
+      POOL_ROOF,
+      0,
+      bodyH + capH * 0.5,
+      0,
+      Math.max(0.4, w - 0.25),
+      capH,
+      Math.max(0.4, d - 0.25),
+      false,
+      false
+    );
+  } else if (arch === 'brutalist_tower_b') {
     const tier1H = h * 0.44;
     const tier2H = h * 0.34;
     const tier3H = Math.max(1.8, h - tier1H - tier2H);
@@ -710,11 +751,13 @@ export function composeBuildingParts(
     stencilMaxY = Math.min(bodyH * 0.25, 2.2);
   }
 
-  // Place varied asymmetric stencils on ONLY ~15-20% of prominent landmark walls
+  // Place varied asymmetric stencils only in Showcase mode (Phase 4B uses clean demo grayboxes)
   const isLandmark =
+    isShowcase &&
+    !isWallArchetype &&
     w >= 8 &&
     h >= 10 &&
-    (hVal % 5 === 0 || (isShowcase && (block.id === 'sc_b_tower_a' || block.id === 'sc_b_gantry')));
+    (hVal % 5 === 0 || block.id === 'sc_b_tower_a' || block.id === 'sc_b_gantry');
   if (isLandmark) {
     const texIdx = hVal % 4;
     const sideSign = (hVal & 1) === 0 ? 1 : -1;
@@ -722,6 +765,18 @@ export function composeBuildingParts(
     const sw = Math.min(2.3, stencilSpanW * 0.32);
     const sh = sw * 0.5;
     pushStencil(lx, Math.max(1.2, stencilMaxY), stencilZ, sw, sh, 0, texIdx);
+  }
+
+  // Transform all local building parts into world space using Three.js +Y rotation
+  const worldMat = new THREE.Matrix4()
+    .makeTranslation(block.x, 0, block.z)
+    .multiply(new THREE.Matrix4().makeRotationY(block.rotationY));
+  for (const p of parts) {
+    if (p.customGeo) {
+      p.customGeo.applyMatrix4(worldMat);
+    } else {
+      p.matrix.premultiply(worldMat);
+    }
   }
 
   return parts;
@@ -1062,7 +1117,8 @@ export function buildFullWallBuildings(
     }
   }
 
-  // Group flush-touching compound FULL_WALL wings via union-find
+  // Group flush-touching compound FULL_WALL wings via union-find (legacy axis-aligned maps only;
+  // organic 540m rotated OBB maps keep per-block cutaway granularity so rotated AABBs don't falsely merge).
   const nItems = perBuildingParts.length;
   const parent = new Int32Array(nItems);
   for (let i = 0; i < nItems; i++) parent[i] = i;
@@ -1073,19 +1129,21 @@ export function buildFullWallBuildings(
     }
     return x;
   };
-  for (let i = 0; i < nItems; i++) {
-    const a = perBuildingParts[i].aabb;
-    for (let j = i + 1; j < nItems; j++) {
-      const b = perBuildingParts[j].aabb;
-      if (
-        a.minX <= b.maxX + 0.15 &&
-        a.maxX >= b.minX - 0.15 &&
-        a.minZ <= b.maxZ + 0.15 &&
-        a.maxZ >= b.minZ - 0.15
-      ) {
-        const ri = findRoot(i);
-        const rj = findRoot(j);
-        if (ri !== rj) parent[rj] = ri;
+  if (!map.layout) {
+    for (let i = 0; i < nItems; i++) {
+      const a = perBuildingParts[i].aabb;
+      for (let j = i + 1; j < nItems; j++) {
+        const b = perBuildingParts[j].aabb;
+        if (
+          a.minX <= b.maxX + 0.15 &&
+          a.maxX >= b.minX - 0.15 &&
+          a.minZ <= b.maxZ + 0.15 &&
+          a.maxZ >= b.minZ - 0.15
+        ) {
+          const ri = findRoot(i);
+          const rj = findRoot(j);
+          if (ri !== rj) parent[rj] = ri;
+        }
       }
     }
   }

@@ -41,7 +41,7 @@ export function generateArteries(
   const arteries: MapArtery[] = [];
   const crossings: ArteryCrossing[] = [];
 
-  const highwayWidth = round2(randRange(rng, 22, 26));
+  const highwayWidth = round2(randRange(rng, 28, 34));
   const x1 = round2(randRange(rng, -105, -45));
   const x2 = round2(randRange(rng, 45, 105));
   const z0 = round2(randRange(rng, -52, 46));
@@ -70,7 +70,7 @@ export function generateArteries(
     null;
 
   if (hasFreightRail) {
-    const railWidth = round2(randRange(rng, 14, 17));
+    const railWidth = round2(randRange(rng, 28, 34));
     const railDir = rng() < 0.5 ? 1 : -1;
     const xTop = round2(randRange(rng, -110, 110));
     const xBot = round2(clamp(xTop + railDir * randRange(rng, 90, 175), -160, 160));
@@ -217,18 +217,23 @@ export function generateArteries(
       });
     }
 
-    for (let d = 34; d < segLen - 34; d += randRange(rng, 34, 48)) {
-      if (Math.abs(d - intDist) < 26) continue;
+    const nx = -uz;
+    const nz = ux;
+    const trackOffsets = [-8.5, 0, 8.5];
+    for (let d = 34; d < segLen - 34; d += randRange(rng, 32, 46)) {
+      if (Math.abs(d - intDist) < 28) continue;
       if (railCrossDists.some((cd) => Math.abs(d - cd) < 20)) continue;
+      const trackIdx = Math.floor(rng() * trackOffsets.length) % trackOffsets.length;
+      const lat = trackOffsets[trackIdx];
       blocks.push({
         id: `rail_boxcar_${coverSeq++}`,
         meshId: 'derailed_freight_car',
-        x: round2(a.x + ux * d),
-        z: round2(a.z + uz * d),
-        width: round2(randRange(rng, 12.5, 16.5)),
-        depth: 3.4,
-        visualHeight: 2.5,
-        rotationY: rotY + randRange(rng, -0.14, 0.14),
+        x: round2(a.x + ux * d + nx * lat),
+        z: round2(a.z + uz * d + nz * lat),
+        width: round2(randRange(rng, 13.0, 17.5)),
+        depth: 3.6,
+        visualHeight: 2.6,
+        rotationY: rotY + randRange(rng, -0.1, 0.1),
         coverType: 'MID_COVER',
       });
     }

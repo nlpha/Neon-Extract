@@ -48,14 +48,14 @@ export function carveOrganicSuperDrafts(input: OrganicCarvingInput, rng: Rng): S
     { x: x1, z: z1 },
     Math.cos(tilt1),
     Math.sin(tilt1),
-    11.0
+    17.0
   );
   const [eastStrip, midStrip] = splitConvexPolygon(
     midEast,
     { x: x2, z: z2 },
     Math.cos(tilt2),
     Math.sin(tilt2),
-    11.0
+    17.0
   );
 
   const stripSpecs: Array<{ poly: Vec2[]; segIdx: number }> = [
@@ -65,7 +65,7 @@ export function carveOrganicSuperDrafts(input: OrganicCarvingInput, rng: Rng): S
   ];
 
   let macroSectors: Vec2[][] = [];
-  const hwyRoadGap = highway.width + 14.0;
+  const hwyRoadGap = highway.width + 12.0;
   for (const spec of stripSpecs) {
     if (spec.poly.length < 3) continue;
     const a = hwyPoints[spec.segIdx];
@@ -84,7 +84,7 @@ export function carveOrganicSuperDrafts(input: OrganicCarvingInput, rng: Rng): S
     const len = Math.hypot(b.x - a.x, b.z - a.z);
     const nx = -(b.z - a.z) / len;
     const nz = (b.x - a.x) / len;
-    const railRoadGap = rail.width + 14.0;
+    const railRoadGap = rail.width + 6.0;
     const splitSectors: Vec2[][] = [];
     for (const sec of macroSectors) {
       const [sideA, sideB] = splitConvexPolygon(sec, a, nx, nz, railRoadGap);
@@ -101,15 +101,15 @@ export function carveOrganicSuperDrafts(input: OrganicCarvingInput, rng: Rng): S
       rng,
       0,
       {
-        minArea: 4200,
-        minInradius: 24,
-        maxTargetAreaMin: 9000,
-        maxTargetAreaMax: 14500,
-        maxTargetSpanMin: 125,
-        maxTargetSpanMax: 165,
-        minSplitExtent: 105,
-        gapMin: 10.5,
-        gapMax: 13.0,
+        minArea: 1600,
+        minInradius: 12,
+        maxTargetAreaMin: 11500,
+        maxTargetAreaMax: 18500,
+        maxTargetSpanMin: 135,
+        maxTargetSpanMax: 190,
+        minSplitExtent: 115,
+        gapMin: 15.0,
+        gapMax: 18.0,
         maxDepth: 3,
       },
       superBlocks

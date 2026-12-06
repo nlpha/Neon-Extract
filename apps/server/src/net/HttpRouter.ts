@@ -1,11 +1,16 @@
 import crypto from 'node:crypto';
 import type http from 'node:http';
 import {
+  CORP_THEMES,
   LATE_JOIN_LOCK_SEC,
+  MAP_ORIENTATIONS,
+  generateOuterLayerMap,
+  type CorpTheme,
   type EquippedLoadout,
   type InventoryItemInstance,
   type LoadoutSlotKey,
   type MapDefinition,
+  type MapOrientationDeg,
 } from '@neon-extract/shared';
 import { signGuestToken, verifyGuestToken } from '../api/AuthToken.js';
 import { DbClientError, type DbWorkerClient } from '../db/DbWorkerClient.js';
@@ -34,7 +39,8 @@ export interface TicketInfo {
 }
 
 export interface HttpRouterContext {
-  map: MapDefinition;
+  getMap: () => MapDefinition;
+  replaceMap: (nextMap: MapDefinition) => Promise<void>;
   instances: InstanceManager;
   db: DbWorkerClient;
   tickets: Map<string, TicketInfo>;
@@ -112,7 +118,48 @@ export class HttpRouter {
       }
 
       if (req.method === 'GET' && url === '/api/map') {
-        this.sendJson(res, 200, this.ctx.map);
+        this.sendJson(res, 200, this.ctx.getMap());
+        return;
+      }
+
+      if (
+        req.method === 'POST' &&
+        url === '/api/dev/regenerate-map' &&
+        process.env.NODE_ENV !== 'production'
+      ) {
+        if (this.ctx.instances.getTotalPlayerCount() > 0) {
+          this.sendJson(res, 409, {
+            error: 'Cannot regenerate map while players are actively in raid',
+          });
+          return;
+        }
+        const body = await this.readJsonBody<{
+          seed?: string;
+          corpTheme?: string;
+          orientationDeg?: number;
+          hasBulkhead?: boolean;
+        }>(req);
+        const curLayout = this.ctx.getMap().layout;
+        const seed =
+          typeof body.seed === 'string' && body.seed.trim()
+            ? body.seed.trim()
+            : `sec-${crypto.randomBytes(3).toString('hex')}`;
+        const rawCorp =
+          typeof body.corpTheme === 'string' ? body.corpTheme.trim().toUpperCase() : undefined;
+        const corpTheme: CorpTheme = CORP_THEMES.includes(rawCorp as CorpTheme)
+          ? (rawCorp as CorpTheme)
+          : (curLayout?.corpTheme ?? CORP_THEMES[crypto.randomInt(CORP_THEMES.length)]);
+        const orientationDeg: MapOrientationDeg = MAP_ORIENTATIONS.includes(
+          body.orientationDeg as MapOrientationDeg
+        )
+          ? (body.orientationDeg as MapOrientationDeg)
+          : (curLayout?.orientationDeg ?? 0);
+        const hasBulkhead =
+          typeof body.hasBulkhead === 'boolean' ? body.hasBulkhead : undefined;
+
+        const nextMap = generateOuterLayerMap({ seed, corpTheme, orientationDeg, hasBulkhead });
+        await this.ctx.replaceMap(nextMap);
+        this.sendJson(res, 200, nextMap);
         return;
       }
 

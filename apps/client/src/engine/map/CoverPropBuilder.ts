@@ -61,6 +61,85 @@ export function buildCovers(
   );
   if (covers.length === 0) return;
 
+  // Phase 4B organic city: render all cover props as pure clean matte gray-box demo blocks (art pass in Phase 5)
+  if (map.layout) {
+    const lowDemoMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x7c8591,
+        roughness: 0.92,
+        metalness: 0.08,
+        topSideContrast: true,
+        contactAO: true,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    const midDemoMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x56616e,
+        roughness: 0.85,
+        metalness: 0.18,
+        topSideContrast: true,
+        contactAO: true,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    const vehicleDemoMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x3d4854,
+        roughness: 0.78,
+        metalness: 0.26,
+        topSideContrast: true,
+        contactAO: true,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+
+    const lowMats: THREE.Matrix4[] = [];
+    const midMats: THREE.Matrix4[] = [];
+    const vehMats: THREE.Matrix4[] = [];
+    const dummy = new THREE.Object3D();
+
+    for (const b of covers) {
+      dummy.position.set(b.x, b.visualHeight * 0.5, b.z);
+      dummy.rotation.set(0, b.rotationY, 0);
+      dummy.scale.set(b.width, b.visualHeight, b.depth);
+      dummy.updateMatrix();
+      const mat = dummy.matrix.clone();
+      if (
+        b.meshId.includes('vehicle') ||
+        b.meshId.includes('wreck') ||
+        b.meshId.includes('freight') ||
+        b.meshId.includes('van') ||
+        b.meshId.includes('truck') ||
+        b.meshId.includes('sedan')
+      ) {
+        vehMats.push(mat);
+      } else if (b.coverType === 'LOW_COVER') {
+        lowMats.push(mat);
+      } else {
+        midMats.push(mat);
+      }
+    }
+
+    const addInst = (matrices: THREE.Matrix4[], mat: THREE.Material): void => {
+      if (matrices.length === 0) return;
+      const inst = ctx.tracker.trackInst(new THREE.InstancedMesh(unitBox, mat, matrices.length));
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]);
+      inst.instanceMatrix.needsUpdate = true;
+      ctx.group.add(inst);
+    };
+
+    addInst(lowMats, lowDemoMat);
+    addInst(midMats, midDemoMat);
+    addInst(vehMats, vehicleDemoMat);
+    return;
+  }
+
   const concreteCoverMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
       color: 0xffffff,

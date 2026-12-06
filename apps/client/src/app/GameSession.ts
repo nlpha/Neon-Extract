@@ -53,8 +53,8 @@ export class GameSession {
   private readonly appEl: HTMLElement;
   private readonly pipeline: RenderPipeline;
   private readonly assetLoader: AssetLoader;
-  private readonly baseMap: MapDefinition;
-  private readonly extractPads: MapZone[];
+  private baseMap: MapDefinition;
+  private extractPads: MapZone[];
 
   private visibility: VisibilitySystem;
   private readonly sharedUniforms: SharedShaderUniforms;
@@ -169,7 +169,25 @@ export class GameSession {
     );
 
     this.devTools = opts.enableDevTools
-      ? new DevTools(this.appEl, this.pipeline.scene, this.pipeline.camCtrl, opts.mapDef)
+      ? new DevTools(
+          this.appEl,
+          this.pipeline.scene,
+          this.pipeline.camCtrl,
+          opts.mapDef,
+          async (regenOpts) => {
+            if (this.activeRaid || this.showcaseMode) return;
+            const res = await fetch('/api/dev/regenerate-map', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(regenOpts),
+            });
+            if (!res.ok) return;
+            const nextMap = (await res.json()) as MapDefinition;
+            this.baseMap = nextMap;
+            this.extractPads = nextMap.zones.filter((z) => z.type === 'EXTRACTION_PAD');
+            await this.swapSceneMap(nextMap);
+          }
+        )
       : null;
 
     this.input = new InputController({
@@ -318,6 +336,8 @@ export class GameSession {
       if (this.needInitialSnapReset) {
         this.needInitialSnapReset = false;
         this.prediction.resetPosition(snap.self.x, snap.self.z);
+        const orientDeg = this.baseMap.layout?.orientationDeg ?? 0;
+        camCtrl.yaw = (orientDeg * Math.PI) / 180;
       } else {
         this.prediction.reconcile(snap);
       }
@@ -430,7 +450,7 @@ export class GameSession {
       this.pipeline.updateShadowFocus(focusX, focusZ);
       this.audio.updateListener(focusX, focusZ, camCtrl.yaw);
       this.visibility.setFullBright();
-      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      this.sharedUniforms.uFovHalfSize.value = -1;
       this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
     } else {
       camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
@@ -442,6 +462,7 @@ export class GameSession {
       const hasWideLens = this.currentInv?.loadout.implants.optics?.itemId === 'wide_angle_lens';
       const fovDeg = DEFAULT_FOV_DEG + (hasWideLens ? 25 : 0);
       this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, fovDeg, DEFAULT_FOV_RANGE_M);
+      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
       this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
     }
 
@@ -558,7 +579,7 @@ export class GameSession {
       focusZ = fc.z;
       this.pipeline.updateShadowFocus(focusX, focusZ);
       this.visibility.setFullBright();
-      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      this.sharedUniforms.uFovHalfSize.value = -1;
       this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
     } else {
       camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
@@ -568,7 +589,7 @@ export class GameSession {
 
       if (this.showcaseFullBright) {
         this.visibility.setFullBright();
-        this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+        this.sharedUniforms.uFovHalfSize.value = -1;
       } else {
         this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
         this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
@@ -626,7 +647,7 @@ export class GameSession {
       const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
       this.pipeline.updateShadowFocus(fc.x, fc.z);
       this.visibility.setFullBright();
-      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      this.sharedUniforms.uFovHalfSize.value = -1;
       this.sharedUniforms.uFovCenter.value.set(fc.x, fc.z);
       this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
       this.sharedUniforms.uPlayerPos.value.set(fc.x, 1.0, fc.z);

@@ -9,7 +9,8 @@ import { createSharedShaderUniforms } from './engine/Shaders.js';
 export { LOFI_RENDER_SCALE };
 
 async function loadInitialMap(
-  isEditorMode: boolean
+  isEditorMode: boolean,
+  searchParams: URLSearchParams
 ): Promise<{ mapDef: MapDefinition; initialValidation?: MapValidationResult }> {
   if (isEditorMode) {
     try {
@@ -25,6 +26,29 @@ async function loadInitialMap(
       // Fallback to /api/map below
     }
   }
+
+  const reqSeed = searchParams.get('seed')?.trim();
+  const reqCorp = searchParams.get('corp')?.trim();
+  const reqRotRaw = searchParams.get('rot')?.trim();
+  if (reqSeed || reqCorp || reqRotRaw) {
+    try {
+      const regenRes = await fetch('/api/dev/regenerate-map', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(reqSeed ? { seed: reqSeed } : {}),
+          ...(reqCorp ? { corpTheme: reqCorp } : {}),
+          ...(reqRotRaw !== undefined && reqRotRaw !== '' ? { orientationDeg: Number(reqRotRaw) } : {}),
+        }),
+      });
+      if (regenRes.ok) {
+        return { mapDef: (await regenRes.json()) as MapDefinition };
+      }
+    } catch {
+      // Ignore if dev endpoint is disabled or players are in raid; fall back to active /api/map
+    }
+  }
+
   const apiRes = await fetch('/api/map');
   return { mapDef: (await apiRes.json()) as MapDefinition };
 }
@@ -35,7 +59,7 @@ async function bootstrap(): Promise<void> {
   const isEditorMode = searchParams.get('editor') === '1';
   const isDevToolsEnabled = import.meta.env.DEV || searchParams.get('dev') === '1';
 
-  const { mapDef, initialValidation } = await loadInitialMap(isEditorMode);
+  const { mapDef, initialValidation } = await loadInitialMap(isEditorMode, searchParams);
 
   const assetLoader = new AssetLoader();
   const budgetReport = await assetLoader.preloadManifest(CLIENT_ASSET_MANIFEST);

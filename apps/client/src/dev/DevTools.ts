@@ -1,6 +1,6 @@
 import './devTools.css';
 import * as THREE from 'three';
-import type { MapDefinition } from '@neon-extract/shared';
+import { CORP_THEMES, type CorpTheme, type MapDefinition } from '@neon-extract/shared';
 import type { CameraController } from '../engine/CameraController.js';
 
 const FREE_CAM_BASE_SPEED = 55; // m/s normal fly speed
@@ -8,9 +8,9 @@ const FREE_CAM_BOOST_SPEED = 180; // m/s Shift-boost speed (~3s across a 540m ma
 const FREE_CAM_YAW_SPEED = 2.1; // rad/s Q/E rotation
 const FREE_CAM_DEFAULT_HEIGHT = 28;
 const FREE_CAM_MIN_HEIGHT = 14;
-const FREE_CAM_MAX_HEIGHT = 140;
+const FREE_CAM_MAX_HEIGHT = 220;
 const FREE_CAM_BOUNDS_MARGIN = 80;
-const FREE_CAM_FAR_PLANE = 480;
+const FREE_CAM_FAR_PLANE = 640;
 const HUD_UPDATE_INTERVAL_MS = 80;
 
 export interface DevHudTelemetry {
@@ -71,11 +71,14 @@ export class DevTools {
   private readonly rootEl: HTMLDivElement;
   private readonly panelEl: HTMLDivElement;
   private readonly freeCamBtnEl: HTMLButtonElement;
+  private readonly rerollBtnEl: HTMLButtonElement;
+  private readonly corpBtnEl: HTMLButtonElement;
   private readonly playerValEl: HTMLElement;
   private readonly camValEl: HTMLElement;
   private readonly perfValEl: HTMLElement;
   private readonly seedValEl: HTMLElement;
   private readonly hintEl: HTMLElement;
+  private readonly onRegenerateMap?: (opts: { seed?: string; corpTheme?: CorpTheme }) => Promise<void>;
 
   public get freeCamActive(): boolean {
     return this._freeCamActive;
@@ -89,12 +92,14 @@ export class DevTools {
     container: HTMLElement,
     scene: THREE.Scene,
     camCtrl: CameraController,
-    initialMap: MapDefinition
+    initialMap: MapDefinition,
+    onRegenerateMap?: (opts: { seed?: string; corpTheme?: CorpTheme }) => Promise<void>
   ) {
     this.scene = scene;
     this.camCtrl = camCtrl;
     this.mapDef = initialMap;
     this.mapSeed = extractMapSeed(initialMap);
+    this.onRegenerateMap = onRegenerateMap;
 
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'dev-hud-root';
@@ -103,6 +108,8 @@ export class DevTools {
         <div class="dev-hud-header">
           <span class="dev-hud-title">DEV INSPECTOR</span>
           <div class="dev-hud-actions">
+            <button type="button" class="dev-hud-pill" id="ne-dev-reroll-btn" title="Generate new random map seed">REROLL</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-corp-btn" title="Cycle dominant corp theme">CORP</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-freecam-btn" title="Toggle Free-Cam (F9)">[F9] FREE-CAM</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-hide-btn" title="Hide Debug HUD (F8)">[F8]</button>
           </div>
@@ -120,6 +127,8 @@ export class DevTools {
 
     this.panelEl = this.rootEl.querySelector('#ne-dev-panel') as HTMLDivElement;
     this.freeCamBtnEl = this.rootEl.querySelector('#ne-dev-freecam-btn') as HTMLButtonElement;
+    this.rerollBtnEl = this.rootEl.querySelector('#ne-dev-reroll-btn') as HTMLButtonElement;
+    this.corpBtnEl = this.rootEl.querySelector('#ne-dev-corp-btn') as HTMLButtonElement;
     this.playerValEl = this.rootEl.querySelector('#ne-dev-player') as HTMLElement;
     this.camValEl = this.rootEl.querySelector('#ne-dev-cam') as HTMLElement;
     this.perfValEl = this.rootEl.querySelector('#ne-dev-perf') as HTMLElement;
@@ -128,6 +137,17 @@ export class DevTools {
 
     this.freeCamBtnEl.addEventListener('click', () => this.toggleFreeCam());
     this.rootEl.querySelector('#ne-dev-hide-btn')!.addEventListener('click', () => this.toggleHud());
+    this.rerollBtnEl.addEventListener('click', () => {
+      if (!this.onRegenerateMap) return;
+      const nextSeed = `sec-${Math.random().toString(16).slice(2, 8)}`;
+      void this.onRegenerateMap({ seed: nextSeed });
+    });
+    this.corpBtnEl.addEventListener('click', () => {
+      if (!this.onRegenerateMap) return;
+      const cur = this.mapDef.layout?.corpTheme ?? 'KUROGANE';
+      const nextCorp = CORP_THEMES[(CORP_THEMES.indexOf(cur) + 1) % CORP_THEMES.length];
+      void this.onRegenerateMap({ seed: this.mapSeed ?? undefined, corpTheme: nextCorp });
+    });
 
     this.syncUiState();
     this.updateSeedLabel();

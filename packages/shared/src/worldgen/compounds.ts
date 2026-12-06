@@ -1,9 +1,12 @@
 import {
   distancePointToSegment,
+  ensurePositiveWinding,
   getBlockOBB,
   insetConvexPolygon,
   obbsStrictOverlap,
+  pointInPolygon,
   polygonArea,
+  polygonCentroid,
 } from '../geometry.js';
 import type {
   CompoundGate,
@@ -31,20 +34,20 @@ export function selectCompounds(
   corpRng: Rng
 ): SuperDraft[] {
   const targetCompounds =
-    corpTheme === 'VANGUARD' ? 5 : corpTheme === 'KUROGANE' ? 4 : corpRng() < 0.5 ? 4 : 3;
+    corpTheme === 'VANGUARD' ? 6 : corpTheme === 'KUROGANE' ? 5 : corpRng() < 0.5 ? 5 : 4;
   const compoundPool = [...superDrafts]
     .filter((d) => d.area >= 4800 && d.inradius >= 24)
     .sort((a, b) => {
-      const bhBiasA = hasBulkhead ? a.bulkheadProximity * 0.35 : 0;
-      const bhBiasB = hasBulkhead ? b.bulkheadProximity * 0.35 : 0;
-      return bhBiasB + (b.area / 14000) * 0.65 - (bhBiasA + (a.area / 14000) * 0.65);
+      const bhBiasA = hasBulkhead ? a.bulkheadProximity * 0.3 : 0;
+      const bhBiasB = hasBulkhead ? b.bulkheadProximity * 0.3 : 0;
+      return bhBiasB + (b.area / 16000) * 0.7 - (bhBiasA + (a.area / 16000) * 0.7);
     });
 
   const selectedCompounds: SuperDraft[] = [];
   for (const cand of compoundPool) {
     if (selectedCompounds.length >= targetCompounds) break;
     const tooClose = selectedCompounds.some(
-      (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 125
+      (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 95
     );
     if (!tooClose) {
       cand.role = 'COMPOUND';
@@ -52,7 +55,7 @@ export function selectCompounds(
     }
   }
   for (const cand of compoundPool) {
-    if (selectedCompounds.length >= Math.min(3, compoundPool.length)) break;
+    if (selectedCompounds.length >= Math.min(4, compoundPool.length)) break;
     if (cand.role === 'COMPOUND') continue;
     cand.role = 'COMPOUND';
     selectedCompounds.push(cand);
@@ -62,7 +65,154 @@ export function selectCompounds(
 }
 
 /**
- * Builds perimeter walls & 2-3 entries (clean GATEs + optional blown-out rubble BREACH) for a mega-COMPOUND.
+ * Attempts to merge a mega-COMPOUND with one adjacent STREET block across a local street/avenue,
+ * forming a true multi-block L-shaped / T-shaped mega-compound that absorbs the road strip between them.
+ */
+export function tryAnnexAdjacentStreetBlock(
+  compPolyRaw: Vec2[],
+  streetPolys: Vec2[][],
+  otherPolys: readonly Vec2[][],
+  arteries: readonly MapArtery[]
+): { mergedPoly: Vec2[]; annexedIndex: number } | null {
+  const compPoly = ensurePositiveWinding(compPolyRaw);
+  const nC = compPoly.length;
+
+  let bestResult: { mergedPoly: Vec2[]; annexedIndex: number; score: number } | null = null;
+
+  for (let sIdx = 0; sIdx < streetPolys.length; sIdx++) {
+    const streetPoly = ensurePositiveWinding(streetPolys[sIdx]);
+    const nS = streetPoly.length;
+    if (nS < 3) continue;
+
+    for (let i = 0; i < nC; i++) {
+      const cA = compPoly[i];
+      const cB = compPoly[(i + 1) % nC];
+      const cDx = cB.x - cA.x;
+      const cDz = cB.z - cA.z;
+      const lenC = Math.hypot(cDx, cDz);
+      if (lenC < 26) continue;
+      const uxC = cDx / lenC;
+      const uzC = cDz / lenC;
+      // Outward normal for positive-wound polygon: (uzC, -uxC)
+      const outNx = uzC;
+      const outNz = -uxC;
+
+      for (let j = 0; j < nS; j++) {
+        const sA = streetPoly[j];
+        const sB = streetPoly[(j + 1) % nS];
+        const sDx = sB.x - sA.x;
+        const sDz = sB.z - sA.z;
+        const lenS = Math.hypot(sDx, sDz);
+        if (lenS < 18) continue;
+        const uxS = sDx / lenS;
+        const uzS = sDz / lenS;
+
+        // Edges must face each other (roughly anti-parallel)
+        if (uxC * uxS + uzC * uzS > -0.88) continue;
+
+        // Perpendicular gap from compound edge outward to street edge
+        const gapA = (sA.x - cA.x) * outNx + (sA.z - cA.z) * outNz;
+        const gapB = (sB.x - cA.x) * outNx + (sB.z - cA.z) * outNz;
+        if (gapA < 4.5 || gapA > 24.0 || gapB < 4.5 || gapB > 24.0) continue;
+        if (Math.abs(gapA - gapB) > 6.5) continue;
+
+        // Project sB (earlier along cA->cB) and sA (later along cA->cB) onto compound edge
+        const projStart = ((sB.x - cA.x) * uxC + (sB.z - cA.z) * uzC) / lenC;
+        const projEnd = ((sA.x - cA.x) * uxC + (sA.z - cA.z) * uzC) / lenC;
+        const t0 = clamp(projStart, 0, 1);
+        const t1 = clamp(projEnd, 0, 1);
+        const overlapLen = (t1 - t0) * lenC;
+        if (overlapLen < 16 || overlapLen < lenS * 0.65) continue;
+
+        // Must not cross any major HIGHWAY or FREIGHT_RAIL artery
+        const bridgeMidX = (cA.x + uxC * lenC * (t0 + t1) * 0.5 + (sA.x + sB.x) * 0.5) * 0.5;
+        const bridgeMidZ = (cA.z + uzC * lenC * (t0 + t1) * 0.5 + (sA.z + sB.z) * 0.5) * 0.5;
+        let crossesArtery = false;
+        for (const art of arteries) {
+          for (let k = 0; k < art.points.length - 1; k++) {
+            const d = distancePointToSegment(
+              bridgeMidX,
+              bridgeMidZ,
+              art.points[k].x,
+              art.points[k].z,
+              art.points[k + 1].x,
+              art.points[k + 1].z
+            );
+            if (d < art.width * 0.5 + 4.0) {
+              crossesArtery = true;
+              break;
+            }
+          }
+          if (crossesArtery) break;
+        }
+        if (crossesArtery) continue;
+
+        // Build clean CCW spliced L-shaped union polygon:
+        // Walk compPoly up to cA -> b0 -> sB -> around outside of streetPoly -> sA -> b1 -> cB ...
+        const b0: Vec2 = { x: round2(cA.x + cDx * t0), z: round2(cA.z + cDz * t0) };
+        const b1: Vec2 = { x: round2(cA.x + cDx * t1), z: round2(cA.z + cDz * t1) };
+
+        const merged: Vec2[] = [];
+        const pushDedup = (p: Vec2): void => {
+          const prev = merged[merged.length - 1];
+          if (!prev || Math.hypot(prev.x - p.x, prev.z - p.z) > 1.5) {
+            merged.push({ x: round2(p.x), z: round2(p.z) });
+          }
+        };
+
+        for (let k = 0; k < nC; k++) {
+          pushDedup(compPoly[k]);
+          if (k === i) {
+            if (t0 > 0.04) pushDedup(b0);
+            // Walk streetPoly CCW starting from sB (index (j+1)%nS) all the way to sA (index j)
+            for (let step = 1; step <= nS; step++) {
+              pushDedup(streetPoly[(j + step) % nS]);
+            }
+            if (t1 < 0.96) pushDedup(b1);
+          }
+        }
+        if (
+          merged.length >= 2 &&
+          Math.hypot(merged[0].x - merged[merged.length - 1].x, merged[0].z - merged[merged.length - 1].z) <= 1.5
+        ) {
+          merged.pop();
+        }
+
+        if (merged.length < 5) continue;
+        const mergedArea = polygonArea(merged);
+        const sumArea = polygonArea(compPoly) + polygonArea(streetPoly);
+        if (mergedArea < sumArea * 0.95) continue;
+
+        // Verify merged L-polygon doesn't intrude into any other city block
+        let overlapsOther = false;
+        for (const other of otherPolys) {
+          if (other === streetPolys[sIdx]) continue;
+          if (
+            other.some((p) => pointInPolygon(p.x, p.z, merged)) ||
+            merged.some((p) => pointInPolygon(p.x, p.z, other))
+          ) {
+            overlapsOther = true;
+            break;
+          }
+        }
+        if (overlapsOther) continue;
+
+        // Prefer annexes attached near one end of the compound edge (true L-shape rather than centered T)
+        const endBias = Math.abs((t0 + t1) * 0.5 - 0.5) * 40;
+        const score = polygonArea(streetPoly) * 0.01 + endBias - (gapA + gapB) * 0.5;
+        if (!bestResult || score > bestResult.score) {
+          bestResult = { mergedPoly: merged, annexedIndex: sIdx, score };
+        }
+      }
+    }
+  }
+
+  return bestResult ? { mergedPoly: bestResult.mergedPoly, annexedIndex: bestResult.annexedIndex } : null;
+}
+
+/**
+ * Builds perimeter walls & 3-5 entries (clean GATEs + optional blown-out rubble BREACH) for a mega-COMPOUND.
+ * Supports both convex and multi-block L-shaped compound polygons.
  */
 export function buildCompoundPerimeter(
   blockId: string,
@@ -70,10 +220,19 @@ export function buildCompoundPerimeter(
   corpTheme: CorpTheme,
   arteries: readonly MapArtery[],
   allowBreach: boolean,
-  rng: Rng
-): { walls: MapColliderBlock[]; gates: CompoundGate[] } {
-  const wallPoly = insetConvexPolygon(poly, 2.0);
-  if (wallPoly.length < 3) return { walls: [], gates: [] };
+  rng: Rng,
+  alreadyInset = false
+): { walls: MapColliderBlock[]; gates: CompoundGate[]; compoundPoly: Vec2[]; centroid: Vec2; area: number } {
+  const wallPoly = alreadyInset ? poly : insetConvexPolygon(poly, 2.0);
+  if (wallPoly.length < 3) {
+    return {
+      walls: [],
+      gates: [],
+      compoundPoly: poly,
+      centroid: polygonCentroid(poly),
+      area: round2(polygonArea(poly)),
+    };
+  }
 
   const n = wallPoly.length;
   const wallThickness = corpTheme === 'VANGUARD' ? 2.6 : 2.1;
@@ -125,15 +284,14 @@ export function buildCompoundPerimeter(
     edges.push({ idx: i, a, b, len, mid, outNx, outNz, score });
   }
 
-  const area = polygonArea(wallPoly);
-  const desiredGates = area >= 8500 ? 3 : 2;
-  const gateCandidates = edges.filter((e) => e.len >= 20).sort((a, b) => b.score - a.score);
+  const desiredGates = 3 + Math.floor(rng() * 3); // Randomly 3-5 entrances per mega-compound
+  const gateCandidates = edges.filter((e) => e.len >= 16).sort((a, b) => b.score - a.score);
   const gateEdgeSet = new Set<number>();
   const gates: CompoundGate[] = [];
 
   for (const cand of gateCandidates) {
     if (gateEdgeSet.size >= desiredGates) break;
-    if (gateEdgeSet.size >= 1 && cand.score < -40) continue;
+    if (gateEdgeSet.size >= 1 && cand.score < -80) continue;
     gateEdgeSet.add(cand.idx);
     const isBreach = allowBreach && gates.length === 1 && cand.len >= 26;
     const gateWidth = isBreach
@@ -243,5 +401,12 @@ export function buildCompoundPerimeter(
     }
   }
 
-  return { walls, gates };
+  const c = polygonCentroid(wallPoly);
+  return {
+    walls,
+    gates,
+    compoundPoly: wallPoly.map((p) => ({ x: round2(p.x), z: round2(p.z) })),
+    centroid: { x: round2(c.x), z: round2(c.z) },
+    area: round2(polygonArea(wallPoly)),
+  };
 }

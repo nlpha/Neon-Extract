@@ -24,7 +24,7 @@ export interface InstanceStepAggregate {
 }
 
 export class InstanceManager {
-  public readonly map: MapDefinition;
+  public map: MapDefinition;
   private instances: SimulationWorld[] = [];
   private nextInstanceNum = 1;
 
@@ -117,6 +117,17 @@ export class InstanceManager {
     let sum = 0;
     for (const inst of this.instances) sum += inst.getPlayerCount();
     return sum;
+  }
+
+  public async replaceMap(nextMap: MapDefinition): Promise<void> {
+    for (const inst of this.instances) {
+      inst.dispose();
+    }
+    this.instances = [];
+    this.map = nextMap;
+    const id = `outer-${this.nextInstanceNum++}`;
+    const fresh = await SimulationWorld.create(nextMap, id);
+    this.instances.push(fresh);
   }
 
   public getTotalDroneCount(): number {

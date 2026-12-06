@@ -1,23 +1,22 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { encode } from '@msgpack/msgpack';
-import type {
-  MapDefinition,
-  PlayerProfileDTO,
+import {
+  generateOuterLayerMap,
+  type PlayerProfileDTO,
 } from '@neon-extract/shared';
 import { WebSocket } from 'ws';
 import { GameServer } from '../net/GameServer.js';
 import { SimulationWorld } from '../sim/SimulationWorld.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const mapPath = path.resolve(__dirname, '../../../../assets/maps/sector09_v1.json');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test('Robustness: malformed HTTP JSON, NaN market quantity, double deploy ticket reuse, malformed MsgPack, extreme inputs & dispose', async () => {
-  const map = JSON.parse(fs.readFileSync(mapPath, 'utf-8')) as MapDefinition;
+  const map = generateOuterLayerMap({
+    seed: 'robustness-test',
+    corpTheme: 'AEGIS',
+    orientationDeg: 0,
+  });
   const server = await GameServer.create(map, ':memory:');
   let ws: WebSocket | null = null;
 

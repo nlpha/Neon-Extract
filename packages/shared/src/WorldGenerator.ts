@@ -8,6 +8,7 @@ import {
 } from './mapSchema.js';
 import { generateArteries } from './worldgen/arteries.js';
 import { finalizeCityBlocks } from './worldgen/blockFinalization.js';
+import { populateCityBlocks } from './worldgen/blockPopulation.js';
 import { placeCityUtilities } from './worldgen/cityUtilities.js';
 import { selectCompounds } from './worldgen/compounds.js';
 import { generateMacroBoundaries } from './worldgen/macroBoundaries.js';
@@ -82,6 +83,8 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     corpRng,
     blocks
   );
+
+  populateCityBlocks(cityBlocks, corpTheme, rng, corpRng, blocks);
 
   const { zones, objectiveAnchors } = placeZonesAndAnchors({
     blocks,

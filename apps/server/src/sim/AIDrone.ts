@@ -46,7 +46,7 @@ export class AIDrone {
   private waypoints: Array<{ x: number; z: number }>;
   private patrolIndex = 0;
   private path: Array<{ x: number; z: number }> = [];
-  private repathTimerSec = 0;
+  private repathTimerSec = Math.random() * 0.6;
   private investigateTarget: { x: number; z: number } | null = null;
   private investigateTimerSec = 0;
 

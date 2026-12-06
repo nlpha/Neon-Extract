@@ -364,6 +364,37 @@ export function pointInConvexPolygon(
 }
 
 /**
+ * Even-odd ray-casting point-in-polygon test supporting both convex and concave (e.g. L-shaped) simple polygons.
+ */
+export function pointInPolygon(px: number, pz: number, poly: readonly Vec2[]): boolean {
+  const n = poly.length;
+  if (n < 3) return false;
+  let inside = false;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = poly[i].x;
+    const zi = poly[i].z;
+    const xj = poly[j].x;
+    const zj = poly[j].z;
+    const intersects = zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+/** Minimum Euclidean distance from (px, pz) to any edge of `poly`. */
+export function minDistToPolygonEdges(px: number, pz: number, poly: readonly Vec2[]): number {
+  const n = poly.length;
+  let best = Infinity;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const d = distancePointToSegment(px, pz, a.x, a.z, b.x, b.z);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/**
  * 2D Separating Axis Theorem (SAT) strict overlap test for two convex polygons.
  * Returns true if their interiors overlap by more than `eps` meters.
  */

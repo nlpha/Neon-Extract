@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { decode, encode } from '@msgpack/msgpack';
 import {
   LATE_JOIN_LOCK_SEC,
   VAULT_RESTOCK_AT_SEC,
+  generateOuterLayerMap,
   type ClientActionPacket,
   type ClientInputPacket,
   type ContainerSyncPacket,
   type InventoryItemInstance,
   type InventorySyncPacket,
-  type MapDefinition,
   type MarketOfferDTO,
   type PlayerProfileDTO,
   type RaidLifecyclePacket,
@@ -23,8 +20,6 @@ import {
 import { WebSocket } from 'ws';
 import { GameServer } from '../net/GameServer.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const mapPath = path.resolve(__dirname, '../../../../assets/maps/sector09_v1.json');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface P2Client {
@@ -142,7 +137,11 @@ function sendAction(c: P2Client, pkt: ClientActionPacket): void {
 }
 
 test('Phase 2: Worker SQLite Stash, Overflow, Market, Vaults, Neural Cache, Death Box, Combat-Log & Overlapping Instances', async () => {
-  const map = JSON.parse(fs.readFileSync(mapPath, 'utf-8')) as MapDefinition;
+  const map = generateOuterLayerMap({
+    seed: 'phase2-test',
+    corpTheme: 'VANGUARD',
+    orientationDeg: 0,
+  });
   const server = await GameServer.create(map, ':memory:');
   const activeWs: WebSocket[] = [];
 

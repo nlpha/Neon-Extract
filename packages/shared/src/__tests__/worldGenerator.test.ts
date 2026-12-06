@@ -75,7 +75,7 @@ test('WorldGenerator produces valid 540m v3 layouts with open arteries, mega-com
 
     const compounds = layout.cityBlocks.filter((b) => b.archetype === 'COMPOUND');
     const streets = layout.cityBlocks.filter((b) => b.archetype === 'STREET');
-    assert.ok(compounds.length >= 3 && compounds.length <= 5, `Seed ${seed}: expected 3-5 compounds, got ${compounds.length}`);
+    assert.ok(compounds.length >= 3 && compounds.length <= 6, `Seed ${seed}: expected 3-6 compounds, got ${compounds.length}`);
     assert.ok(streets.length >= 4);
     assert.equal(compounds.length + streets.length, layout.cityBlocks.length);
 
@@ -86,6 +86,29 @@ test('WorldGenerator produces valid 540m v3 layouts with open arteries, mega-com
     const avgCompArea = compounds.reduce((s, c) => s + c.area, 0) / compounds.length;
     const avgStrArea = streets.reduce((s, c) => s + c.area, 0) / streets.length;
     assert.ok(avgCompArea > avgStrArea * 1.8);
+
+    const streetBuildings = map.blocks.filter(
+      (b) => b.coverType === 'FULL_WALL' && b.id.includes('_bldg_')
+    );
+    const compoundHqs = map.blocks.filter(
+      (b) => b.coverType === 'FULL_WALL' && b.id.includes('_hq_')
+    );
+    const highRises = map.blocks.filter(
+      (b) => b.coverType === 'FULL_WALL' && b.visualHeight >= 28
+    );
+    const blockCovers = map.blocks.filter(
+      (b) => (b.coverType === 'MID_COVER' || b.coverType === 'LOW_COVER') && b.id.includes('_cov_')
+    );
+    assert.ok(streetBuildings.length >= streets.length, `Seed ${seed}: expected street buildings`);
+    assert.ok(compoundHqs.length >= compounds.length, `Seed ${seed}: expected compound HQ structures`);
+    for (const comp of compounds) {
+      assert.ok(
+        compoundHqs.some((b) => b.id.startsWith(`${comp.id}_hq_`)),
+        `Seed ${seed}: compound '${comp.id}' must not be cover-only`
+      );
+    }
+    assert.ok(highRises.length >= 6, `Seed ${seed}: expected >= 6 high-rise towers (>=28m), got ${highRises.length}`);
+    assert.ok(blockCovers.length >= 15, `Seed ${seed}: expected tactical courtyard/street cover`);
 
     const validation = validateMap(map);
     assert.equal(

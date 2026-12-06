@@ -64,11 +64,17 @@ float neValueNoise(vec2 p) {
 `;
 
 const FOV_SAMPLING_GLSL = `
-// Clean Solid Noir World-Space FOV Mask Sampling
-vec2 fovUv = (fovSampleXZ - uFovCenter) / (2.0 * uFovHalfSize) + 0.5;
+// Clean Solid Noir World-Space FOV Mask Sampling (uFovHalfSize <= 0 => map-wide full-bright)
 float fovVis = 0.0;
-if (fovUv.x >= 0.0 && fovUv.x <= 1.0 && fovUv.y >= 0.0 && fovUv.y <= 1.0) {
-  fovVis = texture2D(uFovMaskTex, vec2(fovUv.x, 1.0 - fovUv.y)).r;
+if (uFovHalfSize <= 0.0) {
+  fovVis = 1.0;
+} else {
+  vec2 fovUv = (fovSampleXZ - uFovCenter) / (2.0 * uFovHalfSize) + 0.5;
+  if (fovUv.x >= 0.0 && fovUv.x <= 1.0 && fovUv.y >= 0.0 && fovUv.y <= 1.0) {
+    float edgeDist = max(abs(fovUv.x - 0.5), abs(fovUv.y - 0.5)) * 2.0;
+    float edgeFade = 1.0 - smoothstep(0.90, 1.0, edgeDist);
+    fovVis = texture2D(uFovMaskTex, vec2(fovUv.x, 1.0 - fovUv.y)).r * edgeFade;
+  }
 }
 float luma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
 vec3 coolDesat = mix(vec3(luma), gl_FragColor.rgb, 0.55) * vec3(0.86, 0.93, 1.04);

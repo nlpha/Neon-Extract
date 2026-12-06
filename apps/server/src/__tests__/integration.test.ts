@@ -1,23 +1,17 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { decode, encode } from '@msgpack/msgpack';
-import type {
-  ClientInputPacket,
-  MapDefinition,
-  PlayerProfileDTO,
-  RaidLifecyclePacket,
-  ServerJoinAckPacket,
-  ServerPacket,
-  ServerSnapshotPacket,
+import {
+  generateOuterLayerMap,
+  type ClientInputPacket,
+  type PlayerProfileDTO,
+  type RaidLifecyclePacket,
+  type ServerJoinAckPacket,
+  type ServerPacket,
+  type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 import { WebSocket } from 'ws';
 import { GameServer } from '../net/GameServer.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const mapPath = path.resolve(__dirname, '../../../../assets/maps/sector09_v1.json');
 
 interface TestClient {
   id: string;
@@ -171,7 +165,11 @@ function sendClientInput(
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & tick budget', async () => {
-  const map = JSON.parse(fs.readFileSync(mapPath, 'utf-8')) as MapDefinition;
+  const map = generateOuterLayerMap({
+    seed: 'integration-test',
+    corpTheme: 'KUROGANE',
+    orientationDeg: 0,
+  });
   const server = await GameServer.create(map, ':memory:');
   let clientA: TestClient | null = null;
   let clientB: TestClient | null = null;
@@ -216,28 +214,38 @@ test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & 
     pA.spawnProtectMs = 0;
     pB.spawnProtectMs = 0;
 
-    pA.body.setTranslation({ x: 56, y: -46 }, true);
-    pA.x = 56;
-    pA.z = -46;
-    pB.body.setTranslation({ x: 56, y: -40 }, true);
-    pB.x = 56;
-    pB.z = -40;
+    const lowCover = map.blocks.find((b) => b.coverType === 'LOW_COVER')!;
+    const offset = Math.max(lowCover.width, lowCover.depth) * 0.5 + 2.0;
+    const nx = Math.sin(lowCover.rotationY);
+    const nz = Math.cos(lowCover.rotationY);
+    const ax = lowCover.x - nx * offset;
+    const az = lowCover.z - nz * offset;
+    const bx = lowCover.x + nx * offset;
+    const bz = lowCover.z + nz * offset;
+
+    pA.body.setTranslation({ x: ax, y: az }, true);
+    pA.x = ax;
+    pA.z = az;
+    pB.body.setTranslation({ x: bx, y: bz }, true);
+    pB.x = bx;
+    pB.z = bz;
     await sleep(120);
 
     const hpBeforeCover = pB.hp;
     const shieldBeforeCover = pB.shield;
-    sendClientInput(clientA, { aimYaw: Math.PI / 2, firing: true });
+    sendClientInput(clientA, { aimYaw: Math.atan2(bz - az, bx - ax), firing: true });
     await sleep(200);
     assert.equal(pB.hp, hpBeforeCover, 'LOW_COVER should block bullets');
     assert.equal(pB.shield, shieldBeforeCover, 'LOW_COVER should block shield damage');
 
-    // Open lane in Central Plaza
-    pA.body.setTranslation({ x: -4, y: 0 }, true);
-    pA.x = -4;
-    pA.z = 0;
-    pB.body.setTranslation({ x: 4, y: 0 }, true);
-    pB.x = 4;
-    pB.z = 0;
+    // Open lane on an Extraction Pad clearing
+    const extractPad = map.zones.find((z) => z.type === 'EXTRACTION_PAD')!;
+    pA.body.setTranslation({ x: extractPad.x - 2.5, y: extractPad.z }, true);
+    pA.x = extractPad.x - 2.5;
+    pA.z = extractPad.z;
+    pB.body.setTranslation({ x: extractPad.x + 2.5, y: extractPad.z }, true);
+    pB.x = extractPad.x + 2.5;
+    pB.z = extractPad.z;
     clientA.combatEvents.length = 0;
     clientB.combatEvents.length = 0;
     await sleep(160);
@@ -259,7 +267,6 @@ test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & 
     assert.ok(pB.shield < 50 || pB.hp < 100, 'Client B should take shield/HP damage');
 
     // 4. Extraction Pad
-    const extractPad = map.zones.find((z) => z.type === 'EXTRACTION_PAD')!;
     pA.body.setTranslation({ x: extractPad.x, y: extractPad.z }, true);
     pA.x = extractPad.x;
     pA.z = extractPad.z;

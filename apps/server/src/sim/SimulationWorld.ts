@@ -106,9 +106,11 @@ export class SimulationWorld {
     this.spawnZones = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
     this.extractPads = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
     this.vaultZones = map.zones.filter((z) => z.type === 'RD_VAULT');
+    const anchorWaypoints = (map.layout?.objectiveAnchors ?? []).map((a) => ({ x: a.x, z: a.z }));
     this.patrolWaypoints = [
       ...map.lootSpawns.map((l) => ({ x: l.x, z: l.z })),
-      ...this.extractPads.map((e) => ({ x: e.x + 6, z: e.z + 6 })),
+      ...anchorWaypoints,
+      ...this.extractPads.map((e) => ({ x: e.x, z: e.z })),
     ];
 
     this.simState = {
@@ -190,7 +192,11 @@ export class SimulationWorld {
   private spawnDrone(): void {
     const id = this.simState.nextEntityId('drone');
     const candidates =
-      this.map.lootSpawns.length > 0 ? this.map.lootSpawns : [{ x: 0, z: -28, tier: 1 }];
+      this.map.lootSpawns.length > 0
+        ? this.map.lootSpawns
+        : this.patrolWaypoints.length > 0
+          ? this.patrolWaypoints
+          : [{ x: 0, z: -28 }];
     let chosen = candidates[Math.floor(Math.random() * candidates.length)];
 
     if (this.players.size > 0) {

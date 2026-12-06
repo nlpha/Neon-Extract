@@ -63,6 +63,7 @@ import { buildFullWallBuildings } from './map/BuildingMeshBuilder.js';
 import { buildCovers } from './map/CoverPropBuilder.js';
 import type { ExtractVisual, MapResourceTracker } from './map/MeshGeometryUtils.js';
 import { OcclusionCutawaySystem } from './map/OcclusionCutawaySystem.js';
+import { buildOrganicLayoutLayer } from './map/OrganicLayoutBuilder.js';
 import {
   buildGround,
   buildReservedPads,
@@ -196,17 +197,34 @@ export class MapRenderer {
       concreteBump,
       concreteRough
     );
-    buildSidewalkPlinths(
-      streetCtx,
-      map,
-      sharedUniforms,
-      sidewalkTex,
-      sidewalkBump,
-      sidewalkRough,
-      alloyTex,
-      alloyBump,
-      alloyRough
-    );
+    if (map.layout) {
+      buildOrganicLayoutLayer(
+        { group: this.group, tracker: this.tracker, atmosphere: this.atmosphere },
+        map,
+        sharedUniforms,
+        sidewalkTex,
+        sidewalkBump,
+        sidewalkRough,
+        alloyTex,
+        alloyBump,
+        alloyRough,
+        pipeTex,
+        pipeBump,
+        pipeRough
+      );
+    } else {
+      buildSidewalkPlinths(
+        streetCtx,
+        map,
+        sharedUniforms,
+        sidewalkTex,
+        sidewalkBump,
+        sidewalkRough,
+        alloyTex,
+        alloyBump,
+        alloyRough
+      );
+    }
     buildFullWallBuildings(
       {
         group: this.group,
@@ -288,8 +306,10 @@ export class MapRenderer {
       pipeBump,
       pipeRough
     );
-    buildReservedPads(streetCtx, map, sharedUniforms);
-    buildStreetMarkings(streetCtx, map, sharedUniforms);
+    if (!map.layout) {
+      buildReservedPads(streetCtx, map, sharedUniforms);
+      buildStreetMarkings(streetCtx, map, sharedUniforms);
+    }
     buildZones(
       streetCtx,
       map,
@@ -300,19 +320,21 @@ export class MapRenderer {
       alloyBump,
       alloyRough
     );
-    buildStreetFurnitureAndLights(
-      streetCtx,
-      map,
-      sharedUniforms,
-      unitBox,
-      unitCylinder,
-      alloyTex,
-      alloyBump,
-      alloyRough,
-      pipeTex,
-      pipeBump,
-      pipeRough
-    );
+    if (!map.layout) {
+      buildStreetFurnitureAndLights(
+        streetCtx,
+        map,
+        sharedUniforms,
+        unitBox,
+        unitCylinder,
+        alloyTex,
+        alloyBump,
+        alloyRough,
+        pipeTex,
+        pipeBump,
+        pipeRough
+      );
+    }
     this.atmosphere.buildDustWisps(this.group, this.tracker);
     this.atmosphere.updatePooledLights(0, 0);
   }
