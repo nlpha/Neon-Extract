@@ -34,14 +34,15 @@ export function placeCityUtilities(
         : ['VENTILATION_SHAFT', 'PIPE_MANIFOLD_HUB', 'COOLING_BASIN', 'SINKHOLE_CHASM'];
 
   const utilPool = superDrafts
-    .filter((d) => d.role === 'STREET_PARENT' && d.inradius >= 23)
+    .filter((d) => d.role === 'STREET_PARENT' && d.inradius >= 20)
     .sort((a, b) => {
       if (corpTheme === 'AEGIS' && primaryComp) {
         const da = Math.hypot(a.centroid.x - primaryComp.centroid.x, a.centroid.z - primaryComp.centroid.z);
         const db = Math.hypot(b.centroid.x - primaryComp.centroid.x, b.centroid.z - primaryComp.centroid.z);
         return da - db;
       }
-      return b.inradius - a.inradius;
+      // Prefer compact-to-medium parcels so utilities don't leave giant empty voids around circular pits
+      return a.area - b.area;
     });
 
   const targetUtilities = Math.min(rng() < 0.55 ? 4 : 3, utilPool.length);
@@ -100,9 +101,9 @@ export function placeCityUtilities(
           z: cand.centroid.z,
           width: boxSpan,
           depth: boxSpan,
-          visualHeight: 1.0,
+          visualHeight: 0.55,
           rotationY: 0,
-          coverType: 'LOW_COVER',
+          coverType: 'LOW_OBSTACLE',
         },
         {
           id: `${utilId}_rim_b`,
@@ -111,9 +112,9 @@ export function placeCityUtilities(
           z: cand.centroid.z,
           width: boxSpan,
           depth: boxSpan,
-          visualHeight: 1.0,
+          visualHeight: 0.55,
           rotationY: Math.PI / 4,
-          coverType: 'LOW_COVER',
+          coverType: 'LOW_OBSTACLE',
         }
       );
     } else if (kind === 'PIPE_MANIFOLD_HUB') {

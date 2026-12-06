@@ -47,7 +47,7 @@ export class NavGrid {
     this.allSolidAABBs = [];
 
     for (const block of map.blocks) {
-      if (block.coverType === 'DECOR_ONLY') continue;
+      if (block.coverType === 'DECOR_ONLY' || block.coverType === 'LOW_OBSTACLE') continue;
       const aabb = getBlockAABB(block);
       this.allSolidAABBs.push(aabb);
       if (block.coverType === 'FULL_WALL') {

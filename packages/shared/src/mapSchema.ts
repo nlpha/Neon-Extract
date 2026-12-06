@@ -1,6 +1,6 @@
 import type { Vec2 } from './mathTypes.js';
 
-export type CoverType = 'FULL_WALL' | 'MID_COVER' | 'LOW_COVER' | 'DECOR_ONLY';
+export type CoverType = 'FULL_WALL' | 'MID_COVER' | 'LOW_COVER' | 'LOW_OBSTACLE' | 'DECOR_ONLY';
 
 export const OUTER_LAYER_MAP_SIZE_M = 540;
 
@@ -11,6 +11,12 @@ export type MapOrientationDeg = 0 | 90 | 180 | 270;
 export const MAP_ORIENTATIONS: readonly MapOrientationDeg[] = [0, 90, 180, 270];
 
 export type BlockArchetype = 'STREET' | 'COMPOUND';
+export type SkeletonStyle = 'CROSS_GRID' | 'DIAGONAL_SLASH' | 'T_JUNCTION';
+export const SKELETON_STYLES: readonly SkeletonStyle[] = [
+  'CROSS_GRID',
+  'DIAGONAL_SLASH',
+  'T_JUNCTION',
+];
 export type ArteryKind = 'HIGHWAY' | 'FREIGHT_RAIL';
 export type CrossingKind = 'INTERSECTION' | 'GRADE_CROSSING';
 export type BoundaryKind =
@@ -30,6 +36,7 @@ export type CityUtilityKind =
   | 'COOLING_BASIN';
 
 export type CompoundEntryKind = 'GATE' | 'BREACH';
+export type CompoundTier = 'STANDARD' | 'MEGA' | 'SUPER_MEGA';
 export type ObjectiveAnchorKind = 'COMPOUND_CORE' | 'UTILITY_HUB' | 'CHECKPOINT' | 'TRANSIT';
 
 /** Locked to axis-aligned rotations for legacy FULL_WALL blocks. */
@@ -147,6 +154,7 @@ export interface CityBlock {
   centroid: Vec2;
   area: number;
   corpTheme?: CorpTheme;
+  compoundTier?: CompoundTier;
   gates?: CompoundGate[];
 }
 
@@ -168,6 +176,27 @@ export interface OverheadPipeRun {
   elevationY: number; // > 4.0m visual-only overhead infrastructure (zero y=0 collision)
   width: number;
   points: Vec2[];
+}
+
+export interface CivicPlaza {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+  polygon: Vec2[];
+}
+
+export interface Skybridge {
+  id: string;
+  fromBuildingId: string;
+  toBuildingId: string;
+  x: number;
+  z: number;
+  length: number;
+  width: number;
+  thickness: number;
+  elevationY: number; // > 4.0m visual-only tower-to-tower skybridge
+  rotationY: number;
 }
 
 export interface EvacCheckpoint {
@@ -193,13 +222,16 @@ export interface MapLayoutMetadata {
   seed: string;
   corpTheme: CorpTheme;
   orientationDeg: MapOrientationDeg;
+  skeletonStyle: SkeletonStyle;
   bulkheadEdge: CardinalSide | null;
   boundaries: Record<CardinalSide, BoundaryKind>;
   arteries: MapArtery[];
   crossings: ArteryCrossing[];
   cityBlocks: CityBlock[];
+  plazas: CivicPlaza[];
   cityUtilities: CityUtilitySite[];
   overheadPipes: OverheadPipeRun[];
+  skybridges: Skybridge[];
   evacCheckpoint?: EvacCheckpoint;
   objectiveAnchors: ObjectiveAnchor[];
 }

@@ -25,7 +25,7 @@ export class AimIndicator {
   constructor(map: MapDefinition) {
     const solidAABBs: AABB2D[] = [];
     for (const b of map.blocks) {
-      if (b.coverType !== 'DECOR_ONLY') {
+      if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
         solidAABBs.push(getBlockAABB(b));
       }
     }

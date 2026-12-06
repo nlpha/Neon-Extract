@@ -195,7 +195,7 @@ export class VfxManager {
     const solidAABBs: AABB2D[] = [];
     this.blockById.clear();
     for (const b of map.blocks) {
-      if (b.coverType !== 'DECOR_ONLY') {
+      if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
         const aabb = getBlockAABB(b);
         solidAABBs.push(aabb);
         if (aabb.id) this.blockById.set(aabb.id, aabb);

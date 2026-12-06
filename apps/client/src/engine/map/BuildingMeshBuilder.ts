@@ -294,7 +294,7 @@ export function composeBuildingParts(
     if (isBulkhead) {
       pushBox(POOL_ACCENT_CRIMSON, 0, h * 0.82, 0, w - 0.1, 0.28, d + 0.08, false, false);
     }
-  } else if (!isShowcase) {
+  } else if (!isShowcase || arch === 'demo_building' || arch === 'demo_hq') {
     // Pure Phase 4B gray-box demo building massing (art pass deferred to Phase 5)
     const isHq = arch === 'demo_hq';
     const bodyPool = isHq ? POOL_DARK_STEEL : POOL_CONCRETE;

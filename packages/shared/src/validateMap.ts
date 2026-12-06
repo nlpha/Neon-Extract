@@ -15,6 +15,7 @@ import {
 } from './geometry.js';
 import {
   OUTER_LAYER_MAP_SIZE_M,
+  SKELETON_STYLES,
   isAxisAlignedRotation,
   isOctantRotation,
   type MapDefinition,
@@ -154,6 +155,7 @@ const VALID_CORP_THEMES = new Set<string>(['KUROGANE', 'VANGUARD', 'AEGIS']);
 const VALID_ARCHETYPES = new Set<string>(['STREET', 'COMPOUND']);
 const VALID_ARTERY_KINDS = new Set<string>(['HIGHWAY', 'FREIGHT_RAIL']);
 const VALID_CROSSING_KINDS = new Set<string>(['INTERSECTION', 'GRADE_CROSSING']);
+const VALID_SKELETON_STYLES = new Set<string>(SKELETON_STYLES);
 
 export function validateMap(map: MapDefinition): MapValidationResult {
   const errors: string[] = [];
@@ -209,6 +211,14 @@ export function validateMap(map: MapDefinition): MapValidationResult {
         `LOW_COVER block '${block.id}' has visualHeight ${block.visualHeight} outside [0.85, 1.35]`
       );
     }
+    if (
+      block.coverType === 'LOW_OBSTACLE' &&
+      (block.visualHeight < 0.25 || block.visualHeight > 0.75)
+    ) {
+      errors.push(
+        `LOW_OBSTACLE block '${block.id}' has visualHeight ${block.visualHeight} outside [0.25, 0.75]`
+      );
+    }
 
     if (block.coverType === 'FULL_WALL') {
       fullWalls.push({ id: block.id, aabb, obb: getBlockOBB(block) });
@@ -238,11 +248,23 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     if (!VALID_CORP_THEMES.has(layout.corpTheme)) {
       errors.push(`Invalid layout corpTheme '${layout.corpTheme}'`);
     }
+    if (!VALID_SKELETON_STYLES.has(layout.skeletonStyle)) {
+      errors.push(`Invalid layout skeletonStyle '${String(layout.skeletonStyle)}'`);
+    }
     if (layout.bulkheadEdge !== null && layout.boundaries[layout.bulkheadEdge] !== 'BULKHEAD') {
       errors.push(`bulkheadEdge '${layout.bulkheadEdge}' must have boundary kind 'BULKHEAD'`);
     }
-    if (layout.arteries.length < 1 || layout.arteries.length > 2) {
-      errors.push(`Layout must define 1-2 major arteries (got ${layout.arteries.length})`);
+    if (
+      layout.bulkheadEdge !== null &&
+      layout.evacCheckpoint &&
+      layout.evacCheckpoint.edge === layout.bulkheadEdge
+    ) {
+      errors.push(
+        `EvacCheckpoint '${layout.evacCheckpoint.id}' cannot attach to sealed bulkhead edge '${layout.bulkheadEdge}'`
+      );
+    }
+    if (layout.arteries.length < 1 || layout.arteries.length > 3) {
+      errors.push(`Layout must define 1-3 major arteries (got ${layout.arteries.length})`);
     }
     for (const art of layout.arteries) {
       if (!VALID_ARTERY_KINDS.has(art.kind)) {
@@ -343,6 +365,50 @@ export function validateMap(map: MapDefinition): MapValidationResult {
       }
       if (pipe.points.length < 2) {
         errors.push(`OverheadPipe '${pipe.id}' must have at least 2 points`);
+      }
+    }
+
+    const plazaIds = new Set<string>();
+    for (const plaza of layout.plazas ?? []) {
+      if (plazaIds.has(plaza.id)) {
+        errors.push(`Duplicate plaza id '${plaza.id}'`);
+      }
+      plazaIds.add(plaza.id);
+      if (!isConvexPolygon(plaza.polygon) || polygonArea(plaza.polygon) < 50) {
+        errors.push(`CivicPlaza '${plaza.id}' must have a valid non-degenerate convex polygon`);
+        continue;
+      }
+      const pAabb = getPolygonAABB(plaza.polygon);
+      if (
+        pAabb.minX < -halfW - 1e-3 ||
+        pAabb.maxX > halfW + 1e-3 ||
+        pAabb.minZ < -halfD - 1e-3 ||
+        pAabb.maxZ > halfD + 1e-3
+      ) {
+        errors.push(`CivicPlaza '${plaza.id}' lies outside map bounds`);
+      }
+      for (const bp of blockPolys) {
+        if (!aabbStrictOverlap(pAabb, bp.aabb)) continue;
+        const overlaps = isConvexPolygon(bp.poly)
+          ? polygonsStrictOverlap(plaza.polygon, bp.poly, 1e-2)
+          : plaza.polygon.some((p) => pointInPolygon(p.x, p.z, bp.poly)) ||
+            bp.poly.some((p) => pointInPolygon(p.x, p.z, plaza.polygon));
+        if (overlaps) {
+          errors.push(`CivicPlaza '${plaza.id}' overlaps CityBlock '${bp.id}'`);
+        }
+      }
+    }
+
+    const blockIdSet = new Set(map.blocks.map((b) => b.id));
+    for (const sb of layout.skybridges ?? []) {
+      if (sb.elevationY <= 4.0) {
+        errors.push(`Skybridge '${sb.id}' must have elevationY > 4.0m (got ${sb.elevationY})`);
+      }
+      if (!(sb.length > 0 && sb.width > 0 && sb.thickness > 0) || !Number.isFinite(sb.rotationY)) {
+        errors.push(`Skybridge '${sb.id}' has invalid dimensions or rotation`);
+      }
+      if (!blockIdSet.has(sb.fromBuildingId) || !blockIdSet.has(sb.toBuildingId)) {
+        errors.push(`Skybridge '${sb.id}' references missing building id`);
       }
     }
 
@@ -556,6 +622,12 @@ export function validateMap(map: MapDefinition): MapValidationResult {
         errors.push(
           `ObjectiveAnchor '${anchor.id}' is not reachable from spawns (>=2.0m clearance)`
         );
+      }
+    }
+    for (const plaza of map.layout.plazas ?? []) {
+      const idx = findNearestWalkable(plaza.x, plaza.z, 4);
+      if (idx === null || compId[idx] !== primaryComp) {
+        errors.push(`CivicPlaza '${plaza.id}' is not walkable/connected to primary map component`);
       }
     }
     for (const cb of map.layout.cityBlocks) {

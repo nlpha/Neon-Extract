@@ -4,9 +4,11 @@ import {
   CORP_THEMES,
   MAP_ORIENTATIONS,
   OUTER_LAYER_MAP_SIZE_M,
+  SKELETON_STYLES,
   generateOuterLayerMap,
   validateMap,
   type MapDefinition,
+  type SkeletonStyle,
 } from '../index.js';
 
 test('WorldGenerator is strictly deterministic for identical inputs', () => {
@@ -58,7 +60,7 @@ test('WorldGenerator produces valid 540m v3 layouts with open arteries, mega-com
     if (layout.bulkheadEdge !== null) sawBulkhead = true;
     else sawNoBulkhead = true;
 
-    assert.ok(layout.arteries.length >= 1 && layout.arteries.length <= 2);
+    assert.ok(layout.arteries.length >= 1 && layout.arteries.length <= 3);
     assert.ok(
       layout.arteries.every((a) => (a.kind === 'HIGHWAY' || a.kind === 'FREIGHT_RAIL') && a.elevationY === 0),
       'Arteries must be open at-grade HIGHWAY or FREIGHT_RAIL'
@@ -75,7 +77,12 @@ test('WorldGenerator produces valid 540m v3 layouts with open arteries, mega-com
 
     const compounds = layout.cityBlocks.filter((b) => b.archetype === 'COMPOUND');
     const streets = layout.cityBlocks.filter((b) => b.archetype === 'STREET');
-    assert.ok(compounds.length >= 3 && compounds.length <= 6, `Seed ${seed}: expected 3-6 compounds, got ${compounds.length}`);
+    const hasSuperMega = compounds.some((c) => c.compoundTier === 'SUPER_MEGA');
+    const minCompounds = hasSuperMega ? 2 : 3;
+    assert.ok(
+      compounds.length >= minCompounds && compounds.length <= 6,
+      `Seed ${seed}: expected ${minCompounds}-6 compounds, got ${compounds.length}`
+    );
     assert.ok(streets.length >= 4);
     assert.equal(compounds.length + streets.length, layout.cityBlocks.length);
 
@@ -85,7 +92,11 @@ test('WorldGenerator produces valid 540m v3 layouts with open arteries, mega-com
 
     const avgCompArea = compounds.reduce((s, c) => s + c.area, 0) / compounds.length;
     const avgStrArea = streets.reduce((s, c) => s + c.area, 0) / streets.length;
-    assert.ok(avgCompArea > avgStrArea * 1.8);
+    const minAreaRatio = corpTheme === 'AEGIS' ? 1.4 : 1.8;
+    assert.ok(
+      avgCompArea > avgStrArea * minAreaRatio,
+      `Seed ${seed} (${corpTheme}): expected avgCompArea (${avgCompArea.toFixed(0)}) > avgStrArea (${avgStrArea.toFixed(0)}) * ${minAreaRatio}`
+    );
 
     const streetBuildings = map.blocks.filter(
       (b) => b.coverType === 'FULL_WALL' && b.id.includes('_bldg_')
@@ -189,4 +200,107 @@ test('validateMap rejects overlapping cityBlocks and isolated compounds on organ
     sealedRes.errors.some((e) => e.includes('isolated') || e.includes('not reachable')),
     `Expected isolation failure, got: ${sealedRes.errors.join('; ')}`
   );
+});
+
+test('WorldGenerator multi-seed x all-corpTheme x hasBulkhead sweep produces valid macro skeletons, plazas, and skybridges', () => {
+  const sweepSeeds = [
+    'sweep-01',
+    'sweep-02',
+    'sweep-03',
+    'sweep-04',
+    'sweep-05',
+    'sweep-06',
+    'sweep-07',
+    'sweep-08',
+    'sweep-09',
+    'sweep-10',
+    'sweep-11',
+    'sweep-12',
+  ];
+
+  const seenStyles = new Set<SkeletonStyle>();
+
+  for (const seed of sweepSeeds) {
+    for (const corpTheme of CORP_THEMES) {
+      for (const hasBulkhead of [true, false]) {
+        const map = generateOuterLayerMap({ seed, corpTheme, hasBulkhead });
+        const layout = map.layout!;
+
+        seenStyles.add(layout.skeletonStyle);
+        assert.ok(SKELETON_STYLES.includes(layout.skeletonStyle));
+
+        // Highway mouth & evacCheckpoint must never breach sealed North Bulkhead Wall
+        if (hasBulkhead) {
+          assert.equal(layout.bulkheadEdge, 'N');
+          assert.notEqual(layout.evacCheckpoint?.edge, 'N');
+          const hwy = layout.arteries.find((a) => a.kind === 'HIGHWAY')!;
+          assert.ok(
+            hwy.points.every((p) => p.z > -245),
+            `Seed ${seed}: highway punched through North Bulkhead`
+          );
+        }
+
+        // Open Civic Plazas (1-2 per map)
+        assert.ok(
+          layout.plazas.length >= 1 && layout.plazas.length <= 2,
+          `Seed ${seed} (${corpTheme}, bh=${hasBulkhead}): expected 1-2 plazas, got ${layout.plazas.length}`
+        );
+
+        // Overhead Skybridges (y > 4.0m)
+        assert.ok(
+          layout.skybridges.length >= 4 && layout.skybridges.length <= 14,
+          `Seed ${seed} (${corpTheme}, bh=${hasBulkhead}): expected 4-14 skybridges, got ${layout.skybridges.length}`
+        );
+        assert.ok(layout.skybridges.every((sb) => sb.elevationY > 4.0));
+
+        const compounds = layout.cityBlocks.filter((b) => b.archetype === 'COMPOUND');
+        const hasSuperMega = compounds.some((c) => c.compoundTier === 'SUPER_MEGA');
+        if (corpTheme === 'AEGIS') {
+          assert.ok(
+            compounds.length >= 4 && compounds.length <= 6,
+            `Seed ${seed} (AEGIS): expected 4-6 compounds, got ${compounds.length}`
+          );
+        } else {
+          const minKV = hasSuperMega ? 2 : 3;
+          assert.ok(
+            compounds.length >= minKV && compounds.length <= 4,
+            `Seed ${seed} (${corpTheme}): expected ${minKV}-4 compounds, got ${compounds.length}`
+          );
+        }
+
+        const res = validateMap(map);
+        assert.equal(
+          res.valid,
+          true,
+          `Sweep failed for seed='${seed}' corp=${corpTheme} bh=${hasBulkhead} style=${layout.skeletonStyle}: ${res.errors.join('; ')}`
+        );
+      }
+    }
+  }
+
+  for (const style of SKELETON_STYLES) {
+    assert.ok(
+      seenStyles.has(style),
+      `Expected sweep seeds to cover all skeleton styles; missing '${style}'`
+    );
+
+    // Explicitly verify parallel non-crossing railway mode on every skeleton style
+    const parMap = generateOuterLayerMap({
+      seed: `par-${style.toLowerCase()}`,
+      corpTheme: 'KUROGANE',
+      skeletonStyle: style,
+      hasRail: true,
+      railCrossesHighway: false,
+    });
+    const parRes = validateMap(parMap);
+    assert.equal(
+      parRes.valid,
+      true,
+      `Parallel rail failed for ${style}: ${parRes.errors.join('; ')}`
+    );
+    assert.ok(
+      parMap.layout!.arteries.some((a) => a.kind === 'FREIGHT_RAIL'),
+      `Expected FREIGHT_RAIL in parallel mode for ${style}`
+    );
+  }
 });

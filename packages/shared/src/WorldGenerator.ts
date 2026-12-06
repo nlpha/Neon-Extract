@@ -5,6 +5,7 @@ import {
   type MapColliderBlock,
   type MapDefinition,
   type MapOrientationDeg,
+  type SkeletonStyle,
 } from './mapSchema.js';
 import { generateArteries } from './worldgen/arteries.js';
 import { finalizeCityBlocks } from './worldgen/blockFinalization.js';
@@ -15,6 +16,7 @@ import { generateMacroBoundaries } from './worldgen/macroBoundaries.js';
 import { carveOrganicSuperDrafts } from './worldgen/organicCarving.js';
 import { generateOverheadPipes } from './worldgen/overheadPipes.js';
 import { createRng, NAV_CELL_SIZE } from './worldgen/primitives.js';
+import { generateSkybridges } from './worldgen/skybridges.js';
 import { placeZonesAndAnchors } from './worldgen/zonesAndAnchors.js';
 
 export interface WorldGenOptions {
@@ -23,6 +25,12 @@ export interface WorldGenOptions {
   orientationDeg?: MapOrientationDeg;
   /** Optional override for QA/testing; if omitted, ~45% of seeds include the Inner-City Bulkhead Wall. */
   hasBulkhead?: boolean;
+  /** Optional override for QA/testing; if omitted, deterministically rolled per seed. */
+  skeletonStyle?: SkeletonStyle;
+  /** Optional override for QA/testing; if omitted, ~62-75% of seeds include a Freight Rail. */
+  hasRail?: boolean;
+  /** Optional override for QA/testing: true = rail crosses highway, false = parallel non-crossing rail (>=115m apart). */
+  railCrossesHighway?: boolean;
 }
 
 /**
@@ -53,11 +61,47 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     blocks
   );
 
-  const { arteries, crossings, highway, rail, hwyPoints, x1, x2, z1, z2, evacCheckpoint } =
-    generateArteries(canonicalBoundaries, rng, blocks);
+  const {
+    skeletonStyle,
+    arteries,
+    crossings,
+    highway,
+    rail,
+    railCrossesHighway,
+    hwyPoints,
+    x1,
+    x2,
+    z1,
+    z2,
+    hubPoint,
+    tStem,
+    focalPoints,
+    evacCheckpoint,
+  } = generateArteries(
+    canonicalBoundaries,
+    hasBulkhead,
+    rng,
+    blocks,
+    options.skeletonStyle,
+    options.hasRail,
+    options.railCrossesHighway
+  );
 
-  const superDrafts = carveOrganicSuperDrafts(
-    { hasBulkhead, highway, rail, hwyPoints, x1, x2, z1, z2 },
+  const { superDrafts } = carveOrganicSuperDrafts(
+    {
+      skeletonStyle,
+      hasBulkhead,
+      highway,
+      rail,
+      railCrossesHighway,
+      hwyPoints,
+      x1,
+      x2,
+      z1,
+      z2,
+      hubPoint,
+      tStem,
+    },
     rng
   );
 
@@ -74,17 +118,20 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
 
   const overheadPipes = generateOverheadPipes(cityUtilities, selectedCompounds, hasBulkhead, rng);
 
-  const cityBlocks = finalizeCityBlocks(
+  const { cityBlocks, plazas } = finalizeCityBlocks(
     superDrafts,
     selectedCompounds,
     corpTheme,
     arteries,
+    focalPoints,
     rng,
     corpRng,
     blocks
   );
 
   populateCityBlocks(cityBlocks, corpTheme, rng, corpRng, blocks);
+
+  const skybridges = generateSkybridges(blocks, rng);
 
   const { zones, objectiveAnchors } = placeZonesAndAnchors({
     blocks,
@@ -105,13 +152,16 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
       seed: seedStr,
       corpTheme,
       orientationDeg,
+      skeletonStyle,
       bulkheadEdge,
       boundaries: canonicalBoundaries,
       arteries,
       crossings,
       cityBlocks,
+      plazas,
       cityUtilities,
       overheadPipes,
+      skybridges,
       evacCheckpoint,
       objectiveAnchors,
     },

@@ -786,8 +786,9 @@ function populateCompoundBlock(
   let bldgSeq = 1;
   const edgeMargin = 4.2;
 
-  // Pack 4-8 towering corporate structures across both wings of the L-shaped / convex compound
-  const targetStructures = Math.min(8, Math.max(4, Math.floor(cb.area / 1900)));
+  // Pack towering corporate structures across all wings (higher cap for rare 2-block SUPER_MEGA fortresses)
+  const maxStructures = cb.compoundTier === 'SUPER_MEGA' ? 16 : 8;
+  const targetStructures = Math.min(maxStructures, Math.max(4, Math.floor(cb.area / 1900)));
 
   for (let slot = 0; slot < targetStructures; slot++) {
     const isPrimary = slot === 0;

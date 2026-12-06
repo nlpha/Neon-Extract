@@ -17,6 +17,9 @@ export type Rng = () => number;
 
 export interface SuperDraft {
   idx: number;
+  sectorId: number;
+  quadrant: number; // 0=NW, 1=NE, 2=SW, 3=SE relative to highway & secondary split
+  acrossHighway: boolean; // true = far/top side (-Z) across the primary highway from bottom spawns
   poly: Vec2[];
   centroid: Vec2;
   area: number;

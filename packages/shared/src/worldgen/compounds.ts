@@ -17,6 +17,8 @@ import type {
 import type { Vec2 } from '../mathTypes.js';
 import {
   clamp,
+  intersectSegments,
+  polygonInradius,
   randRange,
   round2,
   segmentRotationY,
@@ -24,8 +26,32 @@ import {
   type SuperDraft,
 } from './primitives.js';
 
+function polygonHasSelfIntersection(poly: readonly Vec2[]): boolean {
+  const n = poly.length;
+  if (n < 4) return false;
+  for (let i = 0; i < n; i++) {
+    const a1 = poly[i];
+    const a2 = poly[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue; // adjacent
+      const b1 = poly[j];
+      const b2 = poly[(j + 1) % n];
+      const hit = intersectSegments(a1, a2, b1, b2);
+      if (hit && hit.t > 1e-3 && hit.t < 1 - 1e-3 && hit.u > 1e-3 && hit.u < 1 - 1e-3) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * Stage 4: Selects 3-5 mega-COMPOUND super-blocks based on corporate theme, area, and bulkhead bias.
+ * Stage 4: Selects mega-COMPOUND super-blocks:
+ * - KUROGANE / VANGUARD (global megacorps): 3-4 compounds placed strictly ACROSS the primary
+ *   highway (far/top -Z side from bottom +Z player spawns) so players must cross the highway
+ *   to reach corp compounds & objectives.
+ * - AEGIS (local civic/infrastructure giant): 5-6 compounds distributed across BOTH sides of
+ *   the highway throughout the entire city.
  */
 export function selectCompounds(
   superDrafts: SuperDraft[],
@@ -34,31 +60,122 @@ export function selectCompounds(
   corpRng: Rng
 ): SuperDraft[] {
   const targetCompounds =
-    corpTheme === 'VANGUARD' ? 6 : corpTheme === 'KUROGANE' ? 5 : corpRng() < 0.5 ? 5 : 4;
+    corpTheme === 'AEGIS'
+      ? corpRng() < 0.5
+        ? 6
+        : 5
+      : corpRng() < 0.5
+        ? 4
+        : 3;
   const compoundPool = [...superDrafts]
     .filter((d) => d.area >= 4800 && d.inradius >= 24)
     .sort((a, b) => {
-      const bhBiasA = hasBulkhead ? a.bulkheadProximity * 0.3 : 0;
-      const bhBiasB = hasBulkhead ? b.bulkheadProximity * 0.3 : 0;
-      return bhBiasB + (b.area / 16000) * 0.7 - (bhBiasA + (a.area / 16000) * 0.7);
+      const bhBiasA = hasBulkhead ? a.bulkheadProximity * 0.2 : 0;
+      const bhBiasB = hasBulkhead ? b.bulkheadProximity * 0.2 : 0;
+      return bhBiasB + (b.area / 16000) * 0.8 - (bhBiasA + (a.area / 16000) * 0.8);
     });
 
   const selectedCompounds: SuperDraft[] = [];
-  for (const cand of compoundPool) {
+  const usedSectors = new Set<number>();
+
+  if (corpTheme === 'AEGIS') {
+    // AEGIS: Local civic giant — spread 5-6 compounds across BOTH sides of the highway (all 4 quadrants)
+    const quadrantOrder = corpRng() < 0.5 ? [0, 3, 1, 2] : [1, 2, 0, 3];
+    for (const q of quadrantOrder) {
+      if (selectedCompounds.length >= targetCompounds) break;
+      const cand = compoundPool.find(
+        (d) =>
+          d.quadrant === q &&
+          d.role !== 'COMPOUND' &&
+          !selectedCompounds.some(
+            (s) => Math.hypot(s.centroid.x - d.centroid.x, s.centroid.z - d.centroid.z) < 110
+          )
+      );
+      if (cand) {
+        cand.role = 'COMPOUND';
+        usedSectors.add(cand.sectorId);
+        selectedCompounds.push(cand);
+      }
+    }
+    for (const cand of compoundPool) {
+      if (selectedCompounds.length >= targetCompounds) break;
+      if (cand.role === 'COMPOUND' || usedSectors.has(cand.sectorId)) continue;
+      if (
+        !selectedCompounds.some(
+          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 95
+        )
+      ) {
+        cand.role = 'COMPOUND';
+        usedSectors.add(cand.sectorId);
+        selectedCompounds.push(cand);
+      }
+    }
+    const minAegis = Math.min(5, compoundPool.length);
+    for (const cand of compoundPool) {
+      if (selectedCompounds.length >= minAegis) break;
+      if (cand.role === 'COMPOUND') continue;
+      if (
+        !selectedCompounds.some(
+          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 85
+        )
+      ) {
+        cand.role = 'COMPOUND';
+        selectedCompounds.push(cand);
+      }
+    }
+    return selectedCompounds;
+  }
+
+  // KUROGANE & VANGUARD: Place 3-4 compounds strictly on the FAR / TOP side across the highway
+  // (spread left-to-right across distinct sectors so players must cross the highway from bottom spawns)
+  const farSidePool = compoundPool.filter((d) => d.acrossHighway);
+
+  // Pass 1: Spread across distinct far-side sectors (min 105m apart)
+  for (const cand of farSidePool) {
     if (selectedCompounds.length >= targetCompounds) break;
-    const tooClose = selectedCompounds.some(
-      (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 95
-    );
-    if (!tooClose) {
+    if (usedSectors.has(cand.sectorId)) continue;
+    if (
+      !selectedCompounds.some(
+        (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 105
+      )
+    ) {
+      cand.role = 'COMPOUND';
+      usedSectors.add(cand.sectorId);
+      selectedCompounds.push(cand);
+    }
+  }
+
+  // Pass 2: Relax spacing / sector uniqueness within far-side pool so we stay strictly across the highway
+  for (const cand of farSidePool) {
+    if (selectedCompounds.length >= targetCompounds) break;
+    if (cand.role === 'COMPOUND') continue;
+    if (
+      !selectedCompounds.some(
+        (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 80
+      )
+    ) {
       cand.role = 'COMPOUND';
       selectedCompounds.push(cand);
     }
   }
-  for (const cand of compoundPool) {
-    if (selectedCompounds.length >= Math.min(4, compoundPool.length)) break;
-    if (cand.role === 'COMPOUND') continue;
-    cand.role = 'COMPOUND';
-    selectedCompounds.push(cand);
+
+  // Pass 3: Emergency fallback (only if far side had < 3 qualifying large drafts) — pick northernmost remaining
+  const minGlobal = Math.min(3, compoundPool.length);
+  if (selectedCompounds.length < minGlobal) {
+    const northernRemaining = compoundPool
+      .filter((d) => d.role !== 'COMPOUND')
+      .sort((a, b) => a.centroid.z - b.centroid.z);
+    for (const cand of northernRemaining) {
+      if (selectedCompounds.length >= minGlobal) break;
+      if (
+        !selectedCompounds.some(
+          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 85
+        )
+      ) {
+        cand.role = 'COMPOUND';
+        selectedCompounds.push(cand);
+      }
+    }
   }
 
   return selectedCompounds;
@@ -82,7 +199,7 @@ export function tryAnnexAdjacentStreetBlock(
   for (let sIdx = 0; sIdx < streetPolys.length; sIdx++) {
     const streetPoly = ensurePositiveWinding(streetPolys[sIdx]);
     const nS = streetPoly.length;
-    if (nS < 3) continue;
+    if (nS < 3 || polygonInradius(streetPoly) < 13.5) continue;
 
     for (let i = 0; i < nC; i++) {
       const cA = compPoly[i];
@@ -110,11 +227,11 @@ export function tryAnnexAdjacentStreetBlock(
         // Edges must face each other (roughly anti-parallel)
         if (uxC * uxS + uzC * uzS > -0.88) continue;
 
-        // Perpendicular gap from compound edge outward to street edge
+        // Perpendicular gap from compound edge outward to target block edge (supports local streets & 15-18m primary avenues)
         const gapA = (sA.x - cA.x) * outNx + (sA.z - cA.z) * outNz;
         const gapB = (sB.x - cA.x) * outNx + (sB.z - cA.z) * outNz;
-        if (gapA < 4.5 || gapA > 24.0 || gapB < 4.5 || gapB > 24.0) continue;
-        if (Math.abs(gapA - gapB) > 6.5) continue;
+        if (gapA < 4.5 || gapA > 28.0 || gapB < 4.5 || gapB > 28.0) continue;
+        if (Math.abs(gapA - gapB) > 8.0) continue;
 
         // Project sB (earlier along cA->cB) and sA (later along cA->cB) onto compound edge
         const projStart = ((sB.x - cA.x) * uxC + (sB.z - cA.z) * uzC) / lenC;
@@ -179,6 +296,7 @@ export function tryAnnexAdjacentStreetBlock(
         }
 
         if (merged.length < 5) continue;
+        if (polygonHasSelfIntersection(merged)) continue;
         const mergedArea = polygonArea(merged);
         const sumArea = polygonArea(compPoly) + polygonArea(streetPoly);
         if (mergedArea < sumArea * 0.95) continue;

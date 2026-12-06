@@ -252,16 +252,42 @@ function renderMapToSvg(
       }
     }
 
+    // 2b. Open Civic Plazas
+    for (const plaza of layout.plazas ?? []) {
+      const pts = plaza.polygon.map((p) => `${tx(p.x).toFixed(1)},${ty(p.z).toFixed(1)}`).join(' ');
+      parts.push(
+        `<polygon points="${pts}" fill="#1e2f3d" fill-opacity="0.82" stroke="#38bdf8" stroke-opacity="0.72" stroke-width="1.6" stroke-dasharray="5,3" />`
+      );
+      parts.push(
+        `<circle cx="${tx(plaza.x).toFixed(1)}" cy="${ty(plaza.z).toFixed(1)}" r="${(plaza.radius * 0.42 * scale).toFixed(1)}" fill="none" stroke="#7dd3fc" stroke-opacity="0.38" stroke-width="1.2" />`
+      );
+      parts.push(
+        `<text x="${tx(plaza.x).toFixed(1)}" y="${(ty(plaza.z) + 3).toFixed(1)}" fill="#7dd3fc" font-family="Consolas,monospace" font-size="9.5" font-weight="bold" text-anchor="middle">CIVIC PLAZA</text>`
+      );
+    }
+
     // 3. City Blocks (Mega-COMPOUND & STREET)
     const corpStyle = CORP_ACCENT[layout.corpTheme];
     for (const cb of layout.cityBlocks) {
       const pts = cb.polygon.map((p) => `${tx(p.x).toFixed(1)},${ty(p.z).toFixed(1)}`).join(' ');
       const isComp = cb.archetype === 'COMPOUND';
+      const isSuperMega = cb.compoundTier === 'SUPER_MEGA';
+      const isRareAegisMega = layout.corpTheme === 'AEGIS' && cb.compoundTier === 'MEGA';
+      const isRare = isSuperMega || isRareAegisMega;
+      const strokeCol = isRare ? '#f472b6' : isComp ? corpStyle.stroke : '#64748b';
+      const fillCol = isRare ? '#3b0764' : isComp ? corpStyle.fill : '#1e293b';
+      const compLabel = isSuperMega
+        ? `${corpStyle.label} MEGA-MEGA`
+        : isRareAegisMega
+          ? `${corpStyle.label} RARE MEGA`
+          : cb.compoundTier === 'STANDARD'
+            ? `${corpStyle.label} COMPOUND`
+            : `${corpStyle.label} MEGA`;
       parts.push(
-        `<polygon points="${pts}" fill="${isComp ? corpStyle.fill : '#1e293b'}" fill-opacity="${isComp ? '0.80' : '0.72'}" stroke="${isComp ? corpStyle.stroke : '#64748b'}" stroke-width="${isComp ? '2.2' : '1.1'}" />`
+        `<polygon points="${pts}" fill="${fillCol}" fill-opacity="${isComp ? '0.82' : '0.72'}" stroke="${strokeCol}" stroke-width="${isRare ? '3.4' : isComp ? '2.2' : '1.1'}" />`
       );
       parts.push(
-        `<text x="${tx(cb.centroid.x).toFixed(1)}" y="${(ty(cb.centroid.z) + 3).toFixed(1)}" fill="${isComp ? corpStyle.stroke : '#94a3b8'}" font-family="Consolas,monospace" font-size="${isComp ? 11 : 8.5}" font-weight="${isComp ? 'bold' : 'normal'}" text-anchor="middle">${esc(isComp ? `${corpStyle.label} COMPOUND` : 'STREET')}</text>`
+        `<text x="${tx(cb.centroid.x).toFixed(1)}" y="${(ty(cb.centroid.z) + 3).toFixed(1)}" fill="${strokeCol}" font-family="Consolas,monospace" font-size="${isRare ? 12 : isComp ? 11 : 8.5}" font-weight="${isComp ? 'bold' : 'normal'}" text-anchor="middle">${esc(isComp ? compLabel : 'STREET')}</text>`
       );
     }
 
@@ -356,6 +382,21 @@ function renderMapToSvg(
       );
       parts.push(
         `<polyline points="${pts}" fill="none" stroke="${col}" stroke-opacity="0.82" stroke-width="2.4" stroke-dasharray="9,4" stroke-linecap="round" stroke-linejoin="round" />`
+      );
+    }
+
+    // 6b. Overhead Tower-to-Tower Skybridges (y > 4m)
+    for (const sb of layout.skybridges ?? []) {
+      const corners = getBlockCorners2D({
+        x: sb.x,
+        z: sb.z,
+        width: sb.length,
+        depth: sb.width,
+        rotationY: sb.rotationY,
+      });
+      const pts = corners.map((c) => `${tx(c.x).toFixed(1)},${ty(c.z).toFixed(1)}`).join(' ');
+      parts.push(
+        `<polygon points="${pts}" fill="#e2e8f0" fill-opacity="0.24" stroke="#f8fafc" stroke-opacity="0.85" stroke-width="1.3" stroke-dasharray="4,2" />`
       );
     }
 
@@ -459,9 +500,10 @@ function renderMapToSvg(
     const corpCol = CORP_ACCENT[layout.corpTheme].stroke;
 
     lines.push(
-      { text: 'PHASE 4A // ORGANIC CITY QA', color: corpCol, size: 16, bold: true },
+      { text: 'PHASE 4B // ORGANIC CITY QA', color: corpCol, size: 16, bold: true },
       { text: `Seed: ${layout.seed}`, color: '#e2e8f0', size: 13, bold: true },
       { text: `Corp Theme: ${layout.corpTheme}`, color: corpCol, size: 13, bold: true },
+      { text: `Skeleton: ${layout.skeletonStyle}`, color: '#38bdf8', size: 12, bold: true },
       {
         text: `Bulkhead Wall: ${layout.bulkheadEdge ? `Edge ${layout.bulkheadEdge}` : 'NONE (Deep Outer Sector)'}`,
         color: layout.bulkheadEdge ? '#ff6b81' : '#fb923c',
@@ -472,7 +514,9 @@ function renderMapToSvg(
       { text: `Bounds: ${map.bounds.width}m x ${map.bounds.depth}m (Nav ${map.navGridCellSize}m)`, color: '#94a3b8', size: 12 },
       { text: '------------------------------------', color: '#1e293b', size: 12 },
       { text: `At-Grade Arteries: ${layout.arteries.map((a) => a.kind).join(' + ')}`, color: '#f59e0b', size: 12 },
+      { text: `Civic Plazas: ${layout.plazas.length}`, color: '#7dd3fc', size: 12 },
       { text: `Overhead Pipes (y>4m): ${layout.overheadPipes.length}`, color: '#2dd4bf', size: 12 },
+      { text: `Skybridges (y>4m): ${layout.skybridges.length}`, color: '#f8fafc', size: 12 },
       { text: `City Blocks: ${layout.cityBlocks.length}`, color: '#e2e8f0', size: 12, bold: true },
       { text: `  COMPOUND: ${compoundCount} (${gateCount} gates, ${breachCount} breaches)`, color: corpCol, size: 12 },
       { text: `  STREET:   ${streetCount}`, color: '#94a3b8', size: 12 },
@@ -487,7 +531,9 @@ function renderMapToSvg(
       { text: '------------------------------------', color: '#1e293b', size: 12 },
       { text: 'LEGEND:', color: '#e2e8f0', size: 12, bold: true },
       { text: '  ■ Open Highway / Freight Rail (y=0)', color: '#f59e0b', size: 11 },
+      { text: '  ■ Civic Plaza Square (y=0)', color: '#7dd3fc', size: 11 },
       { text: '  ┅ Overhead Industrial Pipes (y>4m)', color: '#2dd4bf', size: 11 },
+      { text: '  ▭ Tower-to-Tower Skybridges (y>4m)', color: '#f8fafc', size: 11 },
       { text: `  ■ ${layout.corpTheme} COMPOUND (● Gate / ◆ Breach)`, color: corpCol, size: 11 },
       { text: '  ◎ City Utilities (Fans/Pits/Yards)', color: '#fb923c', size: 11 },
       { text: '  ◆ Reserved Objective Anchor', color: '#fda4af', size: 11 },
@@ -566,7 +612,7 @@ function main(): void {
       const layout = map.layout!;
       const compounds = layout.cityBlocks.filter((b) => b.archetype === 'COMPOUND').length;
       console.log(
-        `[map:preview] ${path.basename(outPath)} | BH=${layout.bulkheadEdge ?? 'NONE'} Arteries=${layout.arteries.length} Compounds=${compounds} Utilities=${layout.cityUtilities.length} Pipes=${layout.overheadPipes.length} | ${res.valid ? 'PASS' : 'FAIL'} (${res.validateMs.toFixed(1)}ms)`
+        `[map:preview] ${path.basename(outPath)} | Style=${layout.skeletonStyle} BH=${layout.bulkheadEdge ?? 'NONE'} Plazas=${layout.plazas.length} Skybridges=${layout.skybridges.length} Compounds=${compounds} | ${res.valid ? 'PASS' : 'FAIL'} (${res.validateMs.toFixed(1)}ms)`
       );
       for (const err of res.errors) console.error(`  - ${err}`);
     }

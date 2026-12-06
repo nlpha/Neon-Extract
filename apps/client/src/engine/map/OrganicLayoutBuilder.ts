@@ -82,7 +82,7 @@ function makeSegmentRibbonGeo(
   const cz = (az + bz) * 0.5;
   const rotY = Math.atan2(-dz, dx);
 
-  const geo = new THREE.PlaneGeometry(len + width * 0.15, width);
+  const geo = new THREE.PlaneGeometry(len, width);
   geo.rotateX(-Math.PI / 2);
   geo.rotateY(rotY);
   geo.translate(cx, y, cz);
@@ -204,6 +204,48 @@ export function buildOrganicLayoutLayer(
   mergeAndAdd(ctx, streetGeos, streetPlinthMat, true, false);
   mergeAndAdd(ctx, compoundGeos, compoundPlinthMat, true, false);
 
+  // 1b. Open Civic Plazas (flat gray-box paved plaza aprons + subtle trim rings)
+  const plazaApronGeos: THREE.BufferGeometry[] = [];
+  const plazaRingGeos: THREE.BufferGeometry[] = [];
+  for (const plaza of layout.plazas ?? []) {
+    const geo = createFlatPolygonGeo(plaza.polygon, 0.036, METERS_PER_TILE_128);
+    if (geo) plazaApronGeos.push(geo);
+
+    const innerR = Math.max(4.0, Math.min(10.0, plaza.radius * 0.42));
+    const ring = new THREE.RingGeometry(innerR - 0.45, innerR, 24);
+    ring.rotateX(-Math.PI / 2);
+    ring.translate(plaza.x, 0.044, plaza.z);
+    plazaRingGeos.push(normalizeForMerge(ring));
+  }
+  if (plazaApronGeos.length > 0) {
+    const plazaMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0xc2ccd8,
+        map: sidewalkTex,
+        bumpMap: sidewalkBump,
+        bumpScale: 0.025,
+        roughnessMap: sidewalkRough,
+        roughness: 0.92,
+        metalness: 0.08,
+        fovDimFactor: 0.36,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, plazaApronGeos, plazaMat, true, false);
+  }
+  if (plazaRingGeos.length > 0) {
+    const plazaTrimMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x7c8a9b,
+        roughness: 0.8,
+        metalness: 0.22,
+        fovDimFactor: 0.38,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, plazaRingGeos, plazaTrimMat, true, false);
+  }
+
   if (gateThresholdGeos.length > 0) {
     const gateMat = ctx.tracker.trackMat(
       createCyberpunkWorldMaterial({
@@ -257,8 +299,26 @@ export function buildOrganicLayoutLayer(
         const bed = makeSegmentRibbonGeo(a.x, a.z, b.x, b.z, art.width, 0.016, METERS_PER_TILE_128);
         if (bed) highwayBedGeos.push(bed);
 
-        // Dashed lane markings along highway
-        for (let d = 4; d < segLen - 4; d += 10) {
+        // Seamless rounded miter join at every interior highway bend vertex (no jagged corner notch)
+        if (i < art.points.length - 2) {
+          const cap = new THREE.CircleGeometry(art.width * 0.5, 24);
+          cap.rotateX(-Math.PI / 2);
+          cap.translate(b.x, 0.016, b.z);
+          const pos = cap.getAttribute('position');
+          const uv = new Float32Array(pos.count * 2);
+          const inv = 1 / METERS_PER_TILE_128;
+          for (let k = 0; k < pos.count; k++) {
+            uv[k * 2] = pos.getX(k) * inv;
+            uv[k * 2 + 1] = pos.getZ(k) * inv;
+          }
+          cap.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          highwayBedGeos.push(normalizeForMerge(cap));
+        }
+
+        // Dashed lane markings along highway (inset slightly at bends so dashes don't cross awkwardly)
+        const dashStart = i > 0 ? 8 : 4;
+        const dashEnd = i < art.points.length - 2 ? segLen - 8 : segLen - 4;
+        for (let d = dashStart; d < dashEnd; d += 10) {
           const px = a.x + ux * d;
           const pz = a.z + uz * d;
           const dash = new THREE.PlaneGeometry(4.2, 0.32);
@@ -363,10 +423,15 @@ export function buildOrganicLayoutLayer(
   const utilGlowGeos: THREE.BufferGeometry[] = [];
 
   for (const u of layout.cityUtilities) {
-    // Outer concrete utility apron pad
-    const apron = new THREE.CylinderGeometry(u.radius * 0.92, u.radius * 0.94, 0.06, 20);
-    apron.translate(u.x, 0.03, u.z);
-    utilApronGeos.push(normalizeForMerge(apron));
+    // Pave the full reserved industrial yard parcel when available (eliminates bare asphalt dead zones around circular pits)
+    if (u.polygon && u.polygon.length >= 3) {
+      const yardGeo = createFlatPolygonGeo(u.polygon, 0.026, METERS_PER_TILE_128);
+      if (yardGeo) utilApronGeos.push(yardGeo);
+    } else {
+      const apron = new THREE.CylinderGeometry(u.radius * 0.92, u.radius * 0.94, 0.06, 20);
+      apron.translate(u.x, 0.03, u.z);
+      utilApronGeos.push(normalizeForMerge(apron));
+    }
 
     if (u.pitRadius > 0) {
       // Dark recessed pit disc
@@ -485,6 +550,67 @@ export function buildOrganicLayoutLayer(
     mergeAndAdd(ctx, pipeGeos, pipeMat, false, true);
   }
 
+  // 4b. Overhead Tower-to-Tower Skybridges (y > 4m gray-box beams + side parapets, castShadow = true)
+  const skybridgeDeckGeos: THREE.BufferGeometry[] = [];
+  const skybridgeParapetGeos: THREE.BufferGeometry[] = [];
+  for (const sb of layout.skybridges ?? []) {
+    const deck = new THREE.BoxGeometry(sb.length, sb.thickness, sb.width);
+    deck.rotateY(sb.rotationY);
+    deck.translate(sb.x, sb.elevationY, sb.z);
+    applyWorldBoxProjectedUVs(deck, METERS_PER_TILE_64);
+    skybridgeDeckGeos.push(normalizeForMerge(deck));
+
+    // Side structural parapets / girder flanges along top & bottom edges
+    const sideOff = sb.width * 0.5 + 0.14;
+    const ux = Math.cos(sb.rotationY);
+    const uz = -Math.sin(sb.rotationY);
+    const nx = -uz;
+    const nz = ux;
+    for (const side of [-1, 1]) {
+      const parapet = new THREE.BoxGeometry(sb.length, 0.55, 0.32);
+      parapet.rotateY(sb.rotationY);
+      parapet.translate(
+        sb.x + nx * side * sideOff,
+        sb.elevationY + sb.thickness * 0.5 + 0.22,
+        sb.z + nz * side * sideOff
+      );
+      applyWorldBoxProjectedUVs(parapet, METERS_PER_TILE_64);
+      skybridgeParapetGeos.push(normalizeForMerge(parapet));
+    }
+  }
+  if (skybridgeDeckGeos.length > 0) {
+    const skybridgeMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x8e99a8,
+        map: alloyTex,
+        bumpMap: alloyBump,
+        bumpScale: 0.04,
+        roughnessMap: alloyRough,
+        roughness: 0.78,
+        metalness: 0.34,
+        fovDimFactor: 0.42,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, skybridgeDeckGeos, skybridgeMat, true, true);
+  }
+  if (skybridgeParapetGeos.length > 0) {
+    const parapetMat = ctx.tracker.trackMat(
+      createCyberpunkWorldMaterial({
+        color: 0x626e7e,
+        map: pipeTex,
+        bumpMap: pipeBump,
+        bumpScale: 0.035,
+        roughnessMap: pipeRough,
+        roughness: 0.72,
+        metalness: 0.45,
+        fovDimFactor: 0.4,
+        sharedUniforms,
+      })
+    );
+    mergeAndAdd(ctx, skybridgeParapetGeos, parapetMat, true, true);
+  }
+
   // 5. Reserved Objective Anchor floor rings
   const anchorGeos: THREE.BufferGeometry[] = [];
   for (const anc of layout.objectiveAnchors) {
@@ -508,7 +634,11 @@ export function buildOrganicLayoutLayer(
     mergeAndAdd(ctx, anchorGeos, ancMat, false, false);
   }
 
-  // 6. Lightweight Pooled Street, Gate & Utility Lights (restores depth & contrast on 540m maps)
+  // 6. Lightweight Pooled Street, Gate, Plaza & Utility Lights (restores depth & contrast on 540m maps)
+  for (const plaza of layout.plazas ?? []) {
+    ctx.atmosphere.sodiumAnchors.push({ x: plaza.x, y: 7.5, z: plaza.z });
+    ctx.atmosphere.vaultAnchors.push({ x: plaza.x, y: 6.5, z: plaza.z });
+  }
   for (const cr of layout.crossings) {
     ctx.atmosphere.sodiumAnchors.push({ x: cr.x, y: 7.5, z: cr.z });
   }

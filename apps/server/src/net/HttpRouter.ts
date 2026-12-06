@@ -4,6 +4,7 @@ import {
   CORP_THEMES,
   LATE_JOIN_LOCK_SEC,
   MAP_ORIENTATIONS,
+  SKELETON_STYLES,
   generateOuterLayerMap,
   type CorpTheme,
   type EquippedLoadout,
@@ -11,6 +12,7 @@ import {
   type LoadoutSlotKey,
   type MapDefinition,
   type MapOrientationDeg,
+  type SkeletonStyle,
 } from '@neon-extract/shared';
 import { signGuestToken, verifyGuestToken } from '../api/AuthToken.js';
 import { DbClientError, type DbWorkerClient } from '../db/DbWorkerClient.js';
@@ -138,6 +140,9 @@ export class HttpRouter {
           corpTheme?: string;
           orientationDeg?: number;
           hasBulkhead?: boolean;
+          skeletonStyle?: string;
+          hasRail?: boolean;
+          railCrossesHighway?: boolean;
         }>(req);
         const curLayout = this.ctx.getMap().layout;
         const seed =
@@ -156,8 +161,27 @@ export class HttpRouter {
           : (curLayout?.orientationDeg ?? 0);
         const hasBulkhead =
           typeof body.hasBulkhead === 'boolean' ? body.hasBulkhead : undefined;
+        const rawStyle =
+          typeof body.skeletonStyle === 'string' ? body.skeletonStyle.trim().toUpperCase() : undefined;
+        const skeletonStyle: SkeletonStyle | undefined = SKELETON_STYLES.includes(
+          rawStyle as SkeletonStyle
+        )
+          ? (rawStyle as SkeletonStyle)
+          : undefined;
 
-        const nextMap = generateOuterLayerMap({ seed, corpTheme, orientationDeg, hasBulkhead });
+        const hasRail = typeof body.hasRail === 'boolean' ? body.hasRail : undefined;
+        const railCrossesHighway =
+          typeof body.railCrossesHighway === 'boolean' ? body.railCrossesHighway : undefined;
+
+        const nextMap = generateOuterLayerMap({
+          seed,
+          corpTheme,
+          orientationDeg,
+          hasBulkhead,
+          skeletonStyle,
+          hasRail,
+          railCrossesHighway,
+        });
         await this.ctx.replaceMap(nextMap);
         this.sendJson(res, 200, nextMap);
         return;
