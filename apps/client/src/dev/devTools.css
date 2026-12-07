@@ -10,15 +10,18 @@
 
 .dev-hud-panel {
   pointer-events: auto;
-  min-width: 248px;
-  background: rgba(10, 14, 20, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 4px;
-  padding: 7px 10px;
+  min-width: 356px;
+  max-width: 520px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  background: rgba(10, 14, 20, 0.91);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 6px;
+  padding: 12px 14px;
   color: var(--text);
-  font-size: 11px;
-  line-height: 1.45;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
 }
 
 .dev-hud-panel.hidden {
@@ -29,33 +32,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 5px;
-  margin-bottom: 5px;
-  border-bottom: 1px solid rgba(122, 139, 166, 0.22);
+  gap: 10px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(122, 139, 166, 0.25);
 }
 
 .dev-hud-title {
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 1.3px;
+  letter-spacing: 1.4px;
   color: var(--cyan);
 }
 
 .dev-hud-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .dev-hud-pill {
-  background: rgba(20, 27, 38, 0.92);
-  border: 1px solid rgba(122, 139, 166, 0.42);
+  background: rgba(20, 27, 38, 0.95);
+  border: 1px solid rgba(122, 139, 166, 0.45);
   color: var(--text);
-  border-radius: 3px;
-  padding: 2px 6px;
+  border-radius: 4px;
+  padding: 4px 9px;
   font-family: inherit;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -73,30 +76,31 @@
 
 .dev-hud-grid {
   display: grid;
-  grid-template-columns: 54px 1fr;
-  gap: 2px 8px;
+  grid-template-columns: 64px 1fr;
+  gap: 4px 10px;
 }
 
 .dev-hud-lbl {
   color: #8494a7;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.7px;
 }
 
 .dev-hud-val {
   color: #e6eef7;
-  font-size: 11px;
-  white-space: nowrap;
+  font-size: 11.5px;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .dev-hud-hint {
-  margin-top: 6px;
-  padding-top: 5px;
+  margin-top: 8px;
+  padding-top: 7px;
   border-top: 1px solid rgba(255, 150, 51, 0.28);
   color: var(--amber);
-  font-size: 10px;
-  white-space: nowrap;
+  font-size: 10.5px;
+  white-space: normal;
 }
 
 .dev-hud-hint.hidden {
@@ -104,29 +108,29 @@
 }
 
 .dev-hud-controls {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(122, 139, 166, 0.22);
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(122, 139, 166, 0.25);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
 }
 
 .dev-hud-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .dev-hud-input,
 .dev-hud-select {
   background: rgba(15, 21, 30, 0.95);
-  border: 1px solid rgba(122, 139, 166, 0.4);
+  border: 1px solid rgba(122, 139, 166, 0.42);
   color: #e6eef7;
-  border-radius: 3px;
-  padding: 2px 5px;
+  border-radius: 4px;
+  padding: 5px 8px;
   font-family: inherit;
-  font-size: 10px;
+  font-size: 11.5px;
   min-width: 0;
   flex: 1;
 }
@@ -138,12 +142,12 @@
 }
 
 .dev-hud-minimap-wrap {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(122, 139, 166, 0.22);
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(122, 139, 166, 0.25);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
 }
 
 .dev-hud-minimap-wrap.hidden {
@@ -153,46 +157,46 @@
 .dev-hud-minimap {
   position: static !important;
   inset: auto !important;
-  width: 260px !important;
-  height: 260px !important;
+  width: 328px !important;
+  height: 328px !important;
   display: block;
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  border-radius: 3px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 4px;
   background: #090d15;
   cursor: crosshair;
   transition: width 0.14s ease, height 0.14s ease;
 }
 
 .dev-hud-minimap.expanded {
-  width: 420px !important;
-  height: 420px !important;
+  width: 480px !important;
+  height: 480px !important;
 }
 
 .dev-hud-legend {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 3px 6px;
-  font-size: 9px;
+  gap: 4px 8px;
+  font-size: 10.5px;
   color: #94a3b8;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.35px;
 }
 
 .dev-hud-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 
 .dev-hud-legend i {
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
 }
 
 .dev-hud-minimap-note {
   color: #8494a7;
-  font-size: 9.5px;
+  font-size: 10.5px;
   text-align: center;
 }

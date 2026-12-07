@@ -304,3 +304,97 @@ test('WorldGenerator multi-seed x all-corpTheme x hasBulkhead sweep produces val
     );
   }
 });
+
+test('Priority 2 brutalist block layouts populate CANYON_CORE, SPRAWL_MAZE, and CARGO_FRINGE with unique IDs and variants', () => {
+  const seeds = [
+    'sector-alpha',
+    'sector-bravo',
+    'sector-charlie',
+    'sector-delta',
+    'sector-echo',
+    'sector-foxtrot',
+  ];
+  let sawCanyonMonolith = false;
+  let sawSprawlTrenchUtility = false;
+  let sawCargoYardPiersAndContainers = false;
+  const seenVariants = new Set<string>();
+  const seenCompoundVariants = new Set<string>();
+
+  for (let i = 0; i < seeds.length; i++) {
+    const seed = seeds[i];
+    const corpTheme = i % 2 === 0 ? 'KUROGANE' : 'AEGIS';
+    const map = generateOuterLayerMap({ seed, corpTheme, orientationDeg: 0 });
+    const res = validateMap(map);
+    assert.equal(res.valid, true, `Seed '${seed}' failed validation: ${res.errors.join('; ')}`);
+
+    const seenIds = new Set<string>();
+    for (const b of map.blocks) {
+      assert.equal(seenIds.has(b.id), false, `Duplicate block id '${b.id}' in seed '${seed}'`);
+      seenIds.add(b.id);
+    }
+
+    for (const cb of map.layout!.cityBlocks) {
+      if (cb.archetype === 'COMPOUND') {
+        assert.ok(cb.blockLayoutVariant, `Compound '${cb.id}' in seed '${seed}' missing blockLayoutVariant`);
+        seenCompoundVariants.add(`${cb.compoundTier ?? 'STANDARD'}:${cb.blockLayoutVariant}`);
+        continue;
+      }
+      if (cb.blockLayout && cb.blockLayoutVariant) {
+        seenVariants.add(`${cb.blockLayout}:${cb.blockLayoutVariant}`);
+      }
+      const mine = map.blocks.filter((b) => b.id.startsWith(`${cb.id}_`));
+
+      if (cb.neighborhood === 'CANYON_CORE') {
+        const hasMonolith = mine.some(
+          (b) => b.coverType === 'FULL_WALL' && b.visualHeight >= 50.0 && b.visualHeight <= 72.0
+        );
+        if (hasMonolith) sawCanyonMonolith = true;
+      } else if (cb.neighborhood === 'SPRAWL_MAZE') {
+        const slabCount = mine.filter((b) => b.coverType === 'FULL_WALL' && b.id.includes('_bldg_')).length;
+        const utilCovCount = mine.filter(
+          (b) => (b.coverType === 'MID_COVER' || b.coverType === 'LOW_COVER') && b.id.includes('_cov_')
+        ).length;
+        if (slabCount >= 2 && utilCovCount >= 1) sawSprawlTrenchUtility = true;
+      } else if (cb.neighborhood === 'CARGO_FRINGE') {
+        const hasWarehouse = mine.some((b) => b.coverType === 'FULL_WALL' && b.id.includes('_bldg_'));
+        const containerCount = mine.filter(
+          (b) => b.coverType === 'MID_COVER' && b.id.includes('_cov_') && b.width >= 5.5
+        ).length;
+        const pierCount = mine.filter((b) => b.coverType === 'FULL_WALL' && b.id.includes('_pier_')).length;
+        if (hasWarehouse && containerCount >= 2 && pierCount >= 2) {
+          sawCargoYardPiersAndContainers = true;
+        }
+      }
+    }
+  }
+
+  assert.ok(sawCanyonMonolith, 'Expected CANYON_CORE MONOLITH_SLAB towering monoliths (50-72m)');
+  assert.ok(sawSprawlTrenchUtility, 'Expected SPRAWL_MAZE SERVICE_TRENCH slabs + industrial utility cover');
+  assert.ok(
+    sawCargoYardPiersAndContainers,
+    'Expected CARGO_FRINGE INDUSTRIAL_YARD warehouse + shipping containers + concrete support piers'
+  );
+
+  for (const expected of [
+    'MONOLITH_SLAB:STEPPED_PODIUM',
+    'MONOLITH_SLAB:BLOCK_CLUSTER',
+    'MONOLITH_SLAB:TWIN_SLABS',
+    'MONOLITH_SLAB:ZIGGURAT',
+    'MONOLITH_SLAB:TWIN_TOWER_PLINTH',
+    'SERVICE_TRENCH:LINEAR_TRENCH',
+    'SERVICE_TRENCH:CROSS_TRENCH',
+    'SERVICE_TRENCH:Z_BAFFLE',
+    'INDUSTRIAL_YARD:SIDE_WAREHOUSE',
+    'INDUSTRIAL_YARD:CORRIDOR_YARD',
+    'INDUSTRIAL_YARD:CORNER_STAGE',
+  ]) {
+    assert.ok(
+      seenVariants.has(expected),
+      `Expected variant '${expected}' to appear across seeds; saw: ${Array.from(seenVariants).sort().join(', ')}`
+    );
+  }
+  assert.ok(
+    seenCompoundVariants.size >= 4,
+    `Expected >= 4 distinct compound variants across seeds; saw: ${Array.from(seenCompoundVariants).sort().join(', ')}`
+  );
+});

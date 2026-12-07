@@ -12,6 +12,11 @@ export const MAP_ORIENTATIONS: readonly MapOrientationDeg[] = [0, 90, 180, 270];
 
 export type BlockArchetype = 'STREET' | 'COMPOUND';
 export type NeighborhoodKind = 'CANYON_CORE' | 'SPRAWL_MAZE' | 'CARGO_FRINGE';
+export type BrutalistBlockLayout =
+  | 'MONOLITH_SLAB'
+  | 'SERVICE_TRENCH'
+  | 'INDUSTRIAL_YARD'
+  | 'GREEDY_FALLBACK';
 export type SkeletonStyle = 'CROSS_GRID' | 'DIAGONAL_SLASH' | 'T_JUNCTION';
 export const SKELETON_STYLES: readonly SkeletonStyle[] = [
   'CROSS_GRID',
@@ -172,6 +177,8 @@ export interface CityBlock {
   centroid: Vec2;
   area: number;
   neighborhood?: NeighborhoodKind;
+  blockLayout?: BrutalistBlockLayout;
+  blockLayoutVariant?: string;
   corpTheme?: CorpTheme;
   compoundTier?: CompoundTier;
   gates?: CompoundGate[];

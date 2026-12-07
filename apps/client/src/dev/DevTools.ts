@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import {
   CORP_THEMES,
   SKELETON_STYLES,
+  pointInPolygon,
+  type BrutalistBlockLayout,
   type CorpTheme,
   type MapDefinition,
   type SkeletonStyle,
@@ -18,7 +20,7 @@ const FREE_CAM_MAX_HEIGHT = 220;
 const FREE_CAM_BOUNDS_MARGIN = 80;
 const FREE_CAM_FAR_PLANE = 640;
 const HUD_UPDATE_INTERVAL_MS = 80;
-const MINIMAP_RES = 520;
+const MINIMAP_RES = 640;
 const LAST_VIEW_STORAGE_KEY = 'ne:dev:lastView';
 
 export interface DevHudTelemetry {
@@ -70,6 +72,13 @@ const CORP_MAP_COLOR: Record<CorpTheme, string> = {
   AEGIS: '#eab308',
 };
 
+const BLOCK_LAYOUT_BADGE: Record<BrutalistBlockLayout, { tag: string; color: string }> = {
+  MONOLITH_SLAB: { tag: 'MON', color: '#60a5fa' },
+  SERVICE_TRENCH: { tag: 'TRN', color: '#c084fc' },
+  INDUSTRIAL_YARD: { tag: 'YRD', color: '#fbbf24' },
+  GREEDY_FALLBACK: { tag: 'GRD', color: '#94a3b8' },
+};
+
 /**
  * Dev-only inspection tools gated behind `?dev=1` or `import.meta.env.DEV`:
  * - Free-Cam (F9): fly across 540m+ maps with WASD + Shift boost, Q/E or MMB yaw, Wheel altitude.
@@ -110,6 +119,7 @@ export class DevTools {
   private readonly camValEl: HTMLElement;
   private readonly perfValEl: HTMLElement;
   private readonly layoutValEl: HTMLElement;
+  private readonly blockValEl: HTMLElement;
   private readonly hintEl: HTMLElement;
   private readonly minimapWrapEl: HTMLDivElement;
   private readonly minimapExpandBtnEl: HTMLButtonElement;
@@ -156,6 +166,7 @@ export class DevTools {
           <span class="dev-hud-lbl">CAMERA</span><span class="dev-hud-val" id="ne-dev-cam">0.0, 0.0</span>
           <span class="dev-hud-lbl">PERF</span><span class="dev-hud-val" id="ne-dev-perf">-- fps | tick --</span>
           <span class="dev-hud-lbl">LAYOUT</span><span class="dev-hud-val" id="ne-dev-layout">--</span>
+          <span class="dev-hud-lbl">BLOCK</span><span class="dev-hud-val" id="ne-dev-block">--</span>
         </div>
         <div class="dev-hud-controls">
           <div class="dev-hud-row">
@@ -197,9 +208,9 @@ export class DevTools {
           <div class="dev-hud-legend">
             <span><i style="background:#f59e0b"></i>HWY</span>
             <span><i style="background:#94a3b8"></i>BLVD</span>
-            <span><i style="background:#60a5fa"></i>CORE</span>
-            <span><i style="background:#a78bfa"></i>SPRAWL</span>
-            <span><i style="background:#d97706"></i>COVER</span>
+            <span><i style="background:#60a5fa"></i>MON</span>
+            <span><i style="background:#c084fc"></i>TRN</span>
+            <span><i style="background:#fbbf24"></i>YRD</span>
             <span><i style="background:#f8fafc"></i>BRIDGE</span>
           </div>
           <div class="dev-hud-row">
@@ -214,6 +225,11 @@ export class DevTools {
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-rail" title="Jump to Freight Rail">RAIL</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-plaza" title="Jump to Civic Plaza">PLAZA</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-comp" title="Cycle jump across Mega-Compounds">COMP</button>
+          </div>
+          <div class="dev-hud-row">
+            <button type="button" class="dev-hud-pill" id="ne-dev-jump-monolith" title="Cycle jump across MONOLITH_SLAB blocks (CANYON_CORE)">MONOLITH</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-jump-trench" title="Cycle jump across SERVICE_TRENCH blocks (SPRAWL_MAZE)">TRENCH</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-jump-yard" title="Cycle jump across INDUSTRIAL_YARD blocks (CARGO_FRINGE)">YARD</button>
           </div>
           <div class="dev-hud-minimap-note">Click minimap to fly Free-Cam there</div>
         </div>
@@ -237,6 +253,7 @@ export class DevTools {
     this.camValEl = this.rootEl.querySelector('#ne-dev-cam') as HTMLElement;
     this.perfValEl = this.rootEl.querySelector('#ne-dev-perf') as HTMLElement;
     this.layoutValEl = this.rootEl.querySelector('#ne-dev-layout') as HTMLElement;
+    this.blockValEl = this.rootEl.querySelector('#ne-dev-block') as HTMLElement;
     this.hintEl = this.rootEl.querySelector('#ne-dev-hint') as HTMLElement;
     this.minimapWrapEl = this.rootEl.querySelector('#ne-dev-minimap-wrap') as HTMLDivElement;
     this.minimapExpandBtnEl = this.rootEl.querySelector('#ne-dev-map-expand') as HTMLButtonElement;
@@ -384,6 +401,28 @@ export class DevTools {
       compJumpIdx++;
       jumpCam(target.centroid.x, target.centroid.z, 85);
     });
+
+    const layoutJumpIdx: Record<string, number> = {
+      MONOLITH_SLAB: 0,
+      SERVICE_TRENCH: 0,
+      INDUSTRIAL_YARD: 0,
+    };
+    const bindLayoutJump = (btnId: string, layoutKind: BrutalistBlockLayout, alt: number): void => {
+      this.rootEl.querySelector(btnId)!.addEventListener('click', () => {
+        const matches =
+          this.mapDef.layout?.cityBlocks.filter(
+            (b) => b.archetype === 'STREET' && b.blockLayout === layoutKind
+          ) ?? [];
+        if (matches.length === 0) return;
+        const idx = layoutJumpIdx[layoutKind] ?? 0;
+        const target = matches[idx % matches.length];
+        layoutJumpIdx[layoutKind] = idx + 1;
+        jumpCam(target.centroid.x, target.centroid.z, alt);
+      });
+    };
+    bindLayoutJump('#ne-dev-jump-monolith', 'MONOLITH_SLAB', 74);
+    bindLayoutJump('#ne-dev-jump-trench', 'SERVICE_TRENCH', 52);
+    bindLayoutJump('#ne-dev-jump-yard', 'INDUSTRIAL_YARD', 62);
 
     this.minimapCanvas.addEventListener('click', (e) => {
       const rect = this.minimapCanvas.getBoundingClientRect();
@@ -662,17 +701,40 @@ export class DevTools {
     }
     const tickStr = telemetry.tick !== null ? String(telemetry.tick) : '--';
     const perfStr = `${Math.round(telemetry.fps)} fps | tick ${tickStr}`;
-    const sig = `${playerStr}|${camStr}|${perfStr}`;
+    const probePos = this._freeCamActive
+      ? { x: this.anchorX, z: this.anchorZ }
+      : telemetry.playerPos ?? telemetry.cameraPos;
+    const blockStr = this.describeBlockAt(probePos.x, probePos.z);
+    const sig = `${playerStr}|${camStr}|${perfStr}|${blockStr}`;
     if (sig === this.prevSignature) return;
     this.prevSignature = sig;
 
     this.playerValEl.textContent = playerStr;
     this.camValEl.textContent = camStr;
     this.perfValEl.textContent = perfStr;
+    this.blockValEl.textContent = blockStr;
 
     if (this._minimapVisible) {
       this.renderMinimapOverlay(telemetry.cameraPos.x, telemetry.cameraPos.z, telemetry.playerPos);
     }
+  }
+
+  private describeBlockAt(wx: number, wz: number): string {
+    const blocks = this.mapDef.layout?.cityBlocks;
+    if (!blocks) return '--';
+    for (const cb of blocks) {
+      if (!pointInPolygon(wx, wz, cb.polygon)) continue;
+      if (cb.archetype === 'COMPOUND') {
+        const tier = cb.compoundTier ?? 'STANDARD';
+        const variant = cb.blockLayoutVariant ? ` (${cb.blockLayoutVariant})` : '';
+        return `COMPOUND ${tier}${variant}`;
+      }
+      const layoutTag = cb.blockLayout ?? 'STREET';
+      const variantTag = cb.blockLayoutVariant ? ` (${cb.blockLayoutVariant})` : '';
+      const hood = cb.neighborhood ? ` · ${cb.neighborhood}` : '';
+      return `${layoutTag}${variantTag}${hood}`;
+    }
+    return 'ROAD / OPEN';
   }
 
   private syncControlsFromMap(): void {
@@ -983,6 +1045,47 @@ export class DevTools {
         ctx.lineWidth = 1.6;
         ctx.stroke();
       }
+
+      // 8b. Brutalist Block Layout & Compound Tier badges on minimap
+      ctx.font = 'bold 11px Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const cb of layout.cityBlocks) {
+        if (cb.archetype === 'COMPOUND') {
+          const tier = cb.compoundTier ?? 'STANDARD';
+          const tierTag = tier === 'SUPER_MEGA' ? 'MEGA+' : tier === 'MEGA' ? 'MEGA' : 'COMP';
+          const shortVar = cb.blockLayoutVariant ? `·${cb.blockLayoutVariant.slice(0, 3)}` : '';
+          const label = `${tierTag}${shortVar}`;
+          const bx = sx(cb.centroid.x);
+          const bz = sz(cb.centroid.z);
+          const tw = Math.max(46, label.length * 7 + 8);
+          const th = 15;
+          const borderCol = tier === 'SUPER_MEGA' ? '#f472b6' : CORP_MAP_COLOR[layout.corpTheme];
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+          ctx.fillRect(bx - tw * 0.5, bz - th * 0.5, tw, th);
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(bx - tw * 0.5, bz - th * 0.5, tw, th);
+          ctx.fillStyle = borderCol;
+          ctx.fillText(label, bx, bz + 0.5);
+          continue;
+        }
+        if (!cb.blockLayout) continue;
+        const badge = BLOCK_LAYOUT_BADGE[cb.blockLayout];
+        if (!badge) continue;
+        const bx = sx(cb.centroid.x);
+        const bz = sz(cb.centroid.z);
+        const tw = 28;
+        const th = 14;
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.8)';
+        ctx.fillRect(bx - tw * 0.5, bz - th * 0.5, tw, th);
+        ctx.strokeStyle = badge.color;
+        ctx.lineWidth = 1.0;
+        ctx.strokeRect(bx - tw * 0.5, bz - th * 0.5, tw, th);
+        ctx.fillStyle = badge.color;
+        ctx.fillText(badge.tag, bx, bz + 0.5);
+      }
+      ctx.textBaseline = 'alphabetic';
     }
 
     // 9. Spawn Airlocks, Extraction Pads & R&D Vaults
