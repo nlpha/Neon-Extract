@@ -344,7 +344,7 @@ export function composeBuildingParts(
 
       // 5. Horizontal 4.2m floor-spandrel bands (projects 0.17m from shaft, recessed 0.07m inside pilasters)
       const storyPitch = 4.2;
-      const maxSpandrelY = Math.min(h - 2.0, 35.0);
+      const maxSpandrelY = h - 2.0;
       for (let sy = plinthTop + storyPitch; sy <= maxSpandrelY; sy += storyPitch) {
         pushBox(POOL_ALLOY, 0, sy, 0, w - 0.18, 0.22, d - 0.18, false, false);
       }

@@ -690,11 +690,11 @@ function tryCommitLocalBlock(
 /**
  * Priority 2 — Layout 1: MONOLITH_SLAB (CANYON_CORE — BLAME! / Golem City).
  * Splits large blocks into bays along the long axis; each bay rolls one of three brutalist forms:
- *   1. Stepped L-Podium + Chunky Core Tower (~40%): broad brutalist podium (14–20m) + optional
- *      mid-tier shoulder (24–34m) wrapping a chunky near-square monolith tower (50–72m) via 0.12m seams.
- *   2. Tall Block Cluster (~35%): 2–4 chunky near-square high-rise tower blocks (32–66m) separated
+ *   1. Stepped L-Podium + Chunky Core Tower (~40%): broad brutalist podium (26–42m) + optional
+ *      mid-tier shoulder (48–88m) wrapping a chunky near-square monolith tower (88–144m) via 0.12m seams.
+ *   2. Tall Block Cluster (~35%): 2–4 chunky near-square high-rise tower blocks (56–140m) separated
  *      by deep 3.8–4.8m urban alleys.
- *   3. Twin Parallel Megastructure Slabs (~25%): two massive parallel slabs (38–62m) framing a
+ *   3. Twin Parallel Megastructure Slabs (~25%): two massive parallel slabs (68–136m) framing a
  *      deep shadowed canyon slit (>= 4.2m wide).
  */
 function tryPopulateMonolithSlab(
@@ -741,7 +741,7 @@ function tryPopulateMonolithSlab(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 56.0, 72.0),
+            visualHeight: randRange(rng, 96.0, 144.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -757,8 +757,8 @@ function tryPopulateMonolithSlab(
           if (!primaryVariant) primaryVariant = 'ZIGGURAT';
 
           const flipStep = rng() < 0.5 ? 1 : -1;
-          const leftH = flipStep > 0 ? randRange(rng, 26.0, 34.0) : randRange(rng, 36.0, 46.0);
-          const rightH = flipStep > 0 ? randRange(rng, 36.0, 46.0) : randRange(rng, 26.0, 34.0);
+          const leftH = flipStep > 0 ? randRange(rng, 28.0, 44.0) : randRange(rng, 56.0, 88.0);
+          const rightH = flipStep > 0 ? randRange(rng, 56.0, 88.0) : randRange(rng, 28.0, 44.0);
           const wingV = round2(effV * randRange(rng, 0.94, 1.0));
 
           const leftWing = tryCommitLocalBlock(
@@ -842,7 +842,7 @@ function tryPopulateMonolithSlab(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 52.0, 70.0),
+            visualHeight: randRange(rng, 92.0, 140.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -866,7 +866,7 @@ function tryPopulateMonolithSlab(
             {
               id: `${cb.id}_bldg_${bldgSeq}`,
               meshId: 'demo_building',
-              visualHeight: randRange(rng, 26.0, 34.0),
+              visualHeight: randRange(rng, 26.0, 42.0),
               coverType: 'FULL_WALL',
             },
             innerPoly,
@@ -894,7 +894,7 @@ function tryPopulateMonolithSlab(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 44.0, 62.0),
+            visualHeight: randRange(rng, 76.0, 124.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -918,7 +918,7 @@ function tryPopulateMonolithSlab(
             {
               id: `${cb.id}_bldg_${bldgSeq}`,
               meshId: 'demo_building',
-              visualHeight: randRange(rng, 26.0, 34.0),
+              visualHeight: randRange(rng, 26.0, 42.0),
               coverType: 'FULL_WALL',
             },
             innerPoly,
@@ -959,7 +959,7 @@ function tryPopulateMonolithSlab(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 46.0, 68.0),
+            visualHeight: randRange(rng, 76.0, 136.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -983,7 +983,7 @@ function tryPopulateMonolithSlab(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 42.0, 64.0),
+            visualHeight: randRange(rng, 68.0, 128.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -1049,7 +1049,7 @@ function tryPopulateMonolithSlab(
               const cu = bayCenterU - totalU * 0.5 + cellU * 0.5 + ci * (cellU + alley);
               const cv = -totalV * 0.5 + cellV * 0.5 + ri * (cellV + alley);
               const isHero = ci === 0 && ri === 0;
-              const h = isHero ? randRange(rng, 54.0, 70.0) : randRange(rng, 36.0, 54.0);
+              const h = isHero ? randRange(rng, 88.0, 140.0) : randRange(rng, 56.0, 108.0);
               const blk = tryCommitLocalBlock(
                 subFrame,
                 cu,
@@ -1084,7 +1084,7 @@ function tryPopulateMonolithSlab(
       }
     }
 
-    // Variant 1 (~40%): HK 100%-Coverage Commercial Podium (26–33m) + Stepped Shoulder (34–46m) + Chunky Core Tower (54–72m)
+    // Variant 1 (~40%): HK 100%-Coverage Commercial Podium (26–42m) + Stepped Shoulder (48–88m) + Chunky Core Tower (88–144m)
     // Mimics classic Hong Kong Cap. 123F Reg. 20(3) full-lot podium + 45-60m square tower massing.
     const effU = round2(Math.min(bayU, 108));
     const effV = round2(Math.min(spanV, 78));
@@ -1099,7 +1099,7 @@ function tryPopulateMonolithSlab(
     const flipV = rng() < 0.5 ? 1 : -1;
     const seamIds = new Set<string>();
 
-    // Colossal monolith tower core (54–72m) anchored in one quadrant of the footprint
+    // Colossal monolith tower core (88–144m) anchored in one quadrant of the footprint
     const towerCenterU = bayCenterU + flipU * (effU * 0.5 - towerU * 0.5);
     const towerCenterV = flipV * (effV * 0.5 - towerV * 0.5);
     const tower = tryCommitLocalBlock(
@@ -1112,7 +1112,7 @@ function tryPopulateMonolithSlab(
       {
         id: `${cb.id}_bldg_${bldgSeq}`,
         meshId: 'demo_building',
-        visualHeight: randRange(rng, 54.0, 72.0),
+        visualHeight: randRange(rng, 88.0, 144.0),
         coverType: 'FULL_WALL',
       },
       innerPoly,
@@ -1127,8 +1127,8 @@ function tryPopulateMonolithSlab(
     seamIds.add(tower.id);
     if (!primaryVariant) primaryVariant = 'STEPPED_PODIUM';
 
-    // Full-width brutalist podium wing wrapping the front/back face (26–33m, above camera ceiling)
-    const podiumH = randRange(rng, 26.0, 33.0);
+    // Full-width brutalist podium wing wrapping the front/back face (26–42m, above camera ceiling)
+    const podiumH = randRange(rng, 26.0, 42.0);
     const podiumACenterV = -flipV * (effV * 0.5 - podiumAV * 0.5);
     const podiumA = tryCommitLocalBlock(
       subFrame,
@@ -1156,8 +1156,8 @@ function tryPopulateMonolithSlab(
       seamIds.add(podiumA.id);
     }
 
-    // Side wing completing the L-wrap: stepped mid-tier shoulder (34–46m)
-    const shoulderH = rng() < 0.72 ? randRange(rng, 34.0, 46.0) : podiumH;
+    // Side wing completing the L-wrap: stepped mid-tier shoulder (48–88m)
+    const shoulderH = rng() < 0.72 ? randRange(rng, 48.0, 88.0) : podiumH;
     const shoulderCenterU = bayCenterU - flipU * (effU * 0.5 - shoulderU * 0.5);
     const shoulder = tryCommitLocalBlock(
       subFrame,
@@ -1250,7 +1250,7 @@ function tryPopulateServiceTrench(
         for (let sc = 0; sc < subCols; sc++) {
           const cx = qu - quadU * 0.5 + bw * 0.5 + sc * (bw + subGap);
           const isTall = (q + sc) % 2 === 0;
-          const h = isTall ? randRange(rng, 34.0, 46.0) : randRange(rng, 26.0, 35.0);
+          const h = isTall ? randRange(rng, 56.0, 92.0) : randRange(rng, 40.0, 66.0);
           const blk = tryCommitLocalBlock(
             subFrame,
             cx,
@@ -1364,7 +1364,7 @@ function tryPopulateServiceTrench(
         {
           id: `${cb.id}_bldg_${bldgSeq}`,
           meshId: 'demo_building',
-          visualHeight: randRange(rng, 34.0, 46.0),
+          visualHeight: randRange(rng, 56.0, 92.0),
           coverType: 'FULL_WALL',
         },
         innerPoly,
@@ -1388,7 +1388,7 @@ function tryPopulateServiceTrench(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 26.0, 36.0),
+            visualHeight: randRange(rng, 40.0, 68.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -1416,7 +1416,7 @@ function tryPopulateServiceTrench(
         {
           id: `${cb.id}_bldg_${bldgSeq}`,
           meshId: 'demo_building',
-          visualHeight: randRange(rng, 36.0, 48.0),
+          visualHeight: randRange(rng, 60.0, 96.0),
           coverType: 'FULL_WALL',
         },
         innerPoly,
@@ -1440,7 +1440,7 @@ function tryPopulateServiceTrench(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 28.0, 38.0),
+            visualHeight: randRange(rng, 44.0, 72.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -1543,8 +1543,8 @@ function tryPopulateServiceTrench(
         const uCenter = bayStartU + modU * 0.5 + m * (modU + seam);
         const h =
           m % 2 === bandIdx % 2
-            ? randRange(rng, 34.0, 48.0)
-            : randRange(rng, 26.0, 34.0);
+            ? randRange(rng, 56.0, 96.0)
+            : randRange(rng, 40.0, 64.0);
         const slab = tryCommitLocalBlock(
           subFrame,
           uCenter,
@@ -1645,7 +1645,7 @@ function tryPopulateIndustrialYard(
   const apronGap = round2(randRange(rng, 4.0, 4.8));
   const variantRoll = rng();
 
-  // Variant 1 (~33%): CORRIDOR_YARD — Twin massive Kwai Chung Flatted Factories (28-42m) framing a compact central container dock
+  // Variant 1 (~33%): CORRIDOR_YARD — Twin massive Kwai Chung Flatted Factories (44-88m) framing a compact central container dock
   if (variantRoll < 0.34 && (spanU >= 52 || spanV >= 46)) {
     const flankAlongU = spanU >= 52;
     let yardMinU = -spanU * 0.5;
@@ -1666,7 +1666,7 @@ function tryPopulateIndustrialYard(
         {
           id: `${cb.id}_bldg_${bldgSeq}`,
           meshId: 'demo_building',
-          visualHeight: randRange(rng, 28.0, 40.0),
+          visualHeight: randRange(rng, 44.0, 80.0),
           coverType: 'FULL_WALL',
         },
         innerPoly,
@@ -1690,7 +1690,7 @@ function tryPopulateIndustrialYard(
         {
           id: `${cb.id}_bldg_${bldgSeq}`,
           meshId: 'demo_building',
-          visualHeight: randRange(rng, 32.0, 44.0),
+          visualHeight: randRange(rng, 52.0, 88.0),
           coverType: 'FULL_WALL',
         },
         innerPoly,
@@ -1717,7 +1717,7 @@ function tryPopulateIndustrialYard(
         {
           id: `${cb.id}_bldg_${bldgSeq}`,
           meshId: 'demo_building',
-          visualHeight: randRange(rng, 26.0, 36.0),
+          visualHeight: randRange(rng, 40.0, 72.0),
           coverType: 'FULL_WALL',
         },
         innerPoly,
@@ -1741,7 +1741,7 @@ function tryPopulateIndustrialYard(
         {
           id: `${cb.id}_bldg_${bldgSeq}`,
           meshId: 'demo_building',
-          visualHeight: randRange(rng, 28.0, 38.0),
+          visualHeight: randRange(rng, 44.0, 76.0),
           coverType: 'FULL_WALL',
         },
         innerPoly,
@@ -1862,7 +1862,7 @@ function tryPopulateIndustrialYard(
       {
         id: `${cb.id}_bldg_${bldgSeq}`,
         meshId: 'demo_building',
-        visualHeight: randRange(rng, 26.0, 35.0),
+        visualHeight: randRange(rng, 42.0, 70.0),
         coverType: 'FULL_WALL',
       },
       innerPoly,
@@ -1890,7 +1890,7 @@ function tryPopulateIndustrialYard(
           {
             id: `${cb.id}_bldg_${bldgSeq}`,
             meshId: 'demo_building',
-            visualHeight: randRange(rng, 34.0, 48.0),
+            visualHeight: randRange(rng, 56.0, 96.0),
             coverType: 'FULL_WALL',
           },
           innerPoly,
@@ -2006,7 +2006,7 @@ function tryPopulateIndustrialYard(
       {
         id: `${cb.id}_bldg_${bldgSeq}`,
         meshId: 'demo_building',
-        visualHeight: randRange(rng, 30.0, 44.0),
+        visualHeight: randRange(rng, 48.0, 88.0),
         coverType: 'FULL_WALL',
       },
       innerPoly,
@@ -2067,7 +2067,7 @@ function tryPopulateIndustrialYard(
       {
         id: `${cb.id}_bldg_${bldgSeq}`,
         meshId: 'demo_building',
-        visualHeight: randRange(rng, 30.0, 44.0),
+        visualHeight: randRange(rng, 48.0, 88.0),
         coverType: 'FULL_WALL',
       },
       innerPoly,
@@ -2269,11 +2269,11 @@ function populateStreetBlockGreedy(
     if (density === 'HIGH') {
       // High-density downtown core: towering cyberpunk skyscrapers piercing above camera ceiling
       visualHeight =
-        slot === 0 || rng() < 0.7 ? randRange(rng, 46.0, 68.0) : randRange(rng, 28.0, 44.0);
+        slot === 0 || rng() < 0.7 ? randRange(rng, 76.0, 136.0) : randRange(rng, 44.0, 84.0);
     } else if (density === 'MEDIUM') {
-      visualHeight = rng() < 0.45 ? randRange(rng, 34.0, 48.0) : randRange(rng, 26.0, 36.0);
+      visualHeight = rng() < 0.45 ? randRange(rng, 54.0, 96.0) : randRange(rng, 40.0, 68.0);
     } else {
-      visualHeight = slot === 0 ? randRange(rng, 26.0, 36.0) : randRange(rng, 4.6, 5.8);
+      visualHeight = slot === 0 ? randRange(rng, 40.0, 68.0) : randRange(rng, 4.6, 5.8);
     }
 
     const bldg: MapColliderBlock = {
@@ -2304,12 +2304,12 @@ function populateStreetBlockGreedy(
     });
     if (!fit) break;
 
-    // Bimodal: either a full multi-story annex (>=26m) or a 1-story utility outbuilding (4.5-5.8m)
+    // Bimodal: either a full multi-story annex (>=34m) or a 1-story utility outbuilding (4.5-5.8m)
     const fillerH =
       density === 'HIGH'
-        ? randRange(rng, 26.0, 42.0)
+        ? randRange(rng, 36.0, 76.0)
         : fit.width >= 14 && fit.depth >= 12
-          ? randRange(rng, 26.0, 34.0)
+          ? randRange(rng, 34.0, 60.0)
           : randRange(rng, 4.5, 5.8);
 
     const bldg: MapColliderBlock = {
@@ -2502,7 +2502,7 @@ function placeSteppedCitadelAt(
   localBuildings.push(tower);
   seamIds.add(tower.id);
 
-  const podH = randRange(rng, 26.0, 34.0);
+  const podH = randRange(rng, 28.0, 44.0);
   const podA = tryCommitCompoundLocalBlock(
     cb,
     subFrame,
@@ -2541,7 +2541,7 @@ function placeSteppedCitadelAt(
     {
       id: nextHqId(),
       meshId: 'demo_hq',
-      visualHeight: randRange(rng, 36.0, 48.0),
+      visualHeight: randRange(rng, 52.0, 88.0),
       coverType: 'FULL_WALL',
     },
     edgeMargin,
@@ -2585,17 +2585,17 @@ function populateCompoundBlock(
     if (tier === 'SUPER_MEGA') {
       // SUPER_MEGA (2-block fortress): MEGACORP_ARCOLOGY vs BLACKSITE_GRID
       if (roll < 0.5 && spanU >= 48) {
-        // MEGACORP_ARCOLOGY: twin colossal stepped citadels (62–74m) flanking a central fortified plaza spine
+        // MEGACORP_ARCOLOGY: twin colossal stepped citadels (100–148m) flanking a central fortified plaza spine
         const plazaGap = round2(randRange(rng, 10.0, 14.0));
         const halfU = round2(Math.min(72.0, (spanU - plazaGap) * 0.5));
         const effV = round2(Math.min(spanV, 76.0));
         const okL = placeSteppedCitadelAt(
           cb, subFrame, -(plazaGap * 0.5 + halfU * 0.5), 0, halfU, effV,
-          62.0, 74.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
+          100.0, 148.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
         );
         const okR = placeSteppedCitadelAt(
           cb, subFrame, plazaGap * 0.5 + halfU * 0.5, 0, halfU, effV,
-          56.0, 70.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
+          92.0, 140.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
         );
         if (okL || okR) {
           // Fortified vehicle & barricade spine between the twin citadels
@@ -2625,7 +2625,7 @@ function populateCompoundBlock(
         for (let c = 0; c < cols; c++) {
           for (let r = 0; r < rows; r++) {
             const isCenter = c === Math.floor(cols / 2) && r === Math.floor(rows / 2);
-            const h = isCenter ? randRange(rng, 58.0, 72.0) : randRange(rng, 28.0, 48.0);
+            const h = isCenter ? randRange(rng, 96.0, 144.0) : randRange(rng, 44.0, 88.0);
             const blk = tryCommitCompoundLocalBlock(
               cb, subFrame,
               -totU * 0.5 + cellU * 0.5 + c * (cellU + alley),
@@ -2645,13 +2645,13 @@ function populateCompoundBlock(
     } else if (tier === 'MEGA') {
       // MEGA (annexed fortress): FORTRESS_CITADEL | DATA_VAULT_CAMPUS | REACTOR_FOUNDRY
       if (roll < 0.34) {
-        // FORTRESS_CITADEL: colossal stepped L-citadel (56–70m) + open fortified courtyard
+        // FORTRESS_CITADEL: colossal stepped L-citadel (92–140m) + open fortified courtyard
         const effU = round2(Math.min(spanU * 0.84, 86.0));
         const effV = round2(Math.min(spanV * 0.86, 70.0));
         if (
           placeSteppedCitadelAt(
             cb, subFrame, 0, 0, effU, effV,
-            56.0, 70.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
+            92.0, 140.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
           )
         ) {
           cb.blockLayoutVariant = 'FORTRESS_CITADEL';
@@ -2678,7 +2678,7 @@ function populateCompoundBlock(
                 {
                   id: nextHqId(),
                   meshId: 'demo_hq',
-                  visualHeight: isPrimary ? randRange(rng, 48.0, 64.0) : randRange(rng, 28.0, 44.0),
+                  visualHeight: isPrimary ? randRange(rng, 80.0, 128.0) : randRange(rng, 44.0, 84.0),
                   coverType: 'FULL_WALL',
                 },
                 edgeMargin, 5.5, placed, 3.0, 1.8, commitBlock
@@ -2698,13 +2698,13 @@ function populateCompoundBlock(
         const apron = 4.4;
         const leftHall = tryCommitCompoundLocalBlock(
           cb, subFrame, -spanU * 0.5 + hallU * 0.5, 0, hallU, hallV, 0,
-          { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 32.0, 46.0), coverType: 'FULL_WALL' },
+          { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 52.0, 92.0), coverType: 'FULL_WALL' },
           edgeMargin, 5.5, placed, 3.0, 1.8, commitBlock
         );
         if (leftHall) localBuildings.push(leftHall);
         const rightHall = tryCommitCompoundLocalBlock(
           cb, subFrame, spanU * 0.5 - hallU * 0.5, 0, hallU, hallV, 0,
-          { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 28.0, 42.0), coverType: 'FULL_WALL' },
+          { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 44.0, 84.0), coverType: 'FULL_WALL' },
           edgeMargin, 5.5, placed, 3.0, 1.8, commitBlock
         );
         if (rightHall) localBuildings.push(rightHall);
@@ -2743,13 +2743,13 @@ function populateCompoundBlock(
     } else {
       // STANDARD compound: CITADEL_COURTYARD | TWIN_WING_HQ | LOGISTICS_DEPOT
       if (roll < 0.34) {
-        // CITADEL_COURTYARD: stepped central corporate citadel (52–66m) + open security courtyard
+        // CITADEL_COURTYARD: stepped central corporate citadel (84–132m) + open security courtyard
         const effU = round2(Math.min(spanU * 0.84, 72.0));
         const effV = round2(Math.min(spanV * 0.86, 60.0));
         if (
           placeSteppedCitadelAt(
             cb, subFrame, 0, 0, effU, effV,
-            52.0, 66.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
+            84.0, 132.0, edgeMargin, rng, placed, commitBlock, localBuildings, nextHqId
           )
         ) {
           cb.blockLayoutVariant = 'CITADEL_COURTYARD';
@@ -2763,13 +2763,13 @@ function populateCompoundBlock(
         if (wingV >= 8.5) {
           const wN = tryCommitCompoundLocalBlock(
             cb, subFrame, 0, -spanV * 0.5 + wingV * 0.5, wingU, wingV, 0,
-            { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 40.0, 56.0), coverType: 'FULL_WALL' },
+            { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 68.0, 112.0), coverType: 'FULL_WALL' },
             edgeMargin, 5.5, placed, 3.0, 1.8, commitBlock
           );
           if (wN) localBuildings.push(wN);
           const wS = tryCommitCompoundLocalBlock(
             cb, subFrame, 0, spanV * 0.5 - wingV * 0.5, wingU, wingV, 0,
-            { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 32.0, 46.0), coverType: 'FULL_WALL' },
+            { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 52.0, 92.0), coverType: 'FULL_WALL' },
             edgeMargin, 5.5, placed, 3.0, 1.8, commitBlock
           );
           if (wS) localBuildings.push(wS);
@@ -2794,7 +2794,7 @@ function populateCompoundBlock(
         const sideS = rng() < 0.5 ? -1 : 1;
         const wh = tryCommitCompoundLocalBlock(
           cb, subFrame, sideS * (spanU * 0.5 - whU * 0.5), 0, whU, whV, 0,
-          { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 32.0, 46.0), coverType: 'FULL_WALL' },
+          { id: nextHqId(), meshId: 'demo_hq', visualHeight: randRange(rng, 52.0, 92.0), coverType: 'FULL_WALL' },
           edgeMargin, 5.5, placed, 3.0, 1.8, commitBlock
         );
         if (wh) {
@@ -2844,11 +2844,11 @@ function populateCompoundBlock(
     if (!fit) break;
 
     const visualHeight = isPrimary
-      ? randRange(rng, 48.0, 68.0)
+      ? randRange(rng, 80.0, 132.0)
       : slot <= 2
-        ? randRange(rng, 32.0, 48.0)
+        ? randRange(rng, 52.0, 92.0)
         : fit.width >= 14 && fit.depth >= 12
-          ? randRange(rng, 26.0, 36.0)
+          ? randRange(rng, 38.0, 68.0)
           : randRange(rng, 4.8, 5.8);
 
     const bldg: MapColliderBlock = {

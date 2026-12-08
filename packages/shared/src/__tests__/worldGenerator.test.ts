@@ -346,7 +346,7 @@ test('Priority 2 brutalist block layouts populate CANYON_CORE, SPRAWL_MAZE, and 
 
       if (cb.neighborhood === 'CANYON_CORE') {
         const hasMonolith = mine.some(
-          (b) => b.coverType === 'FULL_WALL' && b.visualHeight >= 50.0 && b.visualHeight <= 72.0
+          (b) => b.coverType === 'FULL_WALL' && b.visualHeight >= 80.0 && b.visualHeight <= 144.0
         );
         if (hasMonolith) sawCanyonMonolith = true;
       } else if (cb.neighborhood === 'SPRAWL_MAZE') {
@@ -368,7 +368,7 @@ test('Priority 2 brutalist block layouts populate CANYON_CORE, SPRAWL_MAZE, and 
     }
   }
 
-  assert.ok(sawCanyonMonolith, 'Expected CANYON_CORE MONOLITH_SLAB towering monoliths (50-72m)');
+  assert.ok(sawCanyonMonolith, 'Expected CANYON_CORE MONOLITH_SLAB towering monoliths (80-144m)');
   assert.ok(sawSprawlTrenchUtility, 'Expected SPRAWL_MAZE SERVICE_TRENCH slabs + industrial utility cover');
   assert.ok(
     sawCargoYardPiersAndContainers,
