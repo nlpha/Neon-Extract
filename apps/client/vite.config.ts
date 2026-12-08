@@ -72,6 +72,11 @@ function devMapEditorPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [devMapEditorPlugin()],
+  resolve: {
+    alias: {
+      '@neon-extract/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts'),
+    },
+  },
   server: {
     port: 5173,
     proxy: {

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "dev": "tsc -p tsconfig.json && node --import tsx src/index.ts",
+    "dev": "tsc -p tsconfig.json && tsx watch --clear-screen=false --include ../../packages/shared/dist/index.js src/index.ts",
     "start": "node dist/index.js",
     "test": "tsc -p tsconfig.json && node --import tsx --test src/__tests__/integration.test.ts src/__tests__/phase2.test.ts src/__tests__/robustness.test.ts"
   },

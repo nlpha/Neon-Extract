@@ -1,6 +1,6 @@
 import type { CityUtilitySite, OverheadPipeRun } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
-import { randRange, round2, type Rng, type SuperDraft } from './primitives.js';
+import { HALF_SIZE, randRange, round2, type Rng, type SuperDraft } from './primitives.js';
 
 /**
  * Stage 6: Generates visual-only overhead industrial pipe runs (y > 4m) connecting utilities to compounds/bulkhead.
@@ -57,7 +57,7 @@ export function generateOverheadPipes(
     const northUtil = [...cityUtilities].sort((a, b) => a.z - b.z)[0];
     addPipeRun(
       { x: northUtil.x, z: northUtil.z },
-      { x: northUtil.x, z: -256 },
+      { x: northUtil.x, z: -(HALF_SIZE - 14) },
       'POWER_TRUSS',
       7.5
     );

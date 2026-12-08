@@ -23,7 +23,8 @@ export class CameraController {
   private kickZ = 0;
 
   private readonly height = 20.5;
-  private readonly horizontalDist = 14.0; // ~55.7 deg pitch, above tallest 19m rooftops
+  private readonly horizontalDist = 14.0; // ~54.6 deg pitch; 26m+ skyscrapers pierce above frustum while 4.8-5.8m sheds sit below
+  private _devZoom = 1.0;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(45, aspect, 0.5, DEFAULT_CAMERA_FAR);
@@ -63,9 +64,27 @@ export class CameraController {
     }
   }
 
+  public get devZoom(): number {
+    return this._devZoom;
+  }
+
+  public setDevZoom(mult: number): void {
+    const clamped = Number.isFinite(mult) ? Math.max(0.6, Math.min(3.5, mult)) : 1.0;
+    this._devZoom = clamped;
+    const targetFar = Math.max(DEFAULT_CAMERA_FAR, Math.round(DEFAULT_CAMERA_FAR * clamped * 1.15));
+    if (this.camera.far !== targetFar) {
+      this.camera.far = targetFar;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   public resetProjectionFar(): void {
-    if (this.camera.far !== DEFAULT_CAMERA_FAR) {
-      this.camera.far = DEFAULT_CAMERA_FAR;
+    const targetFar = Math.max(
+      DEFAULT_CAMERA_FAR,
+      Math.round(DEFAULT_CAMERA_FAR * this._devZoom * 1.15)
+    );
+    if (this.camera.far !== targetFar) {
+      this.camera.far = targetFar;
       this.camera.updateProjectionMatrix();
     }
   }
@@ -128,11 +147,13 @@ export class CameraController {
   }
 
   private updateCameraTransform(_alpha: number): void {
-    const offsetX = Math.sin(this.yaw) * this.horizontalDist;
-    const offsetZ = Math.cos(this.yaw) * this.horizontalDist;
+    const effDist = this.horizontalDist * this._devZoom;
+    const effHeight = this.height * this._devZoom;
+    const offsetX = Math.sin(this.yaw) * effDist;
+    const offsetZ = Math.cos(this.yaw) * effDist;
     const ax = this.currentAnchor.x + this.kickX;
     const az = this.currentAnchor.z + this.kickZ;
-    this.camera.position.set(ax + offsetX, this.height, az + offsetZ);
+    this.camera.position.set(ax + offsetX, effHeight, az + offsetZ);
     this.camera.lookAt(ax, 0.8, az);
   }
 

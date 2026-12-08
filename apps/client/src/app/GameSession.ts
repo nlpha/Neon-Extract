@@ -1,8 +1,14 @@
 import * as THREE from 'three';
 import {
+  CORP_THEMES,
   DEFAULT_FOV_DEG,
   DEFAULT_FOV_RANGE_M,
+  OUTER_LAYER_MAP_SIZE_M,
   dirToYaw,
+  generateOuterLayerMap,
+  gridToWorld,
+  rasterizeNavGrid,
+  worldToGrid,
   type InventorySyncPacket,
   type MapDefinition,
   type MapZone,
@@ -78,6 +84,13 @@ export class GameSession {
 
   private activeRaid = false;
   private showcaseMode = false;
+  private localWalkMode = false;
+  private isLocalSandboxMap = false;
+  private cachedWalkNav: {
+    mapId: string;
+    blockCount: number;
+    nav: ReturnType<typeof rasterizeNavGrid>;
+  } | null = null;
   private showcaseFullBright = true;
   private showcaseData: ShowcaseSceneData | null = null;
   private latestSnap: ServerSnapshotPacket | null = null;
@@ -155,6 +168,10 @@ export class GameSession {
       this.appEl,
       this.api,
       async (callsign) => {
+        if (this.localWalkMode) {
+          await this.exitLocalWalkMode(false);
+        }
+        this.devTools?.resetDevZoom();
         this.audio.unlock();
         const { raidTicket, wsUrl } = await this.api.deploy(callsign);
         this.needInitialSnapReset = true;
@@ -175,17 +192,120 @@ export class GameSession {
           this.pipeline.camCtrl,
           opts.mapDef,
           async (regenOpts) => {
-            if (this.activeRaid || this.showcaseMode) return;
-            const res = await fetch('/api/dev/regenerate-map', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(regenOpts),
-            });
-            if (!res.ok) return;
-            const nextMap = (await res.json()) as MapDefinition;
+            if (this.showcaseMode) {
+              await this.exitShowcaseMode();
+            }
+            if (this.activeRaid) {
+              // Exit active raid cleanly into Local Walk Sandbox so REROLL/GO never silently no-ops
+              this.activeRaid = false;
+              this.resetRaidSession();
+              this.net.close();
+              this.hud.hideRaidHud();
+              this.localWalkMode = true;
+            }
+
+            const curLayout = this.baseMap.layout;
+            const buildClientMap = (seedOverride?: string): MapDefinition =>
+              generateOuterLayerMap({
+                seed:
+                  seedOverride ??
+                  regenOpts.seed ??
+                  curLayout?.seed ??
+                  `sec-${Math.random().toString(16).slice(2, 8)}`,
+                corpTheme:
+                  regenOpts.corpTheme ??
+                  curLayout?.corpTheme ??
+                  CORP_THEMES[0],
+                orientationDeg: curLayout?.orientationDeg ?? 0,
+                skeletonStyle: regenOpts.skeletonStyle,
+                hasBulkhead: regenOpts.hasBulkhead,
+                hasRail: regenOpts.hasRail,
+                railCrossesHighway: regenOpts.railCrossesHighway,
+              });
+
+            let nextMap: MapDefinition | null = null;
+            let usedLocal = Boolean(regenOpts.forceLocal || this.localWalkMode);
+
+            if (!regenOpts.forceLocal) {
+              try {
+                const res = await fetch('/api/dev/regenerate-map', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(regenOpts),
+                });
+                if (res.ok) {
+                  const srvMap = (await res.json()) as MapDefinition;
+                  if (
+                    srvMap.bounds.width === OUTER_LAYER_MAP_SIZE_M &&
+                    srvMap.bounds.depth === OUTER_LAYER_MAP_SIZE_M
+                  ) {
+                    const verifyClient = srvMap.layout
+                      ? generateOuterLayerMap({
+                          seed: srvMap.layout.seed,
+                          corpTheme: srvMap.layout.corpTheme,
+                          orientationDeg: srvMap.layout.orientationDeg,
+                          skeletonStyle: regenOpts.skeletonStyle ?? srvMap.layout.skeletonStyle,
+                          hasBulkhead:
+                            regenOpts.hasBulkhead ?? (srvMap.layout.bulkheadEdge !== null),
+                          hasRail:
+                            regenOpts.hasRail ??
+                            srvMap.layout.arteries.some((a) => a.kind === 'FREIGHT_RAIL'),
+                          railCrossesHighway: regenOpts.railCrossesHighway,
+                        })
+                      : null;
+                    if (!verifyClient || verifyClient.blocks.length === srvMap.blocks.length) {
+                      nextMap = srvMap;
+                      usedLocal = false;
+                    } else {
+                      nextMap = verifyClient;
+                      usedLocal = true;
+                    }
+                  }
+                }
+              } catch {
+                // Fall back to direct client-side worldgen below
+              }
+            }
+
+            if (!nextMap) {
+              nextMap = buildClientMap();
+              usedLocal = true;
+            }
+
             this.baseMap = nextMap;
+            this.isLocalSandboxMap = usedLocal;
             this.extractPads = nextMap.zones.filter((z) => z.type === 'EXTRACTION_PAD');
-            await this.swapSceneMap(nextMap);
+            await this.swapSceneMap(nextMap, usedLocal);
+            if (this.localWalkMode) {
+              const spawn = nextMap.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
+              const safe = this.snapToWalkable(nextMap, spawn?.x ?? 0, spawn?.z ?? 0);
+              this.prediction.resetPosition(safe.x, safe.z);
+            }
+          },
+          {
+            onToggleLocalWalk: async () => {
+              if (this.localWalkMode) {
+                await this.exitLocalWalkMode(true);
+              } else {
+                await this.enterLocalWalkMode();
+              }
+            },
+            onTeleportPlayer: async (wx, wz) => {
+              if (!this.localWalkMode && !this.showcaseMode) {
+                await this.enterLocalWalkMode({ x: wx, z: wz });
+                return;
+              }
+              const activeMap =
+                this.showcaseMode && this.showcaseData ? this.showcaseData.map : this.baseMap;
+              const safe = this.snapToWalkable(activeMap, wx, wz);
+              this.prediction.resetPosition(safe.x, safe.z);
+            },
+            onToggleFullBright: () => {
+              this.toggleShowcaseFov();
+              return this.showcaseFullBright;
+            },
+            isLocalWalkActive: () => this.localWalkMode,
+            isFullBrightActive: () => this.showcaseFullBright,
           }
         )
       : null;
@@ -196,11 +316,15 @@ export class GameSession {
       net: this.net,
       devTools: this.devTools,
       isActiveRaid: () => this.activeRaid,
-      isShowcaseMode: () => this.showcaseMode,
+      isShowcaseMode: () => this.showcaseMode || this.localWalkMode,
       getPlayerPosition: () => this.prediction.getInterpolatedPosition(),
       onToggleShowcaseFov: () => this.toggleShowcaseFov(),
       onExitShowcase: () => {
-        void this.exitShowcaseMode();
+        if (this.localWalkMode) {
+          void this.exitLocalWalkMode(true);
+        } else {
+          void this.exitShowcaseMode();
+        }
       },
     });
 
@@ -216,11 +340,104 @@ export class GameSession {
   public async start(): Promise<void> {
     await this.api.ensureGuestAuth();
     await this.lobby.refresh();
-    if (new URLSearchParams(window.location.search).get('showcase') === '1') {
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get('showcase') === '1') {
       await this.enterShowcaseMode();
+    } else if (qs.get('walk') === '1') {
+      await this.enterLocalWalkMode();
     }
     this.lastTime = performance.now();
     requestAnimationFrame(this.frame);
+  }
+
+  private snapToWalkable(map: MapDefinition, wx: number, wz: number): { x: number; z: number } {
+    if (
+      !this.cachedWalkNav ||
+      this.cachedWalkNav.mapId !== map.id ||
+      this.cachedWalkNav.blockCount !== map.blocks.length
+    ) {
+      this.cachedWalkNav = {
+        mapId: map.id,
+        blockCount: map.blocks.length,
+        nav: rasterizeNavGrid(map, 0.75, true),
+      };
+    }
+    const nav = this.cachedWalkNav.nav;
+    const start = worldToGrid(wx, wz, nav);
+    const inBounds = (c: number, r: number): boolean =>
+      c >= 1 && c < nav.cols - 1 && r >= 1 && r < nav.rows - 1;
+    if (inBounds(start.col, start.row) && nav.blocked[start.row * nav.cols + start.col] === 0) {
+      return { x: wx, z: wz };
+    }
+    for (let rad = 1; rad <= 28; rad++) {
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
+          const nc = start.col + dc;
+          const nr = start.row + dr;
+          if (inBounds(nc, nr) && nav.blocked[nr * nav.cols + nc] === 0) {
+            return gridToWorld(nc, nr, nav);
+          }
+        }
+      }
+    }
+    return { x: wx, z: wz };
+  }
+
+  private async enterLocalWalkMode(spawnAt?: { x: number; z: number }): Promise<void> {
+    if (this.showcaseMode) {
+      await this.exitShowcaseMode();
+    }
+    if (this.activeRaid) {
+      this.activeRaid = false;
+      this.resetRaidSession();
+      this.net.close();
+    }
+    this.hud.hideRaidHud();
+
+    // Always ensure Local Walk Sandbox runs the latest client-compiled worldgen if server map was stale
+    const layout = this.baseMap.layout;
+    if (layout && !this.isLocalSandboxMap) {
+      const fresh = generateOuterLayerMap({
+        seed: layout.seed,
+        corpTheme: layout.corpTheme,
+        orientationDeg: layout.orientationDeg,
+        skeletonStyle: layout.skeletonStyle,
+        hasBulkhead: layout.bulkheadEdge !== null,
+        hasRail: layout.arteries.some((a) => a.kind === 'FREIGHT_RAIL'),
+      });
+      if (
+        this.baseMap.bounds.width !== fresh.bounds.width ||
+        this.baseMap.blocks.length !== fresh.blocks.length
+      ) {
+        this.baseMap = fresh;
+        this.isLocalSandboxMap = true;
+        this.extractPads = fresh.zones.filter((z) => z.type === 'EXTRACTION_PAD');
+        await this.swapSceneMap(fresh, true);
+      }
+    }
+
+    this.devTools?.disableFreeCam();
+    const fallbackSpawn = this.baseMap.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
+    const targetX = spawnAt ? spawnAt.x : (fallbackSpawn?.x ?? 0);
+    const targetZ = spawnAt ? spawnAt.z : (fallbackSpawn?.z ?? 0);
+    const safe = this.snapToWalkable(this.baseMap, targetX, targetZ);
+    this.prediction.resetPosition(safe.x, safe.z);
+
+    this.localWalkMode = true;
+    this.showcaseFullBright = true;
+    this.lobby.hide();
+  }
+
+  private async exitLocalWalkMode(showLobby: boolean): Promise<void> {
+    if (!this.localWalkMode) return;
+    this.devTools?.disableFreeCam();
+    this.localWalkMode = false;
+    this.input.reset();
+    if (showLobby) {
+      this.lobby.show();
+      void this.lobby.refresh();
+    }
   }
 
   private toggleShowcaseFov(): void {
@@ -234,7 +451,7 @@ export class GameSession {
     }`;
   }
 
-  private async swapSceneMap(nextMap: MapDefinition): Promise<void> {
+  private async swapSceneMap(nextMap: MapDefinition, isLocalSandbox = this.isLocalSandboxMap): Promise<void> {
     this.pipeline.scene.remove(this.mapRenderer.group, this.aimIndicator.group);
     this.mapRenderer.dispose();
     disposeAimIndicator(this.aimIndicator);
@@ -252,7 +469,7 @@ export class GameSession {
     this.pipeline.scene.add(this.mapRenderer.group, this.aimIndicator.group);
     this.prediction = await PredictionEngine.create(nextMap);
     this.hud.setMap(nextMap);
-    this.devTools?.setMap(nextMap);
+    this.devTools?.setMap(nextMap, isLocalSandbox);
   }
 
   private async enterShowcaseMode(): Promise<void> {
@@ -659,7 +876,13 @@ export class GameSession {
     camCtrl.rotateYaw(0.18 * dtSec);
     camCtrl.update(dtSec, 0, 0, 0, 0);
     this.pipeline.updateShadowFocus(0, 0);
-    this.visibility.update(0, 0, now * 0.0004, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
+    if (this.showcaseFullBright && this.devTools) {
+      this.visibility.setFullBright();
+      this.sharedUniforms.uFovHalfSize.value = -1;
+    } else {
+      this.visibility.update(0, 0, now * 0.0004, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
+      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+    }
     this.sharedUniforms.uFovCenter.value.set(0, 0);
     this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
     this.sharedUniforms.uPlayerPos.value.set(0, 1.0, 0);
@@ -682,6 +905,12 @@ export class GameSession {
       this.updateRaidFrame(dtMs, dtSec, now, this.latestSnap);
     } else if (this.showcaseMode && this.showcaseData) {
       this.updateShowcaseFrame(dtMs, dtSec, now, this.showcaseData);
+    } else if (this.localWalkMode) {
+      this.updateShowcaseFrame(dtMs, dtSec, now, {
+        map: this.baseMap,
+        sampleEntities: [],
+        labels: [],
+      });
     } else {
       this.updateLobbyFrame(dtSec, now);
     }
@@ -691,7 +920,9 @@ export class GameSession {
         fps: this.fpsAvg,
         tick: this.activeRaid && this.latestSnap ? this.latestSnap.tick : null,
         playerPos:
-          (this.activeRaid && this.latestSnap) || (this.showcaseMode && this.showcaseData)
+          (this.activeRaid && this.latestSnap) ||
+          (this.showcaseMode && this.showcaseData) ||
+          this.localWalkMode
             ? this.prediction.getInterpolatedPosition()
             : null,
         cameraPos: this.pipeline.camCtrl.getAnchor(),

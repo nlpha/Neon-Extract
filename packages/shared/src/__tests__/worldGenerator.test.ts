@@ -26,7 +26,7 @@ test('WorldGenerator is strictly deterministic for identical inputs', () => {
   assert.equal(JSON.stringify(a), JSON.stringify(b));
 });
 
-test('WorldGenerator produces valid 540m v3 layouts with open arteries, mega-compounds, city utilities, and overhead pipes', () => {
+test('WorldGenerator produces valid 800m v3 layouts with open arteries, mega-compounds, city utilities, and overhead pipes', () => {
   const seeds = [
     'sector-alpha',
     'sector-bravo',
@@ -235,7 +235,7 @@ test('WorldGenerator multi-seed x all-corpTheme x hasBulkhead sweep produces val
           assert.notEqual(layout.evacCheckpoint?.edge, 'N');
           const hwy = layout.arteries.find((a) => a.kind === 'HIGHWAY')!;
           assert.ok(
-            hwy.points.every((p) => p.z > -245),
+            hwy.points.every((p) => p.z > -(OUTER_LAYER_MAP_SIZE_M * 0.5 - 25)),
             `Seed ${seed}: highway punched through North Bulkhead`
           );
         }

@@ -58,8 +58,18 @@ async function main(): Promise<void> {
     `[NEON EXTRACT] Server listening on http://localhost:${boundPort} (ws://localhost:${boundPort}/ws) DB=${dbPath}`
   );
   console.log(
-    `[NEON EXTRACT] Map=${map.id} seed=${cfg.seed} corp=${cfg.corpTheme} rot=${cfg.orientationDeg}deg bulkhead=${map.layout?.bulkheadEdge ?? 'NONE'} blocks=${map.blocks.length}`
+    `[NEON EXTRACT] Map=${map.id} (${map.bounds.width}x${map.bounds.depth}m) seed=${cfg.seed} corp=${cfg.corpTheme} rot=${cfg.orientationDeg}deg bulkhead=${map.layout?.bulkheadEdge ?? 'NONE'} blocks=${map.blocks.length}`
   );
+
+  let shuttingDown = false;
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    await server.close().catch(() => undefined);
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
 }
 
 main().catch((err) => {

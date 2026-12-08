@@ -50,7 +50,7 @@ export function placeCityUtilities(
   for (const cand of utilPool) {
     if (cityUtilities.length >= targetUtilities) break;
     const tooClose = cityUtilities.some(
-      (v) => Math.hypot(v.x - cand.centroid.x, v.z - cand.centroid.z) < 115
+      (v) => Math.hypot(v.x - cand.centroid.x, v.z - cand.centroid.z) < 165
     );
     if (tooClose) continue;
 

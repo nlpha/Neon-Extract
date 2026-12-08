@@ -21,15 +21,17 @@ function buildEdgeBoundary(
   const sign = side === 'N' || side === 'W' ? -1 : 1;
 
   if (kind === 'BULKHEAD') {
-    const segCount = 6;
+    const segCount = 8;
     const segW = OUTER_LAYER_MAP_SIZE_M / segCount;
+    const wallZ = -(HALF_SIZE - 7);
+    const buttressZ = -(HALF_SIZE - 16.5);
     for (let i = 0; i < segCount; i++) {
       const cx = -HALF_SIZE + (i + 0.5) * segW;
       blocks.push({
         id: `bulkhead_wall_${i + 1}`,
         meshId: 'bulkhead_bastion_wall',
         x: round2(cx),
-        z: -263,
+        z: wallZ,
         width: round2(segW - 0.1),
         depth: 13.8,
         visualHeight: 24.0,
@@ -41,7 +43,7 @@ function buildEdgeBoundary(
           id: `bulkhead_buttress_${i}`,
           meshId: 'bulkhead_buttress',
           x: round2(-HALF_SIZE + i * segW),
-          z: -253.5,
+          z: buttressZ,
           width: 16,
           depth: 4.8,
           visualHeight: 18.0,
@@ -53,10 +55,10 @@ function buildEdgeBoundary(
     return;
   }
 
-  const spanStart = isHoriz ? -262 : -255;
-  const spanEnd = isHoriz ? 262 : 255;
+  const spanStart = isHoriz ? -(HALF_SIZE - 8) : -(HALF_SIZE - 15);
+  const spanEnd = isHoriz ? HALF_SIZE - 8 : HALF_SIZE - 15;
   const totalSpan = spanEnd - spanStart;
-  const segCount = 6;
+  const segCount = 8;
   const segLen = totalSpan / segCount;
   const meshBase =
     kind === 'COLLAPSE_BLOCKADE'

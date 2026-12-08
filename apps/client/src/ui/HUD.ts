@@ -221,6 +221,12 @@ export class HUD {
     this.modals.reset();
   }
 
+  public hideRaidHud(): void {
+    this.hudEl.classList.add('hidden');
+    this.postRaidEl.classList.add('hidden');
+    this.modals.reset();
+  }
+
   public showPostRaid(title: string, details: string): void {
     this.hudEl.classList.add('hidden');
     this.modals.reset();

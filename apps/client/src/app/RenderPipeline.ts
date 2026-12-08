@@ -9,10 +9,10 @@ import { NoirGradeShader } from '../engine/Shaders.js';
 
 export const LOFI_RENDER_SCALE = 0.65;
 
-const SHADOW_FRUSTUM_HALF = 28;
+const SHADOW_FRUSTUM_HALF = 32;
 const SHADOW_MAP_SIZE = 2048;
 const SHADOW_TEXEL_SIZE = (SHADOW_FRUSTUM_HALF * 2) / SHADOW_MAP_SIZE;
-const LIGHT_OFFSET = new THREE.Vector3(26, 44, 20);
+const LIGHT_OFFSET = new THREE.Vector3(52, 88, 40);
 
 export function computeLoFiSize(w: number, h: number): { loW: number; loH: number } {
   return {
@@ -66,8 +66,8 @@ export class RenderPipeline {
     this.dirLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
     this.dirLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
     this.dirLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
-    this.dirLight.shadow.camera.near = 10;
-    this.dirLight.shadow.camera.far = 115;
+    this.dirLight.shadow.camera.near = 12;
+    this.dirLight.shadow.camera.far = 190;
     this.dirLight.shadow.bias = -0.0008;
     this.dirLight.shadow.normalBias = 0.04;
     this.dirLight.shadow.radius = 2;

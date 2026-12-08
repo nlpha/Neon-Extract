@@ -8,6 +8,7 @@ import type { BoulevardCorridor, MapArtery, SkeletonStyle } from '../mapSchema.j
 import type { Vec2 } from '../mathTypes.js';
 import type { TStemSpec } from './arteries.js';
 import {
+  HALF_SIZE,
   clamp,
   polygonInradius,
   randRange,
@@ -96,10 +97,10 @@ export function carveOrganicSuperDrafts(
     tStem,
   } = input;
 
-  const minZ = hasBulkhead ? -240 : -246;
-  const maxZ = 246;
-  const minX = -248;
-  const maxX = 248;
+  const minZ = hasBulkhead ? -(HALF_SIZE - 30) : -(HALF_SIZE - 24);
+  const maxZ = HALF_SIZE - 24;
+  const minX = -(HALF_SIZE - 22);
+  const maxX = HALF_SIZE - 22;
 
   const playableRect: Vec2[] = [
     { x: minX, z: minZ },
@@ -131,11 +132,11 @@ export function carveOrganicSuperDrafts(
 
   let macroSectors: Vec2[][] = [];
   // Proven clearance around Highway bends & evac checkpoints (paved shoulder apron fills the edge visually)
-  const hwyRoadGap = highway.width + 10.0;
+  const hwyRoadGap = highway.width + 9.0;
 
   if (skeletonStyle === 'CROSS_GRID' || skeletonStyle === 'DIAGONAL_SLASH') {
-    const gap1 = round2(randRange(rng, 18.0, 21.0));
-    const gap2 = round2(randRange(rng, 18.0, 21.0));
+    const gap1 = round2(randRange(rng, 16.0, 18.5));
+    const gap2 = round2(randRange(rng, 16.0, 18.5));
 
     let tilt1: number;
     let tilt2: number;
@@ -213,26 +214,26 @@ export function carveOrganicSuperDrafts(
       macroSectors.push(stemHalf);
     }
 
-    // Split topHalf with 2 crisp orthogonal boulevards (kept >= 55m clear of any crossing Freight Rail)
+    // Split topHalf with 2 crisp orthogonal boulevards (kept >= 70m clear of any crossing Freight Rail)
     if (topHalf.length >= 3) {
       const hubX = hubPoint?.x ?? 0;
       const hubZ = hubPoint?.z ?? 0;
-      let cutLeftX = clamp(hubX - randRange(rng, 82, 110), -165, -55);
-      let cutRightX = clamp(hubX + randRange(rng, 82, 110), 55, 165);
+      let cutLeftX = clamp(hubX - randRange(rng, 125, 165), -250, -80);
+      let cutRightX = clamp(hubX + randRange(rng, 125, 165), 80, 250);
 
       // Avoid 3-way boulevard+rail+highway collisions on T_JUNCTION
       if (rail && railCrossesHighway && rail.points.length >= 2) {
         const railMidX = (rail.points[0].x + rail.points[1].x) * 0.5;
-        if (Math.abs(cutLeftX - railMidX) < 55) {
-          cutLeftX = clamp(railMidX < -100 ? railMidX + 64 : railMidX - 64, -175, -45);
+        if (Math.abs(cutLeftX - railMidX) < 70) {
+          cutLeftX = clamp(railMidX < -145 ? railMidX + 82 : railMidX - 82, -265, -65);
         }
-        if (Math.abs(cutRightX - railMidX) < 55) {
-          cutRightX = clamp(railMidX > 100 ? railMidX - 64 : railMidX + 64, 45, 175);
+        if (Math.abs(cutRightX - railMidX) < 70) {
+          cutRightX = clamp(railMidX > 145 ? railMidX - 82 : railMidX + 82, 65, 265);
         }
       }
 
-      const gapL = round2(randRange(rng, 18.0, 21.0));
-      const gapR = round2(randRange(rng, 18.0, 21.0));
+      const gapL = round2(randRange(rng, 16.0, 18.5));
+      const gapR = round2(randRange(rng, 16.0, 18.5));
       const topMinZ = stemSide === 'S' ? minZ + 4 : Math.max(minZ + 4, hubZ);
       const topMaxZ = stemSide === 'S' ? Math.min(maxZ - 4, hubZ) : maxZ - 4;
       recordBoulevard({ x: cutLeftX, z: 0 }, 1, 0, gapL, topMinZ, topMaxZ);
@@ -286,15 +287,15 @@ export function carveOrganicSuperDrafts(
       rng,
       0,
       {
-        minArea: 900,
-        minInradius: 8.5,
-        maxTargetAreaMin: 11500,
-        maxTargetAreaMax: 18500,
-        maxTargetSpanMin: 135,
-        maxTargetSpanMax: 190,
-        minSplitExtent: 115,
-        gapMin: 9.5,
-        gapMax: 11.5,
+        minArea: 2400,
+        minInradius: 16.0,
+        maxTargetAreaMin: 22000,
+        maxTargetAreaMax: 34000,
+        maxTargetSpanMin: 185,
+        maxTargetSpanMax: 255,
+        minSplitExtent: 160,
+        gapMin: 8.8,
+        gapMax: 10.4,
         maxDepth: 3,
         angleJitter: 0,
       },
@@ -351,7 +352,7 @@ export function carveOrganicSuperDrafts(
         centroid: { x: round2(c.x), z: round2(c.z) },
         area: round2(polygonArea(inset)),
         inradius: polygonInradius(inset),
-        bulkheadProximity: clamp((246 - c.z) / 490, 0, 1),
+        bulkheadProximity: clamp((maxZ - c.z) / Math.max(1, maxZ - minZ), 0, 1),
         role: 'STREET_PARENT' as SuperDraft['role'],
       };
     })

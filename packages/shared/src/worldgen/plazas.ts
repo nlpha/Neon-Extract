@@ -38,14 +38,14 @@ export function reserveCivicPlazas(
       const score = sizeBonus - minFocalDist * 0.55 - Math.hypot(centroid.x, centroid.z) * 0.12;
       return { idx, poly, centroid, area, inradius, score };
     })
-    .filter((c) => c.inradius >= 13.5 && c.area >= 1150)
+    .filter((c) => c.inradius >= 16.0 && c.area >= 1800)
     .sort((a, b) => b.score - a.score);
 
   const chosenIndices: number[] = [];
   for (const cand of candidates) {
     if (plazas.length >= targetPlazas) break;
     if (streetPolys.length - chosenIndices.length <= 6) break;
-    if (plazas.some((p) => Math.hypot(p.x - cand.centroid.x, p.z - cand.centroid.z) < 105)) {
+    if (plazas.some((p) => Math.hypot(p.x - cand.centroid.x, p.z - cand.centroid.z) < 155)) {
       continue;
     }
 
@@ -54,7 +54,7 @@ export function reserveCivicPlazas(
       id: `plaza_${plazas.length + 1}`,
       x: round2(cand.centroid.x),
       z: round2(cand.centroid.z),
-      radius: round2(clamp(cand.inradius, 18, 28)),
+      radius: round2(clamp(cand.inradius, 20, 34)),
       polygon: cand.poly,
     });
   }

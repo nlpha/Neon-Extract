@@ -10,7 +10,7 @@ import {
 } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
 import { gridToWorld, rasterizeNavGrid, worldToGrid } from '../validateMap.js';
-import { NAV_CELL_SIZE, round2 } from './primitives.js';
+import { HALF_SIZE, NAV_CELL_SIZE, round2 } from './primitives.js';
 
 export interface ZonesAndAnchorsInput {
   blocks: MapColliderBlock[];
@@ -66,7 +66,9 @@ export function placeZonesAndAnchors(input: ZonesAndAnchorsInput): ZonesAndAncho
   };
 
   // Flood-fill primary walkable component from the first southern spawn candidate
-  const seedIdx = snapAnyWalkable(-190, 250, 32) ?? snapAnyWalkable(0, 250, 48);
+  const southSpawnZ = HALF_SIZE - 20;
+  const seedIdx =
+    snapAnyWalkable(-280, southSpawnZ, 36) ?? snapAnyWalkable(0, southSpawnZ, 56);
   if (seedIdx !== null) {
     const queue = new Int32Array(totalCells);
     let head = 0;
@@ -123,19 +125,19 @@ export function placeZonesAndAnchors(input: ZonesAndAnchorsInput): ZonesAndAncho
   };
 
   const zones: MapZone[] = [];
-  const spawnXs = [-190, -65, 65, 190];
+  const spawnXs = [-280, -95, 95, 280];
   for (let i = 0; i < spawnXs.length; i++) {
-    const p = snapWalkable(spawnXs[i], 250);
+    const p = snapWalkable(spawnXs[i], southSpawnZ, 36);
     zones.push({ id: `spawn_${i + 1}`, type: 'SPAWN_AIRLOCK', x: p.x, z: p.z, radius: 4.0 });
   }
 
   const extractTargets: Array<{ id: string; x: number; z: number }> = [
-    { id: 'extract_n', x: 0, z: hasBulkhead ? -242 : -248 },
-    { id: 'extract_w', x: -246, z: -130 },
-    { id: 'extract_e', x: 246, z: -130 },
+    { id: 'extract_n', x: 0, z: hasBulkhead ? -(HALF_SIZE - 28) : -(HALF_SIZE - 22) },
+    { id: 'extract_w', x: -(HALF_SIZE - 24), z: -190 },
+    { id: 'extract_e', x: HALF_SIZE - 24, z: -190 },
   ];
   for (const et of extractTargets) {
-    const p = snapWalkable(et.x, et.z);
+    const p = snapWalkable(et.x, et.z, 36);
     zones.push({ id: et.id, type: 'EXTRACTION_PAD', x: p.x, z: p.z, radius: 5.0 });
   }
 
@@ -147,8 +149,8 @@ export function placeZonesAndAnchors(input: ZonesAndAnchorsInput): ZonesAndAncho
     radius: number,
     blockId?: string
   ): boolean => {
-    const p = snapWalkable(wx, wz);
-    if (objectiveAnchors.some((a) => Math.hypot(a.x - p.x, a.z - p.z) < 95)) return false;
+    const p = snapWalkable(wx, wz, 36);
+    if (objectiveAnchors.some((a) => Math.hypot(a.x - p.x, a.z - p.z) < 135)) return false;
     objectiveAnchors.push({
       id: `obj_${objectiveAnchors.length + 1}_${kind.toLowerCase()}`,
       kind,

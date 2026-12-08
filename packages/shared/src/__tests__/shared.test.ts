@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   BACKPACK_GRID_COLS,
   BACKPACK_GRID_ROWS,
+  OUTER_LAYER_MAP_SIZE_M,
   SpatialRaycastGrid,
   canPlaceInGrid,
   castBulletRay,
@@ -36,7 +37,7 @@ import {
   type MapDefinition,
 } from '../index.js';
 
-test('generated 540m Outer Layer map passes startup validateMap with 0 errors', () => {
+test('generated 800m Outer Layer map passes startup validateMap with 0 errors', () => {
   const map = generateOuterLayerMap({
     seed: 'shared-test-alpha',
     corpTheme: 'KUROGANE',
@@ -338,15 +339,15 @@ test('shared loadout helpers work consistently', () => {
   assert.equal(isLoadoutEmpty(loadout), true);
 });
 
-test('Phase 4B generated 540m map has spawns, extracts, vaults & populated building/cover archetypes', () => {
+test('Phase 4B generated 800m map has spawns, extracts, vaults & populated building/cover archetypes', () => {
   const map = generateOuterLayerMap({
     seed: 'shared-test-alpha',
     corpTheme: 'KUROGANE',
     orientationDeg: 0,
   });
 
-  assert.equal(map.bounds.width, 540);
-  assert.equal(map.bounds.depth, 540);
+  assert.equal(map.bounds.width, OUTER_LAYER_MAP_SIZE_M);
+  assert.equal(map.bounds.depth, OUTER_LAYER_MAP_SIZE_M);
 
   const extracts = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
   const spawns = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
@@ -419,7 +420,9 @@ test('SpatialRaycastGrid matches brute-force raycasts, LOS, entity LOS & handles
   const sampleSpawn = map.zones.find((z) => z.type === 'SPAWN_AIRLOCK')!;
   assert.equal(wallGrid.hasLineOfSight(sampleWall.x, sampleWall.z, sampleWall.x, sampleWall.z), false);
   assert.equal(wallGrid.hasLineOfSight(sampleSpawn.x, sampleSpawn.z, sampleSpawn.x, sampleSpawn.z), true);
-  assert.equal(solidGrid.castBulletRay(-320, -320, -1, 0, 20), null);
+  const outX = -(map.bounds.width * 0.5 + 50);
+  const outZ = -(map.bounds.depth * 0.5 + 50);
+  assert.equal(solidGrid.castBulletRay(outX, outZ, -1, 0, 20), null);
 
   const nearby = solidGrid.queryAABB(
     sampleWall.x - 10,

@@ -10,6 +10,7 @@ import {
 } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
 import {
+  HALF_SIZE,
   clamp,
   intersectSegments,
   randRange,
@@ -71,7 +72,7 @@ function clipRayToBox(
   };
   if (!clipAxis(origin.x, dx, minX, maxX)) return null;
   if (!clipAxis(origin.z, dz, minZ, maxZ)) return null;
-  if (tMax - tMin < 140) return null;
+  if (tMax - tMin < 200) return null;
   return [
     { x: round2(origin.x + dx * tMin), z: round2(origin.z + dz * tMin) },
     { x: round2(origin.x + dx * tMax), z: round2(origin.z + dz * tMax) },
@@ -100,10 +101,12 @@ export function generateArteries(
     skeletonStyleOverride ??
     SKELETON_STYLES[Math.floor(rng() * SKELETON_STYLES.length) % SKELETON_STYLES.length];
 
-  const highwayWidth = round2(randRange(rng, 28, 34));
+  const edgeSpan = HALF_SIZE - 5;
+  const railSpan = HALF_SIZE - 4;
+  const highwayWidth = round2(randRange(rng, 26, 32));
   let hwyPoints: Vec2[] = [];
-  let x1 = -75;
-  let x2 = 75;
+  let x1 = -110;
+  let x2 = 110;
   let z1 = 0;
   let z2 = 0;
   let hubPoint: Vec2 | null = null;
@@ -115,18 +118,18 @@ export function generateArteries(
     null;
 
   if (skeletonStyle === 'CROSS_GRID') {
-    x1 = round2(randRange(rng, -108, -46));
-    x2 = round2(randRange(rng, 46, 108));
-    const z0 = round2(randRange(rng, -52, 46));
-    z1 = round2(clamp(z0 + randRange(rng, -40, 40), -68, 60));
-    z2 = round2(clamp(z1 + randRange(rng, -40, 40), -68, 60));
-    const z3 = round2(clamp(z2 + randRange(rng, -40, 40), -52, 50));
+    x1 = round2(randRange(rng, -162, -70));
+    x2 = round2(randRange(rng, 70, 162));
+    const z0 = round2(randRange(rng, -78, 70));
+    z1 = round2(clamp(z0 + randRange(rng, -55, 55), -102, 92));
+    z2 = round2(clamp(z1 + randRange(rng, -55, 55), -102, 92));
+    const z3 = round2(clamp(z2 + randRange(rng, -55, 55), -78, 75));
 
     hwyPoints = [
-      { x: -265, z: z0 },
+      { x: -edgeSpan, z: z0 },
       { x: x1, z: z1 },
       { x: x2, z: z2 },
-      { x: 265, z: z3 },
+      { x: edgeSpan, z: z3 },
     ];
     mouths = [
       { edge: 'W', from: hwyPoints[0], to: hwyPoints[1] },
@@ -134,21 +137,24 @@ export function generateArteries(
     ];
     focalPoints.push({ x: x1, z: z1 }, { x: x2, z: z2 });
   } else if (skeletonStyle === 'DIAGONAL_SLASH') {
-    // Bold ~38-42 deg corner-to-corner slash (keeps z >= -215 so it never breaches North Bulkhead)
+    // Bold ~38-42 deg corner-to-corner slash (keeps z >= -(HALF_SIZE - 86) so it never breaches North Bulkhead)
     const slashSign = rng() < 0.5 ? 1 : -1;
-    x1 = round2(randRange(rng, -92, -46));
-    x2 = round2(randRange(rng, 46, 92));
-    const z0 = round2(slashSign * randRange(rng, -212, -172));
-    const z3 = round2(-slashSign * randRange(rng, -212, -172));
-    const lerpZ = (x: number): number => z0 + (z3 - z0) * ((x + 265) / 530);
-    z1 = round2(clamp(lerpZ(x1) + randRange(rng, -10, 10), -180, 180));
-    z2 = round2(clamp(lerpZ(x2) + randRange(rng, -10, 10), -180, 180));
+    x1 = round2(randRange(rng, -138, -68));
+    x2 = round2(randRange(rng, 68, 138));
+    const maxDiagZ = HALF_SIZE - 86;
+    const minDiagZ = HALF_SIZE - 142;
+    const z0 = round2(slashSign * randRange(rng, -maxDiagZ, -minDiagZ));
+    const z3 = round2(-slashSign * randRange(rng, -maxDiagZ, -minDiagZ));
+    const lerpZ = (x: number): number => z0 + (z3 - z0) * ((x + edgeSpan) / (edgeSpan * 2));
+    const midClampZ = HALF_SIZE - 130;
+    z1 = round2(clamp(lerpZ(x1) + randRange(rng, -14, 14), -midClampZ, midClampZ));
+    z2 = round2(clamp(lerpZ(x2) + randRange(rng, -14, 14), -midClampZ, midClampZ));
 
     hwyPoints = [
-      { x: -265, z: z0 },
+      { x: -edgeSpan, z: z0 },
       { x: x1, z: z1 },
       { x: x2, z: z2 },
-      { x: 265, z: z3 },
+      { x: edgeSpan, z: z3 },
     ];
     mouths = [
       { edge: 'W', from: hwyPoints[0], to: hwyPoints[1] },
@@ -157,15 +163,15 @@ export function generateArteries(
     focalPoints.push({ x: x1, z: z1 }, { x: x2, z: z2 });
   } else {
     // T_JUNCTION: Straight/gently-angled W->E highway + wide N/S T-stem into central hub
-    const z0 = round2(randRange(rng, -46, 46));
-    const z3 = round2(randRange(rng, -46, 46));
-    const hubX = round2(randRange(rng, -42, 42));
-    const tHub = (hubX + 260) / 520;
+    const z0 = round2(randRange(rng, -70, 70));
+    const z3 = round2(randRange(rng, -70, 70));
+    const hubX = round2(randRange(rng, -64, 64));
+    const tHub = (hubX + (HALF_SIZE - 10)) / ((HALF_SIZE - 10) * 2);
     const hubZ = round2(z0 + (z3 - z0) * tHub);
 
-    const p0: Vec2 = { x: -265, z: z0 };
+    const p0: Vec2 = { x: -edgeSpan, z: z0 };
     const p1: Vec2 = { x: hubX, z: hubZ };
-    const p2: Vec2 = { x: 265, z: z3 };
+    const p2: Vec2 = { x: edgeSpan, z: z3 };
 
     hwyPoints = [p0, p1, p2];
     x1 = hubX;
@@ -179,8 +185,8 @@ export function generateArteries(
 
     const stemSide: 'N' | 'S' = hasBulkhead ? 'S' : rng() < 0.5 ? 'S' : 'N';
     const stemEnd: Vec2 = {
-      x: round2(clamp(hubX + randRange(rng, -44, 44), -115, 115)),
-      z: stemSide === 'S' ? 265 : -265,
+      x: round2(clamp(hubX + randRange(rng, -65, 65), -170, 170)),
+      z: stemSide === 'S' ? edgeSpan : -edgeSpan,
     };
     const stemWidth = round2(randRange(rng, 22, 26));
     tStem = { hub: p1, end: stemEnd, side: stemSide, width: stemWidth };
@@ -215,16 +221,16 @@ export function generateArteries(
     const railChance = skeletonStyle === 'T_JUNCTION' ? 0.62 : 0.75;
     const spawnRail = hasRailOverride !== undefined ? hasRailOverride : rng() < railChance;
     if (spawnRail) {
-      const railWidth = round2(randRange(rng, 26, 32));
-      const northZ = hasBulkhead ? -258 : -266;
-      const southZ = 266;
+      const railWidth = round2(randRange(rng, 25, 30));
+      const northZ = hasBulkhead ? -(HALF_SIZE - 12) : -railSpan;
+      const southZ = railSpan;
       const wantCross =
         railCrossesHighwayOverride !== undefined ? railCrossesHighwayOverride : rng() < 0.6;
       let railA: Vec2 | null = null;
       let railB: Vec2 | null = null;
 
       if (!wantCross) {
-        // Non-crossing parallel railway separated >= 115-150m from the highway
+        // Non-crossing parallel railway separated >= 145-245m from the highway
         if (skeletonStyle === 'DIAGONAL_SLASH') {
           const hStart = hwyPoints[0];
           const hEnd = hwyPoints[hwyPoints.length - 1];
@@ -236,12 +242,12 @@ export function generateArteries(
           const nx = -uz;
           const nz = ux;
           const sideSign = rng() < 0.5 ? 1 : -1;
-          const offset = randRange(rng, 145, 168);
+          const offset = randRange(rng, 200, 245);
           const shiftedOrigin: Vec2 = {
             x: nx * sideSign * offset,
             z: nz * sideSign * offset,
           };
-          const clipped = clipRayToBox(shiftedOrigin, ux, uz, -266, 266, northZ, southZ);
+          const clipped = clipRayToBox(shiftedOrigin, ux, uz, -railSpan, railSpan, northZ, southZ);
           if (clipped) {
             [railA, railB] = clipped;
           }
@@ -250,8 +256,8 @@ export function generateArteries(
           const hwyZs = hwyPoints.map((p) => p.z);
           const minHwyZ = Math.min(...hwyZs);
           const maxHwyZ = Math.max(...hwyZs);
-          const northLimit = hasBulkhead ? -190 : -200;
-          const southLimit = 200;
+          const northLimit = hasBulkhead ? -(HALF_SIZE - 90) : -(HALF_SIZE - 76);
+          const southLimit = HALF_SIZE - 76;
           const northAvail = minHwyZ - northLimit;
           const southAvail = southLimit - maxHwyZ;
 
@@ -259,30 +265,30 @@ export function generateArteries(
           let placeNorth: boolean;
           if (skeletonStyle === 'T_JUNCTION' && tStem) {
             placeNorth = tStem.side === 'S';
-          } else if (northAvail >= 120 && southAvail >= 120) {
+          } else if (northAvail >= 160 && southAvail >= 160) {
             placeNorth = rng() < 0.5;
           } else {
             placeNorth = northAvail > southAvail;
           }
 
-          if (placeNorth && minHwyZ - northLimit >= 110) {
-            const rz = clamp(minHwyZ - randRange(rng, 122, 148), northLimit, -135);
-            const zL = round2(clamp(rz + randRange(rng, -14, 14), northLimit, minHwyZ - 110));
-            const zR = round2(clamp(rz + randRange(rng, -14, 14), northLimit, minHwyZ - 110));
-            railA = { x: -266, z: zL };
-            railB = { x: 266, z: zR };
-          } else if (!placeNorth && southLimit - maxHwyZ >= 110) {
-            const rz = clamp(maxHwyZ + randRange(rng, 122, 148), 135, southLimit);
-            const zL = round2(clamp(rz + randRange(rng, -14, 14), maxHwyZ + 110, southLimit));
-            const zR = round2(clamp(rz + randRange(rng, -14, 14), maxHwyZ + 110, southLimit));
-            railA = { x: -266, z: zL };
-            railB = { x: 266, z: zR };
+          if (placeNorth && minHwyZ - northLimit >= 140) {
+            const rz = clamp(minHwyZ - randRange(rng, 165, 210), northLimit, -175);
+            const zL = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
+            const zR = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
+            railA = { x: -railSpan, z: zL };
+            railB = { x: railSpan, z: zR };
+          } else if (!placeNorth && southLimit - maxHwyZ >= 140) {
+            const rz = clamp(maxHwyZ + randRange(rng, 165, 210), 175, southLimit);
+            const zL = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
+            const zR = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
+            railA = { x: -railSpan, z: zL };
+            railB = { x: railSpan, z: zR };
           }
         }
       }
 
       if (!railA || !railB) {
-        // Crossing N->S (or counter-diagonal) railway — keep crossing >= 60m clear of boulevards (x1, x2) and T-hub
+        // Crossing N->S (or counter-diagonal) railway — keep crossing >= 80m clear of boulevards (x1, x2) and T-hub
         railCrossesHighway = true;
         const avoidXs: number[] =
           skeletonStyle === 'T_JUNCTION' && tStem ? [tStem.hub.x] : [x1, x2];
@@ -303,20 +309,20 @@ export function generateArteries(
           let candB: Vec2;
           if (skeletonStyle === 'DIAGONAL_SLASH') {
             const hwyGoingSE = hwyPoints[0].z < hwyPoints[hwyPoints.length - 1].z;
-            const xTop = round2(hwyGoingSE ? randRange(rng, 70, 175) : randRange(rng, -175, -70));
-            const xBot = round2(hwyGoingSE ? randRange(rng, -175, -70) : randRange(rng, 70, 175));
+            const xTop = round2(hwyGoingSE ? randRange(rng, 100, 260) : randRange(rng, -260, -100));
+            const xBot = round2(hwyGoingSE ? randRange(rng, -260, -100) : randRange(rng, 100, 260));
             candA = { x: xTop, z: northZ };
             candB = { x: xBot, z: southZ };
           } else if (skeletonStyle === 'T_JUNCTION' && tStem) {
             const sideSign = tStem.hub.x >= 0 ? -1 : 1;
-            const xTop = round2(clamp(sideSign * randRange(rng, 95, 175), -175, 175));
-            const xBot = round2(clamp(sideSign * randRange(rng, 85, 165), -175, 175));
+            const xTop = round2(clamp(sideSign * randRange(rng, 135, 255), -260, 260));
+            const xBot = round2(clamp(sideSign * randRange(rng, 120, 245), -260, 260));
             candA = { x: xTop, z: northZ };
             candB = { x: xBot, z: southZ };
           } else {
             const railDir = rng() < 0.5 ? 1 : -1;
-            const xTop = round2(randRange(rng, -140, 140));
-            const xBot = round2(clamp(xTop + railDir * randRange(rng, 70, 150), -175, 175));
+            const xTop = round2(randRange(rng, -210, 210));
+            const xBot = round2(clamp(xTop + railDir * randRange(rng, 100, 220), -260, 260));
             candA = { x: xTop, z: northZ };
             candB = { x: xBot, z: southZ };
           }
@@ -332,7 +338,7 @@ export function generateArteries(
             bestClearance = clearance;
             bestPair = [candA, candB];
           }
-          if (minSep >= 62 && endSep >= 36) break;
+          if (minSep >= 82 && endSep >= 48) break;
         }
 
         if (bestPair) {

@@ -34,31 +34,31 @@ import {
 } from './primitives.js';
 
 const NEIGHBORHOOD_GRID: Record<NeighborhoodKind, Omit<CityGridConfig, 'gridAngle'>> = {
-  // Downtown high-rise core: crisp mid-sized rectangular skyscraper blocks + 5.8m shadowed streets
+  // Central / Wan Chai commercial core: broad Hong Kong podium-skyscraper lots + 6.0m canyon streets
   CANYON_CORE: {
-    blockPitchMin: 44,
-    blockPitchMax: 58,
-    streetGap: 5.8,
-    minArea: 850,
-    minInradius: 8.5,
+    blockPitchMin: 74,
+    blockPitchMax: 98,
+    streetGap: 6.0,
+    minArea: 2100,
+    minInradius: 15.0,
     tJunctionOffsetChance: 0.0,
   },
-  // Dense low-rise sprawl: smaller rectangular micro-blocks + 4.8m alleys with occasional 90-deg T-offsets
+  // Mong Kok / Quarry Bay composite tenements & housing estates: 58-78m urban blocks + 5.0m hawker lanes
   SPRAWL_MAZE: {
-    blockPitchMin: 28,
-    blockPitchMax: 38,
-    streetGap: 4.8,
-    minArea: 560,
-    minInradius: 7.6,
+    blockPitchMin: 58,
+    blockPitchMax: 78,
+    streetGap: 5.0,
+    minArea: 1550,
+    minInradius: 12.8,
     tJunctionOffsetChance: 0.35,
   },
-  // Industrial logistics fringe: larger blocks + 8.0m collector truck lanes
+  // Kwun Tong / Kwai Chung industrial district: massive flatted-factory lots + 7.6m lorry streets
   CARGO_FRINGE: {
-    blockPitchMin: 52,
-    blockPitchMax: 68,
-    streetGap: 8.0,
-    minArea: 1050,
-    minInradius: 10.0,
+    blockPitchMin: 78,
+    blockPitchMax: 106,
+    streetGap: 7.6,
+    minArea: 2400,
+    minInradius: 16.0,
     tJunctionOffsetChance: 0.0,
   },
 };
@@ -71,9 +71,9 @@ function assignSectorNeighborhoods(
   const result = new Map<number, NeighborhoodKind>();
   if (streetParents.length === 0) return result;
 
-  const coreX = randRange(rng, -110, 110);
-  const coreZ = randRange(rng, -110, 75);
-  const coreRadius = randRange(rng, 145, 175);
+  const coreX = randRange(rng, -150, 150);
+  const coreZ = randRange(rng, -150, 100);
+  const coreRadius = randRange(rng, 215, 260);
   const rail = arteries.find((a) => a.kind === 'FREIGHT_RAIL') ?? null;
 
   const distToRail = (p: Vec2): number => {
@@ -102,7 +102,7 @@ function assignSectorNeighborhoods(
     if (distCore <= coreRadius) {
       result.set(parent.idx, 'CANYON_CORE');
       canyonCount++;
-    } else if (distToRail(parent.centroid) < 95) {
+    } else if (distToRail(parent.centroid) < 135) {
       result.set(parent.idx, 'CARGO_FRINGE');
       cargoCount++;
     } else {
@@ -196,7 +196,7 @@ export function finalizeCityBlocks(
       return inset.length >= 3 ? inset : d.poly;
     });
     const mergeableParents = superDrafts.filter(
-      (d) => d.role === 'STREET_PARENT' && d.area >= 5500 && d.inradius >= 20
+      (d) => d.role === 'STREET_PARENT' && d.area >= 9000 && d.inradius >= 26
     );
     const parentPolys = mergeableParents.map((d) => {
       const inset = insetConvexPolygon(d.poly, 2.0);
@@ -227,7 +227,7 @@ export function finalizeCityBlocks(
       const merge = tryAnnexAdjacentStreetBlock(compPolys[i], candidates, allOthers, arteries, boulevards);
       if (merge) {
         const area = polygonArea(merge.mergedPoly);
-        if (area >= 22000 && (!bestMerge || area > bestMerge.area)) {
+        if (area >= 35000 && (!bestMerge || area > bestMerge.area)) {
           bestMerge = {
             compIdx: i,
             mergedPoly: merge.mergedPoly,
@@ -248,7 +248,7 @@ export function finalizeCityBlocks(
       const merge = tryAnnexAdjacentStreetBlock(compPolys[idx], parentPolys, allOthers, arteries, boulevards);
       if (merge) {
         const area = polygonArea(merge.mergedPoly);
-        if (area >= 22000 && (!bestMerge || area > bestMerge.area)) {
+        if (area >= 35000 && (!bestMerge || area > bestMerge.area)) {
           bestMerge = {
             compIdx: idx,
             mergedPoly: merge.mergedPoly,
@@ -335,8 +335,8 @@ export function finalizeCityBlocks(
       rawLocalRoads.push({ kind: roadKind, a: cut.a, b: cut.b, width: cut.width });
     }
 
-    const minFinalArea = neighborhood === 'SPRAWL_MAZE' ? 540 : 650;
-    const minFinalInradius = neighborhood === 'SPRAWL_MAZE' ? 7.8 : 8.2;
+    const minFinalArea = neighborhood === 'SPRAWL_MAZE' ? 1400 : 1850;
+    const minFinalInradius = neighborhood === 'SPRAWL_MAZE' ? 12.0 : 13.5;
     for (const poly of finePolys) {
       const inset = insetConvexPolygon(poly, 0.55);
       if (
@@ -374,15 +374,15 @@ export function finalizeCityBlocks(
       compoundTier = 'SUPER_MEGA';
     } else if (corpTheme === 'AEGIS' && !isRareAegis) {
       compoundTier = 'STANDARD';
-      // Trim oversized Aegis parcels down to local-facility scale (~4000-6800 m2), returning remainder to streets
-      if (comp.area > 7400 && isConvexPolygon(comp.poly)) {
+      // Trim only extreme oversized Aegis parcels (>26,500 m2) down to ~14,000-22,000 m2 facility scale
+      if (comp.area > 26500 && isConvexPolygon(comp.poly)) {
         const aabb = getPolygonAABB(comp.poly);
         const splitX = aabb.maxX - aabb.minX >= aabb.maxZ - aabb.minZ;
         const nx = splitX ? 1 : 0;
         const nz = splitX ? 0 : 1;
-        const [halfA, halfB] = splitConvexPolygon(comp.poly, comp.centroid, nx, nz, 7.0);
-        const aOk = halfA.length >= 3 && polygonArea(halfA) >= 2800 && polygonInradius(halfA) >= 16;
-        const bOk = halfB.length >= 3 && polygonArea(halfB) >= 1200 && polygonInradius(halfB) >= 10;
+        const [halfA, halfB] = splitConvexPolygon(comp.poly, comp.centroid, nx, nz, 7.5);
+        const aOk = halfA.length >= 3 && polygonArea(halfA) >= 13500 && polygonInradius(halfA) >= 26;
+        const bOk = halfB.length >= 3 && polygonArea(halfB) >= 3200 && polygonInradius(halfB) >= 15;
         if (aOk && bOk) {
           const insetA = insetConvexPolygon(halfA, 1.6);
           const insetB = insetConvexPolygon(halfB, 0.6);

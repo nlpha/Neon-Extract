@@ -9,16 +9,24 @@ import {
   type MapDefinition,
   type SkeletonStyle,
 } from '@neon-extract/shared';
+import {
+  analyzeMapScale,
+  findNearestComplex,
+  ScaleRulerOverlay,
+  type FusedBuildingComplex,
+  type MapScaleAnalysis,
+} from './ScaleInspector.js';
+
 import type { CameraController } from '../engine/CameraController.js';
 
-const FREE_CAM_BASE_SPEED = 55; // m/s normal fly speed
-const FREE_CAM_BOOST_SPEED = 180; // m/s Shift-boost speed (~3s across a 540m map)
+const FREE_CAM_BASE_SPEED = 65; // m/s normal fly speed
+const FREE_CAM_BOOST_SPEED = 240; // m/s Shift-boost speed (~3.3s across an 800m map)
 const FREE_CAM_YAW_SPEED = 2.1; // rad/s Q/E rotation
-const FREE_CAM_DEFAULT_HEIGHT = 48;
+const FREE_CAM_DEFAULT_HEIGHT = 56;
 const FREE_CAM_MIN_HEIGHT = 14;
-const FREE_CAM_MAX_HEIGHT = 220;
-const FREE_CAM_BOUNDS_MARGIN = 80;
-const FREE_CAM_FAR_PLANE = 640;
+const FREE_CAM_MAX_HEIGHT = 360;
+const FREE_CAM_BOUNDS_MARGIN = 90;
+const FREE_CAM_FAR_PLANE = 1180;
 const HUD_UPDATE_INTERVAL_MS = 80;
 const MINIMAP_RES = 640;
 const LAST_VIEW_STORAGE_KEY = 'ne:dev:lastView';
@@ -38,6 +46,15 @@ export interface DevRegenerateOptions {
   hasBulkhead?: boolean;
   hasRail?: boolean;
   railCrossesHighway?: boolean;
+  forceLocal?: boolean;
+}
+
+export interface DevToolsCallbacks {
+  onToggleLocalWalk?: () => Promise<void> | void;
+  onTeleportPlayer?: (wx: number, wz: number) => Promise<void> | void;
+  onToggleFullBright?: () => boolean;
+  isLocalWalkActive?: () => boolean;
+  isFullBrightActive?: () => boolean;
 }
 
 type MapWithOptionalSeed = MapDefinition & {
@@ -91,6 +108,11 @@ export class DevTools {
 
   private mapDef: MapDefinition;
   private mapSeed: string | null;
+  private isLocalSandboxMap = false;
+  private scaleAnalysis: MapScaleAnalysis;
+  private nearestComplex: FusedBuildingComplex | null = null;
+  private readonly scaleRuler: ScaleRulerOverlay;
+  private readonly callbacks?: DevToolsCallbacks;
 
   private _freeCamActive = false;
   private _hudVisible = true;
@@ -99,12 +121,18 @@ export class DevTools {
   private anchorX = 0;
   private anchorZ = 0;
   private height = FREE_CAM_DEFAULT_HEIGHT;
-  private savedFogRange: { near: number; far: number } | null = null;
+  private baseFogRange: { near: number; far: number } | null = null;
   private lastHudUpdateMs = 0;
   private prevSignature = '';
 
   private readonly rootEl: HTMLDivElement;
   private readonly panelEl: HTMLDivElement;
+  private readonly syncBannerEl: HTMLDivElement;
+  private readonly syncTextEl: HTMLElement;
+  private readonly syncLocalBtnEl: HTMLButtonElement;
+  private readonly walkBtnEl: HTMLButtonElement;
+  private readonly rulerBtnEl: HTMLButtonElement;
+  private readonly brightBtnEl: HTMLButtonElement;
   private readonly freeCamBtnEl: HTMLButtonElement;
   private readonly minimapBtnEl: HTMLButtonElement;
   private readonly rerollBtnEl: HTMLButtonElement;
@@ -120,6 +148,11 @@ export class DevTools {
   private readonly perfValEl: HTMLElement;
   private readonly layoutValEl: HTMLElement;
   private readonly blockValEl: HTMLElement;
+  private readonly bldgValEl: HTMLElement;
+  private readonly scaleValEl: HTMLElement;
+  private readonly zoom1BtnEl: HTMLButtonElement;
+  private readonly zoom2BtnEl: HTMLButtonElement;
+  private readonly zoom3BtnEl: HTMLButtonElement;
   private readonly hintEl: HTMLElement;
   private readonly minimapWrapEl: HTMLDivElement;
   private readonly minimapExpandBtnEl: HTMLButtonElement;
@@ -141,13 +174,20 @@ export class DevTools {
     scene: THREE.Scene,
     camCtrl: CameraController,
     initialMap: MapDefinition,
-    onRegenerateMap?: (opts: DevRegenerateOptions) => Promise<void>
+    onRegenerateMap?: (opts: DevRegenerateOptions) => Promise<void>,
+    callbacks?: DevToolsCallbacks
   ) {
     this.scene = scene;
     this.camCtrl = camCtrl;
     this.mapDef = initialMap;
     this.mapSeed = extractMapSeed(initialMap);
     this.onRegenerateMap = onRegenerateMap;
+    this.callbacks = callbacks;
+    if (scene.fog instanceof THREE.Fog) {
+      this.baseFogRange = { near: scene.fog.near, far: scene.fog.far };
+    }
+    this.scaleAnalysis = analyzeMapScale(initialMap, false);
+    this.scaleRuler = new ScaleRulerOverlay(container, scene);
 
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'dev-hud-root';
@@ -156,10 +196,17 @@ export class DevTools {
         <div class="dev-hud-header">
           <span class="dev-hud-title">DEV INSPECTOR</span>
           <div class="dev-hud-actions">
+            <button type="button" class="dev-hud-pill accent-green" id="ne-dev-walk-btn" title="Walk your 1.56m character locally on the latest client code (no server restart needed)">WALK</button>
+            <button type="button" class="dev-hud-pill accent-cyan" id="ne-dev-ruler-btn" title="Toggle 3D Meter Grid, 22x15m Old-Building Ref & Live Building Dimensions (F7)">[F7] RULER</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-bright-btn" title="Toggle Full-Bright vs 30m FOV Cone in Walk/Showcase (V)">BRIGHT</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-map-btn" title="Toggle 2D Click-to-Fly Minimap">MAP</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-freecam-btn" title="Toggle Free-Cam (F9)">[F9] CAM</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-hide-btn" title="Hide Debug HUD (F8)">[F8]</button>
           </div>
+        </div>
+        <div class="dev-sync-banner synced" id="ne-dev-sync-banner">
+          <span id="ne-dev-sync-text">● CHECKING MAP...</span>
+          <button type="button" class="dev-hud-pill accent-green" id="ne-dev-sync-local-btn" title="Generate map directly from latest TypeScript code in browser">LOAD LATEST CODE</button>
         </div>
         <div class="dev-hud-grid">
           <span class="dev-hud-lbl">PLAYER</span><span class="dev-hud-val" id="ne-dev-player">--</span>
@@ -167,8 +214,17 @@ export class DevTools {
           <span class="dev-hud-lbl">PERF</span><span class="dev-hud-val" id="ne-dev-perf">-- fps | tick --</span>
           <span class="dev-hud-lbl">LAYOUT</span><span class="dev-hud-val" id="ne-dev-layout">--</span>
           <span class="dev-hud-lbl">BLOCK</span><span class="dev-hud-val" id="ne-dev-block">--</span>
+          <span class="dev-hud-lbl">BLDG</span><span class="dev-hud-val" id="ne-dev-bldg" style="color:#67e8f9">--</span>
+          <span class="dev-hud-lbl">SCALE</span><span class="dev-hud-val" id="ne-dev-scale" style="color:#cbd5e1">--</span>
         </div>
         <div class="dev-hud-controls">
+          <div class="dev-hud-row">
+            <span class="dev-hud-lbl" style="min-width:46px">ZOOM</span>
+            <button type="button" class="dev-hud-pill active" id="ne-dev-zoom-1" title="Standard gameplay camera height (20.5m)">1x (20m)</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-zoom-2" title="Wide street comparison height while walking (37m)">1.8x (37m)</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-zoom-3" title="Full Hong Kong block view while walking character (55m)">2.7x (55m)</button>
+            <button type="button" class="dev-hud-pill accent-green" id="ne-dev-tp-btn" title="Teleport 1.56m player to current camera position (or Shift+Click minimap)">TP HERE</button>
+          </div>
           <div class="dev-hud-row">
             <input type="text" class="dev-hud-input" id="ne-dev-seed-input" placeholder="seed..." title="Enter exact seed and press GO" />
             <button type="button" class="dev-hud-pill" id="ne-dev-go-btn" title="Load entered seed with selected options">GO</button>
@@ -214,11 +270,11 @@ export class DevTools {
             <span><i style="background:#f8fafc"></i>BRIDGE</span>
           </div>
           <div class="dev-hud-row">
-            <button type="button" class="dev-hud-pill" id="ne-dev-alt-220" title="Top-down overview (220m)">220m</button>
-            <button type="button" class="dev-hud-pill" id="ne-dev-alt-90" title="District inspection (90m)">90m</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-alt-220" title="Full 800m city overview (320m)">320m</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-alt-90" title="District inspection (110m)">110m</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-alt-34" title="Street level (34m)">34m</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-center" title="Jump Free-Cam to map center">CENTER</button>
-            <button type="button" class="dev-hud-pill" id="ne-dev-map-expand" title="Toggle large minimap (420px)">2x</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-map-expand" title="Toggle large minimap (480px)">2x</button>
           </div>
           <div class="dev-hud-row">
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-hub" title="Jump to Highway Bend / Hub">HUB</button>
@@ -231,14 +287,20 @@ export class DevTools {
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-trench" title="Cycle jump across SERVICE_TRENCH blocks (SPRAWL_MAZE)">TRENCH</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-yard" title="Cycle jump across INDUSTRIAL_YARD blocks (CARGO_FRINGE)">YARD</button>
           </div>
-          <div class="dev-hud-minimap-note">Click minimap to fly Free-Cam there</div>
+          <div class="dev-hud-minimap-note">Click = Fly Cam &bull; Shift+Click = Teleport Player</div>
         </div>
-        <div class="dev-hud-hint hidden" id="ne-dev-hint">WASD Fly &bull; Shift Boost &bull; Q/E or MMB Yaw &bull; Wheel Alt &bull; Esc Exit</div>
+        <div class="dev-hud-hint hidden" id="ne-dev-hint">WASD Fly &bull; Shift Boost &bull; Q/E or MMB Yaw &bull; Wheel Alt &bull; F7 Ruler &bull; Esc Exit</div>
       </div>
     `;
     container.appendChild(this.rootEl);
 
     this.panelEl = this.rootEl.querySelector('#ne-dev-panel') as HTMLDivElement;
+    this.syncBannerEl = this.rootEl.querySelector('#ne-dev-sync-banner') as HTMLDivElement;
+    this.syncTextEl = this.rootEl.querySelector('#ne-dev-sync-text') as HTMLElement;
+    this.syncLocalBtnEl = this.rootEl.querySelector('#ne-dev-sync-local-btn') as HTMLButtonElement;
+    this.walkBtnEl = this.rootEl.querySelector('#ne-dev-walk-btn') as HTMLButtonElement;
+    this.rulerBtnEl = this.rootEl.querySelector('#ne-dev-ruler-btn') as HTMLButtonElement;
+    this.brightBtnEl = this.rootEl.querySelector('#ne-dev-bright-btn') as HTMLButtonElement;
     this.freeCamBtnEl = this.rootEl.querySelector('#ne-dev-freecam-btn') as HTMLButtonElement;
     this.minimapBtnEl = this.rootEl.querySelector('#ne-dev-map-btn') as HTMLButtonElement;
     this.rerollBtnEl = this.rootEl.querySelector('#ne-dev-reroll-btn') as HTMLButtonElement;
@@ -254,6 +316,11 @@ export class DevTools {
     this.perfValEl = this.rootEl.querySelector('#ne-dev-perf') as HTMLElement;
     this.layoutValEl = this.rootEl.querySelector('#ne-dev-layout') as HTMLElement;
     this.blockValEl = this.rootEl.querySelector('#ne-dev-block') as HTMLElement;
+    this.bldgValEl = this.rootEl.querySelector('#ne-dev-bldg') as HTMLElement;
+    this.scaleValEl = this.rootEl.querySelector('#ne-dev-scale') as HTMLElement;
+    this.zoom1BtnEl = this.rootEl.querySelector('#ne-dev-zoom-1') as HTMLButtonElement;
+    this.zoom2BtnEl = this.rootEl.querySelector('#ne-dev-zoom-2') as HTMLButtonElement;
+    this.zoom3BtnEl = this.rootEl.querySelector('#ne-dev-zoom-3') as HTMLButtonElement;
     this.hintEl = this.rootEl.querySelector('#ne-dev-hint') as HTMLElement;
     this.minimapWrapEl = this.rootEl.querySelector('#ne-dev-minimap-wrap') as HTMLDivElement;
     this.minimapExpandBtnEl = this.rootEl.querySelector('#ne-dev-map-expand') as HTMLButtonElement;
@@ -262,6 +329,18 @@ export class DevTools {
     this.minimapBaseCanvas.width = MINIMAP_RES;
     this.minimapBaseCanvas.height = MINIMAP_RES;
 
+    this.walkBtnEl.addEventListener('click', () => {
+      void Promise.resolve(this.callbacks?.onToggleLocalWalk?.()).then(() => this.syncUiState());
+    });
+    this.rulerBtnEl.addEventListener('click', () => {
+      this.scaleRuler.toggle();
+      this.syncUiState();
+      this.renderMinimapOverlay();
+    });
+    this.brightBtnEl.addEventListener('click', () => {
+      this.callbacks?.onToggleFullBright?.();
+      this.syncUiState();
+    });
     this.freeCamBtnEl.addEventListener('click', () => this.toggleFreeCam());
     this.minimapBtnEl.addEventListener('click', () => {
       this._minimapVisible = !this._minimapVisible;
@@ -274,7 +353,23 @@ export class DevTools {
     });
     this.rootEl.querySelector('#ne-dev-hide-btn')!.addEventListener('click', () => this.toggleHud());
 
-    const triggerRegen = (overrideSeed?: string): void => {
+    const applyWalkZoom = (z: number): void => {
+      this.camCtrl.setDevZoom(z);
+      this.applyActiveFogRange();
+      this.syncUiState();
+    };
+    this.zoom1BtnEl.addEventListener('click', () => applyWalkZoom(1.0));
+    this.zoom2BtnEl.addEventListener('click', () => applyWalkZoom(1.8));
+    this.zoom3BtnEl.addEventListener('click', () => applyWalkZoom(2.7));
+    this.rootEl.querySelector('#ne-dev-tp-btn')!.addEventListener('click', () => {
+      const target = this._freeCamActive
+        ? { x: this.anchorX, z: this.anchorZ }
+        : this.camCtrl.getAnchor();
+      if (this._freeCamActive) this.disableFreeCam();
+      void this.callbacks?.onTeleportPlayer?.(target.x, target.z);
+    });
+
+    const triggerRegen = (overrideSeed?: string, forceLocal = false): void => {
       if (!this.onRegenerateMap) return;
       const seed = (overrideSeed ?? this.seedInputEl.value).trim() || undefined;
       const corpTheme = this.corpSelectEl.value as CorpTheme;
@@ -299,8 +394,11 @@ export class DevTools {
         hasBulkhead,
         hasRail,
         railCrossesHighway,
+        forceLocal,
       });
     };
+
+    this.syncLocalBtnEl.addEventListener('click', () => triggerRegen(undefined, true));
 
     this.rootEl.querySelector('#ne-dev-go-btn')!.addEventListener('click', () => triggerRegen());
     this.seedInputEl.addEventListener('keydown', (e) => {
@@ -364,10 +462,10 @@ export class DevTools {
     };
 
     this.rootEl.querySelector('#ne-dev-alt-220')!.addEventListener('click', () =>
-      jumpCam(this.anchorX, this.anchorZ, 220)
+      jumpCam(this.anchorX, this.anchorZ, 320)
     );
     this.rootEl.querySelector('#ne-dev-alt-90')!.addEventListener('click', () =>
-      jumpCam(this.anchorX, this.anchorZ, 90)
+      jumpCam(this.anchorX, this.anchorZ, 110)
     );
     this.rootEl.querySelector('#ne-dev-alt-34')!.addEventListener('click', () =>
       jumpCam(this.anchorX, this.anchorZ, 34)
@@ -430,6 +528,11 @@ export class DevTools {
       const nz = (e.clientY - rect.top) / rect.height;
       const wx = (nx - 0.5) * this.mapDef.bounds.width;
       const wz = (nz - 0.5) * this.mapDef.bounds.depth;
+      if (e.shiftKey && this.callbacks?.onTeleportPlayer) {
+        if (this._freeCamActive) this.disableFreeCam();
+        void this.callbacks.onTeleportPlayer(wx, wz);
+        return;
+      }
       jumpCam(wx, wz);
     });
 
@@ -577,12 +680,30 @@ export class DevTools {
     return true;
   }
 
-  public setMap(nextMap: MapDefinition): void {
+  public setMap(nextMap: MapDefinition, isLocalSandbox = false): void {
     this.mapDef = nextMap;
     this.mapSeed = extractMapSeed(nextMap);
+    this.isLocalSandboxMap = isLocalSandbox;
+    this.scaleAnalysis = analyzeMapScale(nextMap, isLocalSandbox);
+    this.nearestComplex = null;
+    this.scaleRuler.clearHighlight();
+    this.prevSignature = '';
     this.syncControlsFromMap();
     this.rebuildMinimapBase();
     this.renderMinimapOverlay();
+    this.syncUiState();
+  }
+
+  private applyActiveFogRange(): void {
+    if (!(this.scene.fog instanceof THREE.Fog) || !this.baseFogRange) return;
+    if (this._freeCamActive) {
+      this.scene.fog.near = 260;
+      this.scene.fog.far = 980;
+    } else {
+      const z = this.camCtrl.devZoom;
+      this.scene.fog.near = this.baseFogRange.near * z;
+      this.scene.fog.far = this.baseFogRange.far * Math.max(1, z * 1.15);
+    }
   }
 
   public toggleFreeCam(): boolean {
@@ -601,13 +722,8 @@ export class DevTools {
     this.anchorZ = anchor.z;
     this.height = clamp(this.height, FREE_CAM_MIN_HEIGHT, FREE_CAM_MAX_HEIGHT);
 
-    if (this.scene.fog instanceof THREE.Fog) {
-      this.savedFogRange = { near: this.scene.fog.near, far: this.scene.fog.far };
-      this.scene.fog.near = 140;
-      this.scene.fog.far = 420;
-    }
-
     this._freeCamActive = true;
+    this.applyActiveFogRange();
     this.camCtrl.setFreeCamTransform(this.anchorX, this.anchorZ, this.height, FREE_CAM_FAR_PLANE);
     this.syncUiState();
     this.renderMinimapOverlay();
@@ -617,12 +733,14 @@ export class DevTools {
     if (!this._freeCamActive) return;
     this._freeCamActive = false;
 
-    if (this.savedFogRange && this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.near = this.savedFogRange.near;
-      this.scene.fog.far = this.savedFogRange.far;
-      this.savedFogRange = null;
-    }
+    this.applyActiveFogRange();
     this.camCtrl.resetProjectionFar();
+    this.syncUiState();
+  }
+
+  public resetDevZoom(): void {
+    this.camCtrl.setDevZoom(1.0);
+    this.applyActiveFogRange();
     this.syncUiState();
   }
 
@@ -635,6 +753,13 @@ export class DevTools {
   public handleKeyDown(e: KeyboardEvent): boolean {
     if (isEditableTarget(e.target)) return false;
 
+    if (e.code === 'F7') {
+      e.preventDefault();
+      this.scaleRuler.toggle();
+      this.syncUiState();
+      this.renderMinimapOverlay();
+      return true;
+    }
     if (e.code === 'F9') {
       e.preventDefault();
       this.toggleFreeCam();
@@ -684,28 +809,47 @@ export class DevTools {
   }
 
   public updateHud(nowMs: number, telemetry: DevHudTelemetry): void {
+    const probePos = this._freeCamActive
+      ? { x: this.anchorX, z: this.anchorZ }
+      : telemetry.playerPos ?? telemetry.cameraPos;
+
+    if (this.scaleRuler.isActive) {
+      const hit = findNearestComplex(this.scaleAnalysis.complexes, probePos.x, probePos.z);
+      this.nearestComplex = hit ? hit.complex : null;
+      this.scaleRuler.update(probePos.x, probePos.z, this.nearestComplex, this.camCtrl);
+    }
+
     if (!this._hudVisible) return;
     if (nowMs - this.lastHudUpdateMs < HUD_UPDATE_INTERVAL_MS) return;
     this.lastHudUpdateMs = nowMs;
+
+    const hit = findNearestComplex(this.scaleAnalysis.complexes, probePos.x, probePos.z);
+    this.nearestComplex = hit ? hit.complex : null;
 
     const playerStr = telemetry.playerPos
       ? `${telemetry.playerPos.x.toFixed(1)}, ${telemetry.playerPos.z.toFixed(1)}`
       : '--';
     const camYawDeg = Math.round(((this.camCtrl.yaw * 180) / Math.PI) % 360);
+    const zoomTag = !this._freeCamActive && this.camCtrl.devZoom !== 1 ? ` ${this.camCtrl.devZoom.toFixed(1)}x` : '';
     const camStr = `${telemetry.cameraPos.x.toFixed(1)}, ${telemetry.cameraPos.z.toFixed(1)} (h:${Math.round(
       telemetry.cameraHeight
-    )}m y:${camYawDeg}°)`;
+    )}m y:${camYawDeg}°${zoomTag})`;
     if (this._freeCamActive && nowMs - this.lastSavedViewMs > 600) {
       this.lastSavedViewMs = nowMs;
       this.persistLastView();
     }
-    const tickStr = telemetry.tick !== null ? String(telemetry.tick) : '--';
-    const perfStr = `${Math.round(telemetry.fps)} fps | tick ${tickStr}`;
-    const probePos = this._freeCamActive
-      ? { x: this.anchorX, z: this.anchorZ }
-      : telemetry.playerPos ?? telemetry.cameraPos;
+    const localWalk = this.callbacks?.isLocalWalkActive?.() ?? false;
+    const tickStr = localWalk
+      ? 'LOCAL WALK'
+      : telemetry.tick !== null
+        ? `tick ${telemetry.tick}`
+        : 'lobby';
+    const perfStr = `${Math.round(telemetry.fps)} fps | ${tickStr}`;
     const blockStr = this.describeBlockAt(probePos.x, probePos.z);
-    const sig = `${playerStr}|${camStr}|${perfStr}|${blockStr}`;
+    const bldgStr = hit
+      ? `${hit.complex.parentBlockId} · ${hit.complex.longSide.toFixed(1)}×${hit.complex.shortSide.toFixed(1)}m · H:${hit.complex.maxHeight.toFixed(0)}m (~${Math.max(1, Math.round(hit.complex.maxHeight / 4.2))}F) · ${hit.complex.wings.length}w (${hit.distM.toFixed(1)}m)`
+      : '--';
+    const sig = `${playerStr}|${camStr}|${perfStr}|${blockStr}|${bldgStr}|${localWalk}`;
     if (sig === this.prevSignature) return;
     this.prevSignature = sig;
 
@@ -713,6 +857,8 @@ export class DevTools {
     this.camValEl.textContent = camStr;
     this.perfValEl.textContent = perfStr;
     this.blockValEl.textContent = blockStr;
+    this.bldgValEl.textContent = bldgStr;
+    this.syncUiState();
 
     if (this._minimapVisible) {
       this.renderMinimapOverlay(telemetry.cameraPos.x, telemetry.cameraPos.z, telemetry.playerPos);
@@ -740,6 +886,7 @@ export class DevTools {
   private syncControlsFromMap(): void {
     this.seedInputEl.value = this.mapSeed ?? '';
     const layout = this.mapDef.layout;
+    const sizeTag = `${this.mapDef.bounds.width}×${this.mapDef.bounds.depth}m`;
     if (layout) {
       this.corpSelectEl.value = layout.corpTheme;
       const railTag = layout.arteries.some((a) => a.kind === 'FREIGHT_RAIL') ? 'RAIL' : 'NO-RAIL';
@@ -748,10 +895,31 @@ export class DevTools {
       const hasRareAegisMega =
         layout.corpTheme === 'AEGIS' &&
         layout.cityBlocks.some((b) => b.compoundTier === 'MEGA');
-      const rareTag = hasSuperMega ? ' | ★MEGA-MEGA' : hasRareAegisMega ? ' | ★RARE-MEGA' : '';
-      this.layoutValEl.textContent = `${layout.skeletonStyle} | ${bhTag} | ${railTag}${rareTag}`;
+      const rareTag = hasSuperMega ? ' | ★MEGA+' : hasRareAegisMega ? ' | ★MEGA' : '';
+      this.layoutValEl.textContent = `${sizeTag} | ${layout.skeletonStyle} | ${bhTag} | ${railTag}${rareTag}`;
     } else {
-      this.layoutValEl.textContent = `${this.mapDef.id} (${this.mapDef.bounds.width}x${this.mapDef.bounds.depth}m)`;
+      this.layoutValEl.textContent = `${this.mapDef.id} (${sizeTag})`;
+    }
+
+    const sa = this.scaleAnalysis;
+    this.scaleValEl.textContent =
+      sa.complexes.length > 0
+        ? `${sa.complexes.length} bldgs · Med ${sa.longP50.toFixed(0)}×${sa.shortP50.toFixed(0)}m · P75 ${sa.longP75.toFixed(0)}×${sa.shortP75.toFixed(0)}m · Max ${sa.longMax.toFixed(0)}m (${Math.round(sa.streetBlockCoveragePct)}% lot fill)`
+        : 'No building complexes';
+
+    this.syncBannerEl.classList.remove('synced', 'local', 'stale');
+    if (sa.syncStatus === 'STALE_SERVER') {
+      this.syncBannerEl.classList.add('stale');
+      this.syncTextEl.textContent = `⚠ ${sa.syncDetail}`;
+      this.syncLocalBtnEl.style.display = 'inline-block';
+    } else if (sa.syncStatus === 'LOCAL_SANDBOX') {
+      this.syncBannerEl.classList.add('local');
+      this.syncTextEl.textContent = `● ${sa.syncDetail}`;
+      this.syncLocalBtnEl.style.display = 'none';
+    } else {
+      this.syncBannerEl.classList.add('synced');
+      this.syncTextEl.textContent = `● ${sa.syncDetail}`;
+      this.syncLocalBtnEl.style.display = 'none';
     }
   }
 
@@ -1124,6 +1292,39 @@ export class DevTools {
     const hd = this.mapDef.bounds.depth * 0.5;
     const sx = (x: number): number => ((x + hw) / this.mapDef.bounds.width) * S;
     const sz = (z: number): number => ((z + hd) / this.mapDef.bounds.depth) * S;
+    const scale = S / Math.max(this.mapDef.bounds.width, this.mapDef.bounds.depth);
+
+    // When 3D Ruler is active on an >540m map, draw the old 540x540m map boundary dashed for instant macro-scale comparison
+    if (this.scaleRuler.isActive && this.mapDef.bounds.width > 550) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 5]);
+      const oldHalf = 270;
+      ctx.strokeRect(sx(-oldHalf), sz(-oldHalf), 540 * scale, 540 * scale);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fdba74';
+      ctx.font = 'bold 11px Consolas, monospace';
+      ctx.fillText('OLD 540×540m', sx(-oldHalf) + 6, sz(-oldHalf) + 14);
+      ctx.restore();
+    }
+
+    // Highlight currently inspected building complex in bright neon cyan
+    if (this.nearestComplex && this.scaleRuler.isActive) {
+      const nc = this.nearestComplex;
+      ctx.save();
+      ctx.translate(sx(nc.cx), sz(nc.cz));
+      ctx.rotate(-nc.rotationY);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(
+        -nc.spanW * 0.5 * scale - 1.5,
+        -nc.spanD * 0.5 * scale - 1.5,
+        nc.spanW * scale + 3,
+        nc.spanD * scale + 3
+      );
+      ctx.restore();
+    }
 
     if (playerPos) {
       ctx.beginPath();
@@ -1159,12 +1360,23 @@ export class DevTools {
   }
 
   private syncUiState(): void {
+    const localWalk = this.callbacks?.isLocalWalkActive?.() ?? false;
+    const fullBright = this.callbacks?.isFullBrightActive?.() ?? false;
+    const z = this.camCtrl.devZoom;
+
     this.panelEl.classList.toggle('hidden', !this._hudVisible);
+    this.walkBtnEl.classList.toggle('active', localWalk);
+    this.walkBtnEl.textContent = localWalk ? 'EXIT WALK' : 'WALK';
+    this.rulerBtnEl.classList.toggle('active', this.scaleRuler.isActive);
+    this.brightBtnEl.classList.toggle('active', fullBright);
     this.freeCamBtnEl.classList.toggle('active', this._freeCamActive);
     this.minimapBtnEl.classList.toggle('active', this._minimapVisible);
     this.minimapWrapEl.classList.toggle('hidden', !this._minimapVisible);
     this.minimapCanvas.classList.toggle('expanded', this._minimapExpanded);
     this.minimapExpandBtnEl.classList.toggle('active', this._minimapExpanded);
+    this.zoom1BtnEl.classList.toggle('active', Math.abs(z - 1.0) < 0.1);
+    this.zoom2BtnEl.classList.toggle('active', Math.abs(z - 1.8) < 0.15);
+    this.zoom3BtnEl.classList.toggle('active', Math.abs(z - 2.7) < 0.2);
     this.hintEl.classList.toggle('hidden', !this._freeCamActive);
   }
 }

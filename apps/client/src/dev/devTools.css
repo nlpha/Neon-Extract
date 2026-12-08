@@ -200,3 +200,102 @@
   font-size: 10.5px;
   text-align: center;
 }
+
+.dev-sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dev-sync-banner.synced {
+  background: rgba(22, 163, 74, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #86efac;
+}
+
+.dev-sync-banner.local {
+  background: rgba(14, 165, 233, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+
+.dev-sync-banner.stale {
+  background: rgba(234, 88, 12, 0.24);
+  border: 1px solid #fb923c;
+  color: #fed7aa;
+}
+
+.dev-hud-pill.accent-cyan.active {
+  background: rgba(34, 211, 238, 0.22);
+  border-color: #22d3ee;
+  color: #67e8f9;
+}
+
+.dev-hud-pill.accent-green {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #86efac;
+}
+
+.dev-hud-pill.accent-green.active {
+  background: rgba(34, 197, 94, 0.24);
+  border-color: #4ade80;
+  color: #bbf7d0;
+}
+
+/* Floating 3D World-Space Scale & Building Dimension Labels */
+.dev-scale-labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 46;
+  font-family: 'Consolas', 'Courier New', monospace;
+}
+
+.dev-scale-labels.hidden {
+  display: none;
+}
+
+.dev-scale-tag {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
+}
+
+.dev-scale-tag.primary {
+  background: rgba(6, 18, 32, 0.92);
+  border: 1.5px solid #22d3ee;
+  color: #e0f2fe;
+}
+
+.dev-scale-tag.edge {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid #38bdf8;
+  color: #7dd3fc;
+  font-size: 11px;
+}
+
+.dev-scale-tag.ref {
+  background: rgba(43, 19, 8, 0.9);
+  border: 1px solid #fb923c;
+  color: #fed7aa;
+  font-size: 10.5px;
+}
+
+.dev-scale-tag.grid {
+  background: rgba(10, 15, 24, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+  font-size: 10px;
+}

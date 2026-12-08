@@ -17,6 +17,7 @@ import type {
 } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
 import {
+  HALF_SIZE,
   clamp,
   intersectSegments,
   polygonInradius,
@@ -69,11 +70,11 @@ export function selectCompounds(
         ? 4
         : 3;
   const compoundPool = [...superDrafts]
-    .filter((d) => d.area >= 4800 && d.inradius >= 24)
+    .filter((d) => d.area >= 8500 && d.inradius >= 28)
     .sort((a, b) => {
       const bhBiasA = hasBulkhead ? a.bulkheadProximity * 0.2 : 0;
       const bhBiasB = hasBulkhead ? b.bulkheadProximity * 0.2 : 0;
-      return bhBiasB + (b.area / 16000) * 0.8 - (bhBiasA + (a.area / 16000) * 0.8);
+      return bhBiasB + (b.area / 28000) * 0.8 - (bhBiasA + (a.area / 28000) * 0.8);
     });
 
   const selectedCompounds: SuperDraft[] = [];
@@ -89,7 +90,7 @@ export function selectCompounds(
           d.quadrant === q &&
           d.role !== 'COMPOUND' &&
           !selectedCompounds.some(
-            (s) => Math.hypot(s.centroid.x - d.centroid.x, s.centroid.z - d.centroid.z) < 110
+            (s) => Math.hypot(s.centroid.x - d.centroid.x, s.centroid.z - d.centroid.z) < 155
           )
       );
       if (cand) {
@@ -103,7 +104,7 @@ export function selectCompounds(
       if (cand.role === 'COMPOUND' || usedSectors.has(cand.sectorId)) continue;
       if (
         !selectedCompounds.some(
-          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 95
+          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 135
         )
       ) {
         cand.role = 'COMPOUND';
@@ -117,7 +118,7 @@ export function selectCompounds(
       if (cand.role === 'COMPOUND') continue;
       if (
         !selectedCompounds.some(
-          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 85
+          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 115
         )
       ) {
         cand.role = 'COMPOUND';
@@ -131,13 +132,13 @@ export function selectCompounds(
   // (spread left-to-right across distinct sectors so players must cross the highway from bottom spawns)
   const farSidePool = compoundPool.filter((d) => d.acrossHighway);
 
-  // Pass 1: Spread across distinct far-side sectors (min 105m apart)
+  // Pass 1: Spread across distinct far-side sectors (min 145m apart)
   for (const cand of farSidePool) {
     if (selectedCompounds.length >= targetCompounds) break;
     if (usedSectors.has(cand.sectorId)) continue;
     if (
       !selectedCompounds.some(
-        (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 105
+        (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 145
       )
     ) {
       cand.role = 'COMPOUND';
@@ -152,7 +153,7 @@ export function selectCompounds(
     if (cand.role === 'COMPOUND') continue;
     if (
       !selectedCompounds.some(
-        (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 80
+        (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 105
       )
     ) {
       cand.role = 'COMPOUND';
@@ -170,7 +171,7 @@ export function selectCompounds(
       if (selectedCompounds.length >= minGlobal) break;
       if (
         !selectedCompounds.some(
-          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 85
+          (s) => Math.hypot(s.centroid.x - cand.centroid.x, s.centroid.z - cand.centroid.z) < 110
         )
       ) {
         cand.role = 'COMPOUND';
@@ -403,7 +404,7 @@ export function buildCompoundPerimeter(
 
     let score = len;
     let facesRail = false;
-    if (probeZ < -238 || probeZ > 240 || Math.abs(probeX) > 248) {
+    if (probeZ < -(HALF_SIZE - 32) || probeZ > HALF_SIZE - 30 || Math.abs(probeX) > HALF_SIZE - 22) {
       score -= 120;
     }
     for (const art of arteries) {

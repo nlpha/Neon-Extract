@@ -2,7 +2,7 @@ import type { Vec2 } from './mathTypes.js';
 
 export type CoverType = 'FULL_WALL' | 'MID_COVER' | 'LOW_COVER' | 'LOW_OBSTACLE' | 'DECOR_ONLY';
 
-export const OUTER_LAYER_MAP_SIZE_M = 540;
+export const OUTER_LAYER_MAP_SIZE_M = 800;
 
 export type CorpTheme = 'KUROGANE' | 'VANGUARD' | 'AEGIS';
 export const CORP_THEMES: readonly CorpTheme[] = ['KUROGANE', 'VANGUARD', 'AEGIS'];

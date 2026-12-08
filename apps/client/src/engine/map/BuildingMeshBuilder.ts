@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getBlockAABB,
+  getBlockOBB,
+  obbsStrictOverlap,
   type AABB2D,
   type MapColliderBlock,
   type MapDefinition,
@@ -295,23 +297,149 @@ export function composeBuildingParts(
       pushBox(POOL_ACCENT_CRIMSON, 0, h * 0.82, 0, w - 0.1, 0.28, d + 0.08, false, false);
     }
   } else if (!isShowcase || arch === 'demo_building' || arch === 'demo_hq') {
-    // Pure Phase 4B gray-box demo building massing (art pass deferred to Phase 5)
+    // Phase 4B gray-box building massing with human-scale architectural datum (y = 0..12m+)
+    // Strictly bounded within [w x d] so physics OBB colliders and 0.12m wing seams never clip or z-fight.
     const isHq = arch === 'demo_hq';
     const bodyPool = isHq ? POOL_DARK_STEEL : POOL_CONCRETE;
-    const capH = 0.35;
-    const bodyH = Math.max(0.5, h - capH);
-    pushBox(bodyPool, 0, bodyH * 0.5, 0, w, bodyH, d, !isHq);
-    pushBox(
-      POOL_ROOF,
-      0,
-      bodyH + capH * 0.5,
-      0,
-      Math.max(0.4, w - 0.25),
-      capH,
-      Math.max(0.4, d - 0.25),
-      false,
-      false
-    );
+    const framePool = isHq ? POOL_ALLOY : POOL_DARK_STEEL;
+    const doorPool = isHq ? POOL_RUST_ALLOY : POOL_DARK_STEEL;
+    const minSide = Math.min(w, d);
+
+    if (h >= 12.0 && minSide >= 5.5) {
+      // Multi-story skyscraper / megablock:
+      // 1. Ground-floor lobby/concourse plinth (0..4.6m) + structural cornice belt (4.6..4.88m)
+      const plinthH = 4.6;
+      const corniceH = 0.28;
+      const plinthTop = plinthH + corniceH;
+      const capH = 0.44;
+      const shaftH = Math.max(1.0, h - plinthTop - capH);
+      const shaftMidY = plinthTop + shaftH * 0.5;
+
+      pushBox(bodyPool, 0, plinthH * 0.5, 0, w - 0.1, plinthH, d - 0.1, !isHq);
+      pushBox(POOL_ALLOY, 0, plinthH + corniceH * 0.5, 0, w - 0.02, corniceH, d - 0.02);
+
+      // 2. Recessed upper shaft (0.26m setback per face creates 3D structural shadow bays)
+      pushBox(bodyPool, 0, shaftMidY, 0, w - 0.52, shaftH, d - 0.52, !isHq);
+
+      // 3. Full-height corner mega-piers flush with [w x d]
+      const pierS = minSide >= 16.0 ? 0.82 : 0.58;
+      addCornerBeams(w, d, h - capH, pierS, framePool);
+
+      // 4. Intermediate vertical structural pilasters every ~11.5m along X and Z facades
+      const pilSpacing = 11.5;
+      const xBays = Math.max(1, Math.round(w / pilSpacing));
+      if (xBays >= 2) {
+        for (let i = 1; i < xBays; i++) {
+          const px = -w * 0.5 + (w * i) / xBays;
+          pushBox(framePool, px, shaftMidY, 0, 0.52, shaftH, d - 0.04);
+        }
+      }
+      const zBays = Math.max(1, Math.round(d / pilSpacing));
+      if (zBays >= 2) {
+        for (let i = 1; i < zBays; i++) {
+          const pz = -d * 0.5 + (d * i) / zBays;
+          pushBox(framePool, 0, shaftMidY, pz, w - 0.04, shaftH - 0.02, 0.52);
+        }
+      }
+
+      // 5. Horizontal 4.2m floor-spandrel bands (projects 0.17m from shaft, recessed 0.07m inside pilasters)
+      const storyPitch = 4.2;
+      const maxSpandrelY = Math.min(h - 2.0, 35.0);
+      for (let sy = plinthTop + storyPitch; sy <= maxSpandrelY; sy += storyPitch) {
+        pushBox(POOL_ALLOY, 0, sy, 0, w - 0.18, 0.22, d - 0.18, false, false);
+      }
+
+      // 6. Street-level human/cargo armored blast-door portals (2.6m wide x 3.15m tall vs 1.56m player)
+      const doorW = 2.6;
+      const doorH = 3.15;
+      const lintelH = 0.28;
+      if (w >= 12.0) {
+        const portalStep = Math.max(1, Math.floor(xBays / 2));
+        for (let bi = 0; bi < xBays; bi += portalStep) {
+          const bx = -w * 0.5 + ((bi + 0.5) * w) / xBays;
+          if (Math.abs(bx) + doorW * 0.5 + 0.5 > w * 0.5 - pierS) continue;
+          for (const sz of [-1, 1]) {
+            pushBox(doorPool, bx, doorH * 0.5, sz * (d * 0.5 - 0.04), doorW, doorH, 0.06, false, false);
+            pushBox(
+              POOL_ALLOY,
+              bx,
+              doorH + lintelH * 0.5,
+              sz * (d * 0.5 - 0.025),
+              doorW + 0.56,
+              lintelH,
+              0.09,
+              false,
+              false
+            );
+          }
+        }
+      }
+      if (d >= 14.0) {
+        const portalStep = Math.max(1, Math.floor(zBays / 2));
+        for (let bi = 0; bi < zBays; bi += portalStep) {
+          const bz = -d * 0.5 + ((bi + 0.5) * d) / zBays;
+          if (Math.abs(bz) + doorW * 0.5 + 0.5 > d * 0.5 - pierS) continue;
+          for (const sx of [-1, 1]) {
+            pushBox(doorPool, sx * (w * 0.5 - 0.04), doorH * 0.5, bz, 0.06, doorH, doorW, false, false);
+            pushBox(
+              POOL_ALLOY,
+              sx * (w * 0.5 - 0.025),
+              doorH + lintelH * 0.5,
+              bz,
+              0.09,
+              lintelH,
+              doorW + 0.56,
+              false,
+              false
+            );
+          }
+        }
+      }
+
+      // 7. Roof cap
+      pushBox(
+        POOL_ROOF,
+        0,
+        h - capH * 0.5,
+        0,
+        Math.max(0.4, w - 0.24),
+        capH,
+        Math.max(0.4, d - 0.24),
+        false,
+        false
+      );
+    } else if (minSide >= 4.8) {
+      // Intentional 1-story auxiliary outbuilding / dispatch gatehouse (4.5-6.0m, visible recessed roof)
+      const bodyH = Math.max(0.8, h - 0.44);
+      pushBox(bodyPool, 0, bodyH * 0.5, 0, w - 0.12, bodyH, d - 0.12, !isHq);
+      addCornerBeams(w, d, bodyH, 0.36, framePool);
+      addParapetAndRoof(w, d, h, 0.44, 0.3, bodyPool, !isHq);
+      if (Math.max(w, d) >= 8.0 && h >= 4.2) {
+        const alongX = w >= d;
+        const doorH = Math.min(2.85, bodyH - 0.5);
+        if (alongX) {
+          pushBox(doorPool, 0, doorH * 0.5, d * 0.5 - 0.04, 2.4, doorH, 0.06, false, false);
+        } else {
+          pushBox(doorPool, w * 0.5 - 0.04, doorH * 0.5, 0, 0.06, doorH, 2.4, false, false);
+        }
+      }
+    } else {
+      // Compact gantry support pier (e.g. 2.4m x 2.4m)
+      const capH = 0.32;
+      const bodyH = Math.max(0.5, h - capH);
+      pushBox(bodyPool, 0, bodyH * 0.5, 0, w, bodyH, d, !isHq);
+      pushBox(
+        POOL_ROOF,
+        0,
+        bodyH + capH * 0.5,
+        0,
+        Math.max(0.4, w - 0.2),
+        capH,
+        Math.max(0.4, d - 0.2),
+        false,
+        false
+      );
+    }
   } else if (arch === 'brutalist_tower_b') {
     const tier1H = h * 0.44;
     const tier2H = h * 0.34;
@@ -1061,8 +1189,55 @@ export function buildFullWallBuildings(
   const shadowCustomGeos: THREE.BufferGeometry[] = [];
   const isShowcase = map.id === 'showcase_v1';
 
-  for (const b of fullWalls) {
-    const shadeIdx = hashBlockId(b.id) % BUILDING_SHADE_PALETTE.length;
+  // Group 0.12m-seam-joined building wings (stepped podium+tower, fused L-shaped composite blocks)
+  // so touching wings of one Hong Kong complex share a unified concrete tint instead of looking fragmented.
+  const nWalls = fullWalls.length;
+  const shadeParent = new Int32Array(nWalls);
+  for (let i = 0; i < nWalls; i++) shadeParent[i] = i;
+  const findShadeRoot = (x: number): number => {
+    while (shadeParent[x] !== x) {
+      shadeParent[x] = shadeParent[shadeParent[x]];
+      x = shadeParent[x];
+    }
+    return x;
+  };
+  if (!isShowcase) {
+    const paddedWalls = fullWalls.map((b) => {
+      const aabb = getBlockAABB(b);
+      const obb = getBlockOBB(b);
+      return {
+        meshId: b.meshId,
+        aabb,
+        paddedObb: { ...obb, halfW: obb.halfW + 0.22, halfD: obb.halfD + 0.22 },
+      };
+    });
+    for (let i = 0; i < nWalls; i++) {
+      const wi = paddedWalls[i];
+      if (wi.meshId !== 'demo_building' && wi.meshId !== 'demo_hq') continue;
+      for (let j = i + 1; j < nWalls; j++) {
+        const wj = paddedWalls[j];
+        if (wj.meshId !== wi.meshId) continue;
+        if (
+          wi.aabb.maxX + 0.45 < wj.aabb.minX ||
+          wi.aabb.minX - 0.45 > wj.aabb.maxX ||
+          wi.aabb.maxZ + 0.45 < wj.aabb.minZ ||
+          wi.aabb.minZ - 0.45 > wj.aabb.maxZ
+        ) {
+          continue;
+        }
+        if (obbsStrictOverlap(wi.paddedObb, wj.paddedObb, 1e-3)) {
+          const ri = findShadeRoot(i);
+          const rj = findShadeRoot(j);
+          if (ri !== rj) shadeParent[rj] = ri;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < nWalls; i++) {
+    const b = fullWalls[i];
+    const shadeRootBlock = fullWalls[findShadeRoot(i)];
+    const shadeIdx = hashBlockId(shadeRootBlock.id) % BUILDING_SHADE_PALETTE.length;
     const shadeHex = BUILDING_SHADE_PALETTE[shadeIdx];
     const parts = composeBuildingParts(ctx.assetLoader, b, shadeHex, isShowcase);
     for (const p of parts) {

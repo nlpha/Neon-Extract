@@ -116,45 +116,69 @@ export function generateSkybridges(
     for (let j = i + 1; j < towers.length; j++) {
       const tB = towers[j];
       const centerDist = Math.hypot(tB.obb.cx - tA.obb.cx, tB.obb.cz - tA.obb.cz);
-      if (centerDist > 68) continue;
+      const maxReach = tA.obb.halfW + tA.obb.halfD + tB.obb.halfW + tB.obb.halfD + 34;
+      if (centerDist > maxReach) continue;
 
       let bestPair: BridgeCandidate | null = null;
 
       for (const fA of tA.faces) {
-        if (fA.faceWidth < 5.5) continue;
+        if (fA.faceWidth < 6.5) continue;
+        const tx = -fA.nz;
+        const tz = fA.nx;
+        const hwA = fA.faceWidth * 0.5 - 2.6;
+
         for (const fB of tB.faces) {
-          if (fB.faceWidth < 5.5) continue;
+          if (fB.faceWidth < 6.5) continue;
 
           // Faces must roughly oppose each other
           const faceDot = fA.nx * fB.nx + fA.nz * fB.nz;
-          if (faceDot > -0.72) continue;
+          if (faceDot > -0.78) continue;
 
-          const dx = fB.cx - fA.cx;
-          const dz = fB.cz - fA.cz;
-          const span = Math.hypot(dx, dz);
-          if (span < 5.0 || span > 25.0) continue;
+          const relX = fB.cx - fA.cx;
+          const relZ = fB.cz - fA.cz;
+          const perpApprox = relX * fA.nx + relZ * fA.nz;
+          if (perpApprox < 4.2 || perpApprox > 27.0) continue;
 
-          const dirX = dx / span;
-          const dirZ = dz / span;
-          const alignA = dirX * fA.nx + dirZ * fA.nz;
-          const alignB = -dirX * fB.nx - dirZ * fB.nz;
-          if (alignA < 0.76 || alignB < 0.76) continue;
+          // Compute shared lateral overlap along face A's tangent so asymmetric wide skyscrapers connect cleanly
+          const latB = relX * tx + relZ * tz;
+          const hwB = fB.faceWidth * 0.5 - 2.6;
+          const ovLo = Math.max(-hwA, latB - hwB);
+          const ovHi = Math.min(hwA, latB + hwB);
+          if (ovHi < ovLo) continue;
+
+          const ovSpan = ovHi - ovLo;
+          const latAnchor =
+            (ovLo + ovHi) * 0.5 + (ovSpan > 6.0 ? randRange(rng, -0.28, 0.28) * ovSpan : 0);
+          const facePtA: Vec2 = {
+            x: fA.cx + tx * latAnchor,
+            z: fA.cz + tz * latAnchor,
+          };
+
+          // Intersect ray from facePtA along fA.n against face B's plane
+          const span =
+            ((fB.cx - facePtA.x) * fB.nx + (fB.cz - facePtA.z) * fB.nz) / faceDot;
+          if (span < 4.4 || span > 26.0) continue;
+
+          const facePtB: Vec2 = {
+            x: facePtA.x + fA.nx * span,
+            z: facePtA.z + fA.nz * span,
+          };
+          const bTanX = -fB.nz;
+          const bTanZ = fB.nx;
+          const bLocalLat =
+            (facePtB.x - fB.cx) * bTanX + (facePtB.z - fB.cz) * bTanZ;
+          if (Math.abs(bLocalLat) > hwB + 0.4) continue;
 
           // Embed 1.2m into each facade so gray-box beams anchor cleanly with no floating gap
           const embed = 1.2;
-          const pA: Vec2 = { x: fA.cx - fA.nx * embed, z: fA.cz - fA.nz * embed };
-          const pB: Vec2 = { x: fB.cx - fB.nx * embed, z: fB.cz - fB.nz * embed };
+          const pA: Vec2 = { x: facePtA.x - fA.nx * embed, z: facePtA.z - fA.nz * embed };
+          const pB: Vec2 = { x: facePtB.x + fA.nx * embed, z: facePtB.z + fA.nz * embed };
           const bridgeLen = Math.hypot(pB.x - pA.x, pB.z - pA.z);
-          const width = round2(randRange(rng, 3.4, 5.2));
-          const thickness = round2(randRange(rng, 2.8, 4.0));
+          const width = round2(randRange(rng, 3.6, 5.4));
+          const thickness = round2(randRange(rng, 3.0, 4.2));
 
           // Check that the clear span does not clip through any unrelated third building
-          const spanObb = makeSegmentOBB(
-            { x: fA.cx, z: fA.cz },
-            { x: fB.cx, z: fB.cz },
-            width + 0.8,
-            0.8
-          );
+          const spanObb = makeSegmentOBB(facePtA, facePtB, width + 0.8, 0.8);
           if (!spanObb) continue;
 
           const minTowerH = Math.min(tA.block.visualHeight, tB.block.visualHeight);
@@ -169,12 +193,12 @@ export function generateSkybridges(
           }
           if (blockedByThird) continue;
 
-          // Prefer crisp urban-canyon spans (8-20m), strong alignment, and tall towers
-          const spanSweetSpot = 1 - Math.abs(span - 14) / 14;
+          // Prefer crisp urban-canyon spans (6.5-22m), strong opposing alignment, and tall towers
+          const spanSweetSpot = 1 - Math.abs(span - 13) / 14;
           const score =
-            (alignA + alignB) * 12 +
+            -faceDot * 24 +
             spanSweetSpot * 10 +
-            Math.min(minTowerH, 50) * 0.25 +
+            Math.min(minTowerH, 55) * 0.25 +
             rng() * 4.0;
 
           if (!bestPair || score > bestPair.score) {
