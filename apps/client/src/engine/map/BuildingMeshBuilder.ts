@@ -1187,10 +1187,10 @@ export function buildFullWallBuildings(
   const shadowCylMatrices: THREE.Matrix4[] = [];
   const shadowOctMatrices: THREE.Matrix4[] = [];
   const shadowCustomGeos: THREE.BufferGeometry[] = [];
-  const isShowcase = map.id === 'showcase_v1';
+  const isShowcase = map.id.startsWith('showcase_');
 
   // Group 0.12m-seam-joined building wings (stepped podium+tower, fused L-shaped composite blocks)
-  // so touching wings of one Hong Kong complex share a unified concrete tint instead of looking fragmented.
+  // so touching wings of one Hong Kong complex share a unified concrete tint in both live maps and showcase.
   const nWalls = fullWalls.length;
   const shadeParent = new Int32Array(nWalls);
   for (let i = 0; i < nWalls; i++) shadeParent[i] = i;
@@ -1201,7 +1201,7 @@ export function buildFullWallBuildings(
     }
     return x;
   };
-  if (!isShowcase) {
+  {
     const paddedWalls = fullWalls.map((b) => {
       const aabb = getBlockAABB(b);
       const obb = getBlockOBB(b);

@@ -738,6 +738,17 @@ export class DevTools {
     this.syncUiState();
   }
 
+  public flyTo(x: number, z: number, altitude?: number): void {
+    if (!this._freeCamActive) this.enableFreeCam();
+    this.anchorX = x;
+    this.anchorZ = z;
+    if (altitude !== undefined) {
+      this.height = clamp(altitude, FREE_CAM_MIN_HEIGHT, FREE_CAM_MAX_HEIGHT);
+    }
+    this.camCtrl.setFreeCamTransform(this.anchorX, this.anchorZ, this.height, FREE_CAM_FAR_PLANE);
+    this.renderMinimapOverlay();
+  }
+
   public resetDevZoom(): void {
     this.camCtrl.setDevZoom(1.0);
     this.applyActiveFogRange();

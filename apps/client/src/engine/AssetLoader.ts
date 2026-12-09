@@ -11,20 +11,12 @@ export interface AssetManifestEntry {
   estimatedBytes: number;
 }
 
-export const CLIENT_ASSET_MANIFEST: AssetManifestEntry[] = [
-  { id: 'sedan', url: '/assets/models/sedan.glb', estimatedBytes: 219388 },
-  { id: 'van', url: '/assets/models/van.glb', estimatedBytes: 224452 },
-  { id: 'truck', url: '/assets/models/truck.glb', estimatedBytes: 273876 },
-  { id: 'generator', url: '/assets/models/generator.glb', estimatedBytes: 10220 },
-  { id: 'cargo_crate', url: '/assets/models/cargo_crate.glb', estimatedBytes: 44616 },
-  { id: 'barrier', url: '/assets/models/barrier.glb', estimatedBytes: 8928 },
-  { id: 'roadblock', url: '/assets/models/roadblock.glb', estimatedBytes: 36876 },
-  { id: 'pipe_rack', url: '/assets/models/pipe_rack.glb', estimatedBytes: 32528 },
-  { id: 'streetlamp', url: '/assets/models/streetlamp.glb', estimatedBytes: 8920 },
-  { id: 'roof_hvac', url: '/assets/models/roof_hvac.glb', estimatedBytes: 28044 },
-  { id: 'roof_chimney', url: '/assets/models/roof_chimney.glb', estimatedBytes: 19356 },
-  { id: 'roof_tank', url: '/assets/models/roof_tank.glb', estimatedBytes: 61312 },
-];
+/**
+ * Active `.glb` asset manifest preloaded at client boot.
+ * Legacy Kenney CC0 placeholders were removed; add Phase 5 custom `.glb` entries here
+ * keyed by their cityscape `meshId` (see `CITYSCAPE_ASSET_SLOTS` in `AssetCatalog.ts`).
+ */
+export const CLIENT_ASSET_MANIFEST: AssetManifestEntry[] = [];
 
 export interface AssetBudgetReport {
   ok: boolean;
@@ -119,6 +111,14 @@ export class AssetLoader {
 
   public getCached(id: string): GLTF | undefined {
     return this.cache.get(id);
+  }
+
+  public hasLoaded(id: string): boolean {
+    return this.cache.has(id);
+  }
+
+  public getLoadedIds(): string[] {
+    return Array.from(this.cache.keys());
   }
 
   public dispose(): void {

@@ -5,6 +5,7 @@ import { GameSession } from './app/GameSession.js';
 import { LOFI_RENDER_SCALE, RenderPipeline } from './app/RenderPipeline.js';
 import { AssetLoader, CLIENT_ASSET_MANIFEST } from './engine/AssetLoader.js';
 import { createSharedShaderUniforms } from './engine/Shaders.js';
+import { createShowcaseSceneData } from './engine/ShowcaseMap.js';
 
 export { LOFI_RENDER_SCALE };
 
@@ -49,8 +50,21 @@ async function loadInitialMap(
     }
   }
 
-  const apiRes = await fetch('/api/map');
-  return { mapDef: (await apiRes.json()) as MapDefinition };
+  try {
+    const apiRes = await fetch('/api/map');
+    if (apiRes.ok) {
+      return { mapDef: (await apiRes.json()) as MapDefinition };
+    }
+  } catch {
+    if (searchParams.get('showcase') === '1') {
+      return { mapDef: createShowcaseSceneData().map };
+    }
+    throw new Error('Failed to fetch /api/map from server');
+  }
+  if (searchParams.get('showcase') === '1') {
+    return { mapDef: createShowcaseSceneData().map };
+  }
+  throw new Error('Failed to fetch /api/map from server');
 }
 
 async function bootstrap(): Promise<void> {
@@ -63,9 +77,15 @@ async function bootstrap(): Promise<void> {
 
   const assetLoader = new AssetLoader();
   const budgetReport = await assetLoader.preloadManifest(CLIENT_ASSET_MANIFEST);
-  console.info(
-    `[AssetLoader] Preloaded ${CLIENT_ASSET_MANIFEST.length} CC0 GLB models (${budgetReport.totalBytes} / ${budgetReport.budgetBytes} bytes)`
-  );
+  if (CLIENT_ASSET_MANIFEST.length > 0) {
+    console.info(
+      `[AssetLoader] Preloaded ${CLIENT_ASSET_MANIFEST.length} GLB models (${budgetReport.totalBytes} / ${budgetReport.budgetBytes} bytes)`
+    );
+  } else {
+    console.info(
+      `[AssetLoader] 0 GLB models registered — running procedural gray-box massing (budget: ${budgetReport.budgetBytes} bytes)`
+    );
+  }
 
   const pipeline = new RenderPipeline(appEl);
   pipeline.bindResize();

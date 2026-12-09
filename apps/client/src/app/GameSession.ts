@@ -30,6 +30,7 @@ import { NetClient } from '../net/NetClient.js';
 import { PredictionEngine } from '../net/Prediction.js';
 import { HUD } from '../ui/HUD.js';
 import { LobbyUI } from '../ui/LobbyUI.js';
+import { ShowcaseOverlay } from '../ui/ShowcaseOverlay.js';
 import { InputController } from './InputController.js';
 import type { RenderPipeline } from './RenderPipeline.js';
 
@@ -77,10 +78,7 @@ export class GameSession {
   private readonly input: InputController;
   private readonly devTools: DevTools | null;
 
-  private readonly showcaseOverlay: HTMLElement;
-  private readonly showcaseMetaEl: HTMLElement;
-  private readonly showcaseLabelsHost: HTMLElement;
-  private readonly showcaseLabelEls: HTMLElement[] = [];
+  private readonly showcaseOverlay: ShowcaseOverlay;
 
   private activeRaid = false;
   private showcaseMode = false;
@@ -129,29 +127,21 @@ export class GameSession {
     this.net = new NetClient();
     this.extractPads = opts.mapDef.zones.filter((z) => z.type === 'EXTRACTION_PAD');
 
-    this.showcaseOverlay = document.createElement('div');
-    this.showcaseOverlay.style.cssText =
-      'position:fixed;inset:0;pointer-events:none;z-index:45;display:none;font-family:monospace;';
-    this.showcaseOverlay.innerHTML = `
-    <div style="position:absolute;top:12px;left:12px;pointer-events:auto;background:rgba(12,15,20,0.88);border:1px solid #4a5566;padding:10px 14px;color:#d2dae2;display:flex;align-items:center;gap:12px;">
-      <div>
-        <div style="font-size:13px;font-weight:700;color:#ff9633;">SECTOR 09 // ASSET &amp; ENTITY SHOWCASE</div>
-        <div id="ne-sc-meta" style="font-size:11px;color:#9aa9b8;margin-top:2px;">WASD Move &bull; Q/E or MMB Rotate &bull; V Toggle FOV/Full-Bright &bull; Mode: FULL-BRIGHT</div>
-      </div>
-      <button type="button" id="ne-sc-toggle-fov" class="btn-small">Toggle FOV [V]</button>
-      <button type="button" id="ne-sc-exit" class="btn-small amber">EXIT SHOWCASE</button>
-    </div>
-    <div id="ne-sc-labels"></div>
-  `;
-    this.appEl.appendChild(this.showcaseOverlay);
-    this.showcaseMetaEl = this.showcaseOverlay.querySelector('#ne-sc-meta') as HTMLElement;
-    this.showcaseLabelsHost = this.showcaseOverlay.querySelector('#ne-sc-labels') as HTMLElement;
-
-    this.showcaseOverlay.querySelector('#ne-sc-toggle-fov')!.addEventListener('click', () => {
-      this.toggleShowcaseFov();
-    });
-    this.showcaseOverlay.querySelector('#ne-sc-exit')!.addEventListener('click', () => {
-      void this.exitShowcaseMode();
+    this.showcaseOverlay = new ShowcaseOverlay(this.appEl, this.assetLoader, {
+      onToggleFov: () => this.toggleShowcaseFov(),
+      onExit: () => {
+        void this.exitShowcaseMode();
+      },
+      onJumpToTarget: (x, z, altitude, preferFreeCam) => {
+        if (preferFreeCam && this.devTools) {
+          this.devTools.flyTo(x, z, altitude);
+        } else {
+          this.devTools?.disableFreeCam();
+          const activeMap = this.showcaseData ? this.showcaseData.map : this.baseMap;
+          const safe = this.snapToWalkable(activeMap, x, z);
+          this.prediction.resetPosition(safe.x, safe.z);
+        }
+      },
     });
 
     this.hud = new HUD(
@@ -338,13 +328,19 @@ export class GameSession {
   }
 
   public async start(): Promise<void> {
-    await this.api.ensureGuestAuth();
-    await this.lobby.refresh();
     const qs = new URLSearchParams(window.location.search);
     if (qs.get('showcase') === '1') {
+      void this.api
+        .ensureGuestAuth()
+        .then(() => this.lobby.refresh())
+        .catch(() => undefined);
       await this.enterShowcaseMode();
-    } else if (qs.get('walk') === '1') {
-      await this.enterLocalWalkMode();
+    } else {
+      await this.api.ensureGuestAuth();
+      await this.lobby.refresh();
+      if (qs.get('walk') === '1') {
+        await this.enterLocalWalkMode();
+      }
     }
     this.lastTime = performance.now();
     requestAnimationFrame(this.frame);
@@ -446,9 +442,7 @@ export class GameSession {
   }
 
   private updateShowcaseMeta(): void {
-    this.showcaseMetaEl.textContent = `WASD Move \u2022 Q/E or MMB Rotate \u2022 V Toggle FOV/Full-Bright \u2022 Mode: ${
-      this.showcaseFullBright ? 'FULL-BRIGHT' : 'FOV CONE (115\u00B0 / 30m)'
-    }`;
+    this.showcaseOverlay.updateMeta(this.showcaseFullBright);
   }
 
   private async swapSceneMap(nextMap: MapDefinition, isLocalSandbox = this.isLocalSandboxMap): Promise<void> {
@@ -477,25 +471,13 @@ export class GameSession {
     this.showcaseData = createShowcaseSceneData();
     await this.swapSceneMap(this.showcaseData.map);
     const spawn = this.showcaseData.map.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
-    this.prediction.resetPosition(spawn?.x ?? 0, spawn?.z ?? 12);
+    this.prediction.resetPosition(spawn?.x ?? 0, spawn?.z ?? -385);
     this.pipeline.camCtrl.yaw = 0;
-
-    this.showcaseLabelsHost.innerHTML = '';
-    this.showcaseLabelEls.length = 0;
-    for (const lbl of this.showcaseData.labels) {
-      const el = document.createElement('div');
-      el.textContent = lbl.text;
-      el.style.cssText =
-        'position:absolute;transform:translate(-50%,-100%);background:rgba(12,15,20,0.82);border:1px solid rgba(140,155,170,0.55);color:#d2dae2;padding:2px 6px;font-size:10px;white-space:nowrap;pointer-events:none;';
-      this.showcaseLabelsHost.appendChild(el);
-      this.showcaseLabelEls.push(el);
-    }
 
     this.showcaseMode = true;
     this.showcaseFullBright = true;
-    this.updateShowcaseMeta();
     this.lobby.hide();
-    this.showcaseOverlay.style.display = 'block';
+    this.showcaseOverlay.show(this.showcaseData, this.showcaseFullBright);
   }
 
   private async exitShowcaseMode(): Promise<void> {
@@ -503,9 +485,7 @@ export class GameSession {
     this.devTools?.disableFreeCam();
     this.showcaseMode = false;
     this.showcaseData = null;
-    this.showcaseOverlay.style.display = 'none';
-    this.showcaseLabelsHost.innerHTML = '';
-    this.showcaseLabelEls.length = 0;
+    this.showcaseOverlay.hide();
     this.input.reset();
     await this.swapSceneMap(this.baseMap);
     this.lobby.show();
@@ -768,7 +748,12 @@ export class GameSession {
     this.hud.update(snap, this.fpsAvg, camCtrl.yaw, padScreenPos, promptText);
   }
 
-  private updateShowcaseFrame(dtMs: number, dtSec: number, now: number, data: ShowcaseSceneData): void {
+  private updateShowcaseFrame(
+    dtMs: number,
+    dtSec: number,
+    now: number,
+    data: Pick<ShowcaseSceneData, 'map' | 'sampleEntities' | 'labels'>
+  ): void {
     const { camCtrl } = this.pipeline;
     const freeCam = this.devTools?.freeCamActive ?? false;
     let moveX = 0;
@@ -838,23 +823,8 @@ export class GameSession {
       this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
     }
 
-    for (let i = 0; i < data.labels.length; i++) {
-      const lbl = data.labels[i];
-      const el = this.showcaseLabelEls[i];
-      const proj = camCtrl.projectToScreen(
-        lbl.x,
-        lbl.y,
-        lbl.z,
-        window.innerWidth,
-        window.innerHeight
-      );
-      if (proj.inFront) {
-        el.style.display = 'block';
-        el.style.left = `${Math.round(proj.x)}px`;
-        el.style.top = `${Math.round(proj.y)}px`;
-      } else {
-        el.style.display = 'none';
-      }
+    if (this.showcaseMode) {
+      this.showcaseOverlay.projectLabels(camCtrl);
     }
   }
 

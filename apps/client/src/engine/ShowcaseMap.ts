@@ -1,26 +1,303 @@
-import type { EntitySnapshot, MapDefinition } from '@neon-extract/shared';
+import {
+  buildCompoundPerimeter,
+  createRng,
+  generateSkybridges,
+  populateCityBlocks,
+  type CityBlock,
+  type CorpTheme,
+  type EntitySnapshot,
+  type MapColliderBlock,
+  type MapDefinition,
+  type Vec2,
+} from '@neon-extract/shared';
 
 export interface ShowcaseLabel {
   text: string;
   x: number;
   y: number;
   z: number;
+  /** Optional `meshId` or asset slot ID from `CITYSCAPE_ASSET_SLOTS` for live GLB/GRAY-BOX badge coloring. */
+  assetId?: string;
+  /** True for large gallery section headers. */
+  isSection?: boolean;
+}
+
+export interface ShowcaseSection {
+  id: string;
+  shortLabel: string;
+  title: string;
+  x: number;
+  z: number;
+  altitude: number;
+}
+
+export interface ShowcaseSlotTarget {
+  x: number;
+  z: number;
+  altitude: number;
 }
 
 export interface ShowcaseSceneData {
   map: MapDefinition;
   sampleEntities: EntitySnapshot[];
   labels: ShowcaseLabel[];
+  sections: ShowcaseSection[];
+  slotTargets: Record<string, ShowcaseSlotTarget>;
 }
 
-export function createShowcaseSceneData(): ShowcaseSceneData {
+/**
+ * Singleton cache so `populateCityBlocks` + `buildCompoundPerimeter` + `generateSkybridges`
+ * only run ONCE per session instead of regenerating every time the user enters the Asset Showcase.
+ */
+let cachedShowcaseScene: ShowcaseSceneData | null = null;
+
+function makeRectPoly(minX: number, minZ: number, maxX: number, maxZ: number): Vec2[] {
+  return [
+    { x: minX, z: minZ },
+    { x: maxX, z: minZ },
+    { x: maxX, z: maxZ },
+    { x: minX, z: maxZ },
+  ];
+}
+
+function buildShowcaseSceneData(): ShowcaseSceneData {
+  // All galleries sit inside [-380, +380] × [-380, +380] (800×800m, matching real Outer Layer bounds)
+  // so `populateCityBlocks` HALF_MAP (400m) checks accept every street block and SUPER_MEGA compound.
+  const sections: ShowcaseSection[] = [
+    { id: 'entities', shortLabel: '1. ENTITIES', title: 'Entities, Zones & Human Scale (1.56m vs 65m HK Tower)', x: -205, z: -275, altitude: 48 },
+    { id: 'cover', shortLabel: '2. PROPS', title: 'Cover Props, Vehicles & Rail', x: -205, z: -318, altitude: 58 },
+    { id: 'boundaries', shortLabel: '3. WALLS', title: 'Perimeter & All 3 Corp Walls', x: -205, z: -358, altitude: 72 },
+    { id: 'roads', shortLabel: '4. ROADS', title: '4-Tier Road Hierarchy, Rail Crossing & Evac (Roads Only)', x: -215, z: -222, altitude: 105 },
+    { id: 'utilities', shortLabel: '5. UTILITIES', title: 'All 8 City Utilities (R=28m) & 3 Pipes', x: 185, z: -278, altitude: 175 },
+    { id: 'canyon', shortLabel: '6A. CANYON', title: 'CANYON_CORE: All 4 MONOLITH_SLAB Variants', x: 0, z: -142, altitude: 220 },
+    { id: 'sprawl', shortLabel: '6B. SPRAWL', title: 'SPRAWL_MAZE: All 3 SERVICE_TRENCH Variants', x: 0, z: -61, altitude: 185 },
+    { id: 'cargo', shortLabel: '6C. CARGO', title: 'CARGO_FRINGE: All 3 INDUSTRIAL_YARD Variants', x: 0, z: 22, altitude: 205 },
+    { id: 'mega', shortLabel: '7A. MEGA', title: 'MEGA Compounds (KUROGANE / VANGUARD / AEGIS)', x: 0, z: 144, altitude: 290 },
+    { id: 'super', shortLabel: '7B. SUPER', title: 'SUPER_MEGA Compounds (ARCOLOGY / BLACKSITE)', x: 0, z: 299, altitude: 290 },
+  ];
+
+  const blocks: MapColliderBlock[] = [
+    // =========================================================================
+    // GALLERY 3 (z = -358, x = -360..-55): Perimeter, Boundaries & All 3 Corp Walls
+    // =========================================================================
+    { id: 'sc_w_kurogane', meshId: 'compound_wall_kurogane', x: -358, z: -358, width: 16, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_vanguard', meshId: 'compound_wall_vanguard', x: -332, z: -358, width: 16, depth: 2.6, visualHeight: 6.0, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_aegis', meshId: 'compound_wall_aegis', x: -306, z: -358, width: 16, depth: 2.1, visualHeight: 5.6, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_bulkhead', meshId: 'bulkhead_bastion_wall', x: -274, z: -358, width: 18, depth: 4.5, visualHeight: 16.0, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_buttress', meshId: 'bulkhead_buttress', x: -259, z: -358, width: 4.5, depth: 6.0, visualHeight: 14.0, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_convoy', meshId: 'convoy_wreck_barrier', x: -232, z: -358, width: 14, depth: 4.0, visualHeight: 6.5, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_collapse', meshId: 'collapse_rubble_wall', x: -202, z: -358, width: 14, depth: 4.5, visualHeight: 9.5, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_quarantine', meshId: 'quarantine_wall', x: -172, z: -358, width: 14, depth: 3.2, visualHeight: 8.0, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_rail_corridor', meshId: 'rail_corridor_wall', x: -142, z: -358, width: 14, depth: 1.35, visualHeight: 4.5, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_pier', meshId: 'manifold_support_pier', x: -116, z: -358, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_w_hauler', meshId: 'jackknifed_hauler', x: -86, z: -358, width: 12.0, depth: 3.8, visualHeight: 4.2, rotationY: 0.22, coverType: 'FULL_WALL' },
+    { id: 'sc_w_rubble_edge', meshId: 'rubble_pile_edge', x: -56, z: -358, width: 6.5, depth: 3.5, visualHeight: 2.2, rotationY: -0.15, coverType: 'MID_COVER' },
+
+    // =========================================================================
+    // GALLERY 2 (z = -318, x = -335..-75): Cover Props, Vehicles & Rail
+    // =========================================================================
+    { id: 'sc_c_obs', meshId: 'demo_obstacle_low', x: -332, z: -318, width: 3.8, depth: 1.2, visualHeight: 0.55, rotationY: 0, coverType: 'LOW_OBSTACLE' },
+    { id: 'sc_c_low', meshId: 'demo_cover_low', x: -312, z: -318, width: 3.8, depth: 1.2, visualHeight: 1.15, rotationY: 0, coverType: 'LOW_COVER' },
+    { id: 'sc_c_median', meshId: 'highway_median_barrier', x: -288, z: -318, width: 10.0, depth: 1.4, visualHeight: 1.1, rotationY: 0, coverType: 'LOW_COVER' },
+    { id: 'sc_c_rail_rubble', meshId: 'rail_wall_rubble', x: -264, z: -318, width: 4.0, depth: 1.8, visualHeight: 1.2, rotationY: 0.12, coverType: 'LOW_COVER' },
+    { id: 'sc_c_mid', meshId: 'demo_cover_mid', x: -244, z: -318, width: 3.4, depth: 2.2, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_c_booth', meshId: 'evac_scanner_booth', x: -220, z: -318, width: 6.5, depth: 2.8, visualHeight: 2.4, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_c_xfmr', meshId: 'substation_transformer', x: -194, z: -318, width: 9.0, depth: 2.8, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_c_gantry', meshId: 'gantry_container_stack', x: -170, z: -318, width: 3.0, depth: 11.0, visualHeight: 2.6, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_c_veh', meshId: 'demo_vehicle_mid', x: -146, z: -318, width: 5.2, depth: 2.2, visualHeight: 2.1, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_c_wreck', meshId: 'highway_convoy_wreck', x: -122, z: -318, width: 6.4, depth: 2.5, visualHeight: 1.9, rotationY: 0.2, coverType: 'MID_COVER' },
+    { id: 'sc_c_boxcar', meshId: 'derailed_freight_car', x: -90, z: -318, width: 14.5, depth: 3.6, visualHeight: 2.6, rotationY: 0, coverType: 'MID_COVER' },
+
+    // =========================================================================
+    // GALLERY 1 (z = -275, x = -205): Human Scale Datum Structures beside Spawn Hub
+    // =========================================================================
+    { id: 'sc_datum_gatehouse', meshId: 'demo_building', x: -269, z: -275, width: 10, depth: 8, visualHeight: 5.2, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_datum_hk_tower', meshId: 'demo_building', x: -309, z: -275, width: 34, depth: 22, visualHeight: 65, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_datum_hq_tower', meshId: 'demo_hq', x: -101, z: -275, width: 38, depth: 28, visualHeight: 64, rotationY: 0, coverType: 'FULL_WALL' },
+
+    // =========================================================================
+    // GALLERY 4 (z = -248..-196, x = -355..-70): 4-Tier Road Hierarchy — ROADS ONLY (no buildings)
+    // =========================================================================
+    { id: 'sc_rd_evac_w', meshId: 'evac_scanner_booth', x: -314, z: -230, width: 5.5, depth: 2.6, visualHeight: 2.4, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_rd_evac_e', meshId: 'evac_scanner_booth', x: -302, z: -230, width: 5.5, depth: 2.6, visualHeight: 2.4, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_rd_hwy_med', meshId: 'highway_median_barrier', x: -308, z: -206, width: 1.4, depth: 10.0, visualHeight: 1.1, rotationY: 0, coverType: 'LOW_COVER' },
+    { id: 'sc_rd_rail_car', meshId: 'derailed_freight_car', x: -332, z: -242, width: 14.5, depth: 3.6, visualHeight: 2.6, rotationY: 0.08, coverType: 'MID_COVER' },
+    { id: 'sc_rd_blvd_veh', meshId: 'demo_vehicle_mid', x: -274, z: -218.5, width: 5.0, depth: 2.2, visualHeight: 2.0, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_rd_loc_veh', meshId: 'demo_vehicle_mid', x: -199, z: -208, width: 2.1, depth: 4.8, visualHeight: 1.9, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_rd_plaza_kiosk', meshId: 'demo_cover_mid', x: -102, z: -222, width: 3.6, depth: 3.6, visualHeight: 2.3, rotationY: 0, coverType: 'MID_COVER' },
+
+    // =========================================================================
+    // GALLERY 5 (z = -318 & z = -238, x = +65..+305): Real-Scale Utility Colliders (R=28m)
+    // =========================================================================
+    // PIPE_MANIFOLD_HUB at (65, -238)
+    { id: 'sc_u_man_p1', meshId: 'manifold_support_pier', x: 54, z: -249, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_u_man_p2', meshId: 'manifold_support_pier', x: 76, z: -249, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_u_man_p3', meshId: 'manifold_support_pier', x: 76, z: -227, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
+    { id: 'sc_u_man_p4', meshId: 'manifold_support_pier', x: 54, z: -227, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
+    // SUBSTATION_YARD at (145, -238)
+    { id: 'sc_u_sub_1', meshId: 'substation_transformer', x: 145, z: -247.5, width: 9.0, depth: 2.8, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_u_sub_2', meshId: 'substation_transformer', x: 145, z: -238.0, width: 9.0, depth: 2.8, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_u_sub_3', meshId: 'substation_transformer', x: 145, z: -228.5, width: 9.0, depth: 2.8, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
+    // CARGO_GANTRY_YARD at (225, -238)
+    { id: 'sc_u_gan_w', meshId: 'gantry_container_stack', x: 215, z: -238, width: 3.0, depth: 11.0, visualHeight: 2.6, rotationY: 0, coverType: 'MID_COVER' },
+    { id: 'sc_u_gan_e', meshId: 'gantry_container_stack', x: 235, z: -238, width: 3.0, depth: 11.0, visualHeight: 2.6, rotationY: 0, coverType: 'MID_COVER' },
+  ];
+
+  // ===========================================================================
+  // GALLERY 6: ALL 10 REAL-SCALE STREET BLOCK VARIATIONS (`populateCityBlocks`)
+  // ===========================================================================
+  const genRng = createRng('neon-extract:showcase-v2-all-variants:fixed');
+
+  // 6A. CANYON_CORE — MONOLITH_SLAB (all 4 variants, 100×72m each, z = -178..-106)
+  const canyonSpecs: Array<{ id: string; variant: string; minX: number; maxX: number }> = [
+    { id: 'sc_gen_mon_podium', variant: 'STEPPED_PODIUM', minX: -234, maxX: -134 },
+    { id: 'sc_gen_mon_ziggurat', variant: 'ZIGGURAT', minX: -114, maxX: -14 },
+    { id: 'sc_gen_mon_twin_plinth', variant: 'TWIN_TOWER_PLINTH', minX: 14, maxX: 114 },
+    { id: 'sc_gen_mon_twin_slabs', variant: 'TWIN_SLABS', minX: 134, maxX: 234 },
+  ];
+  const canyonBlocks: CityBlock[] = canyonSpecs.map((s) => ({
+    id: s.id,
+    archetype: 'STREET',
+    neighborhood: 'CANYON_CORE',
+    blockLayoutVariant: s.variant,
+    polygon: makeRectPoly(s.minX, -178, s.maxX, -106),
+    centroid: { x: (s.minX + s.maxX) * 0.5, z: -142 },
+    area: 7200,
+  }));
+
+  // 6B. SPRAWL_MAZE — SERVICE_TRENCH (all 3 variants, 84×62m each, z = -92..-30)
+  const sprawlSpecs: Array<{ id: string; variant: string; minX: number; maxX: number }> = [
+    { id: 'sc_gen_trn_linear', variant: 'LINEAR_TRENCH', minX: -148, maxX: -64 },
+    { id: 'sc_gen_trn_cross', variant: 'CROSS_TRENCH', minX: -42, maxX: 42 },
+    { id: 'sc_gen_trn_zbaffle', variant: 'Z_BAFFLE', minX: 64, maxX: 148 },
+  ];
+  const sprawlBlocks: CityBlock[] = sprawlSpecs.map((s) => ({
+    id: s.id,
+    archetype: 'STREET',
+    neighborhood: 'SPRAWL_MAZE',
+    blockLayoutVariant: s.variant,
+    polygon: makeRectPoly(s.minX, -92, s.maxX, -30),
+    centroid: { x: (s.minX + s.maxX) * 0.5, z: -61 },
+    area: 5208,
+  }));
+
+  // 6C. CARGO_FRINGE — INDUSTRIAL_YARD (all 3 variants, 100×76m each, z = -16..+60)
+  const cargoSpecs: Array<{ id: string; variant: string; minX: number; maxX: number }> = [
+    { id: 'sc_gen_yrd_side', variant: 'SIDE_WAREHOUSE', minX: -170, maxX: -70 },
+    { id: 'sc_gen_yrd_corridor', variant: 'CORRIDOR_YARD', minX: -50, maxX: 50 },
+    { id: 'sc_gen_yrd_corner', variant: 'CORNER_STAGE', minX: 70, maxX: 170 },
+  ];
+  const cargoBlocks: CityBlock[] = cargoSpecs.map((s) => ({
+    id: s.id,
+    archetype: 'STREET',
+    neighborhood: 'CARGO_FRINGE',
+    blockLayoutVariant: s.variant,
+    polygon: makeRectPoly(s.minX, -16, s.maxX, 60),
+    centroid: { x: (s.minX + s.maxX) * 0.5, z: 22 },
+    area: 7600,
+  }));
+
+  // ===========================================================================
+  // GALLERY 7: ALL 3 CORP THEMES + ALL MEGA & SUPER_MEGA COMPOUND VARIANTS
+  // Strictly inside [-380, +380] so `populateCityBlocks` HALF_MAP (400m) populates every tower!
+  // ===========================================================================
+  const makeCompound = (
+    id: string,
+    corpTheme: CorpTheme,
+    compoundTier: 'MEGA' | 'SUPER_MEGA',
+    variant: string,
+    minX: number,
+    minZ: number,
+    maxX: number,
+    maxZ: number
+  ): CityBlock => {
+    const cRng = createRng(`neon-extract:showcase-comp:${id}:${corpTheme}`);
+    const perim = buildCompoundPerimeter(
+      id,
+      makeRectPoly(minX, minZ, maxX, maxZ),
+      corpTheme,
+      [],
+      true,
+      cRng,
+      true
+    );
+    blocks.push(...perim.walls);
+    return {
+      id,
+      archetype: 'COMPOUND',
+      corpTheme,
+      compoundTier,
+      blockLayoutVariant: variant,
+      polygon: perim.compoundPoly,
+      centroid: perim.centroid,
+      area: perim.area,
+      gates: perim.gates,
+    };
+  };
+
+  // 7A. MEGA Compounds (176×136m = 23,936 m² each, z = +76..+212): KUROGANE, VANGUARD, AEGIS
+  const megaBlocks: CityBlock[] = [
+    makeCompound('sc_gen_mega_kurogane', 'KUROGANE', 'MEGA', 'FORTRESS_CITADEL', -284, 76, -108, 212),
+    makeCompound('sc_gen_mega_vanguard', 'VANGUARD', 'MEGA', 'REACTOR_FOUNDRY', -88, 76, 88, 212),
+    makeCompound('sc_gen_mega_aegis', 'AEGIS', 'MEGA', 'DATA_VAULT_CAMPUS', 108, 76, 284, 212),
+  ];
+
+  // 7B. SUPER_MEGA Compounds (240×150m = 36,000 m² each, z = +224..+374): ARCOLOGY & BLACKSITE
+  const superBlocks: CityBlock[] = [
+    makeCompound('sc_gen_super_arcology', 'KUROGANE', 'SUPER_MEGA', 'MEGACORP_ARCOLOGY', -256, 224, -16, 374),
+    makeCompound('sc_gen_super_blacksite', 'VANGUARD', 'SUPER_MEGA', 'BLACKSITE_GRID', 16, 224, 256, 374),
+  ];
+
+  const allGeneratedBlocks: CityBlock[] = [
+    ...canyonBlocks,
+    ...sprawlBlocks,
+    ...cargoBlocks,
+    ...megaBlocks,
+    ...superBlocks,
+  ];
+
+  const blocksBeforeGen = blocks.length;
+  for (const cb of allGeneratedBlocks) {
+    const theme: CorpTheme = cb.corpTheme ?? 'KUROGANE';
+    const cRng = createRng(`neon-extract:showcase-pop:${cb.id}:${theme}`);
+    populateCityBlocks([cb], [], [], [], [], theme, genRng, cRng, blocks);
+  }
+  const generatedBuildingBlocks = blocks.slice(blocksBeforeGen);
+  const skybridges = generateSkybridges(generatedBuildingBlocks, genRng);
+
+  const staticCityBlocks: CityBlock[] = [
+    {
+      id: 'sc_apron_walls',
+      archetype: 'STREET',
+      polygon: makeRectPoly(-374, -371, -38, -345),
+      centroid: { x: -206, z: -358 },
+      area: 8736,
+    },
+    {
+      id: 'sc_apron_props',
+      archetype: 'STREET',
+      polygon: makeRectPoly(-348, -332, -68, -304),
+      centroid: { x: -208, z: -318 },
+      area: 7840,
+    },
+    // Gallery 4 Road Hierarchy sidewalks ONLY (no buildings)
+    { id: 'sc_rd_blk_nw', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-295, -238, -257.5, -229.5), centroid: { x: -276.25, z: -233.75 }, area: 318 },
+    { id: 'sc_rd_blk_sw', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-295, -214.5, -257.5, -198), centroid: { x: -276.25, z: -206.25 }, area: 618 },
+    { id: 'sc_rd_blk_nm', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-246.5, -246, -205.5, -229.5), centroid: { x: -226, z: -237.75 }, area: 676 },
+    { id: 'sc_rd_blk_sm', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-246.5, -214.5, -205.5, -198), centroid: { x: -226, z: -206.25 }, area: 676 },
+    { id: 'sc_rd_blk_ne', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-198.5, -246, -169, -229.5), centroid: { x: -183.75, z: -237.75 }, area: 486 },
+    { id: 'sc_rd_blk_se', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-198.5, -214.5, -169, -198), centroid: { x: -183.75, z: -206.25 }, area: 486 },
+    { id: 'sc_rd_blk_an', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-166, -240, -124, -225), centroid: { x: -145, z: -232.5 }, area: 630 },
+    { id: 'sc_rd_blk_as', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-166, -219, -124, -202), centroid: { x: -145, z: -210.5 }, area: 714 },
+  ];
+
   const map: MapDefinition = {
-    id: 'showcase_v1',
+    id: 'showcase_v2_all',
     version: 2,
-    bounds: { width: 184, depth: 780 },
+    bounds: { width: 800, depth: 800 },
     navGridCellSize: 1.0,
     layout: {
-      seed: 'showcase',
+      seed: 'showcase_all',
       corpTheme: 'KUROGANE',
       orientationDeg: 0,
       skeletonStyle: 'CROSS_GRID',
@@ -35,11 +312,11 @@ export function createShowcaseSceneData(): ShowcaseSceneData {
         {
           id: 'sc_art_highway',
           kind: 'HIGHWAY',
-          width: 14,
+          width: 22,
           elevationY: 0,
           points: [
-            { x: -66, z: 36 },
-            { x: -16, z: 36 },
+            { x: -308, z: -252 },
+            { x: -308, z: -194 },
           ],
         },
         {
@@ -48,769 +325,60 @@ export function createShowcaseSceneData(): ShowcaseSceneData {
           width: 14,
           elevationY: 0,
           points: [
-            { x: 16, z: 36 },
-            { x: 66, z: 36 },
-          ],
-        },
-        // Row 5 Path Hierarchy Diorama: Tier 1 Highway (22m) on the west side
-        {
-          id: 'sc_hier_highway',
-          kind: 'HIGHWAY',
-          width: 20,
-          elevationY: 0,
-          points: [
-            { x: -64, z: 54 },
-            { x: -64, z: 92 },
+            { x: -352, z: -242 },
+            { x: -264, z: -242 },
           ],
         },
       ],
       boulevards: [
-        // Row 5 Path Hierarchy Diorama: Tier 2 Boulevard (16m) branching directly off the Highway
-        {
-          id: 'sc_hier_blvd',
-          a: { x: -64, z: 73 },
-          b: { x: 26, z: 73 },
-          width: 14,
-        },
+        { id: 'sc_blvd_main', a: { x: -308, z: -222 }, b: { x: -168, z: -222 }, width: 14 },
       ],
       localRoads: [
-        // Tier 3A: Collector Street (10m) branching N-S off the Boulevard with crosswalks
-        {
-          id: 'sc_hier_collector_n',
-          kind: 'COLLECTOR',
-          a: { x: -24, z: 54 },
-          b: { x: -24, z: 73 },
-          width: 8.5,
-        },
-        {
-          id: 'sc_hier_collector_s',
-          kind: 'COLLECTOR',
-          a: { x: -24, z: 73 },
-          b: { x: -24, z: 92 },
-          width: 8.5,
-        },
-        // Tier 3B: Narrow Local Car Street (6.5m) branching N-S off the Boulevard (no dashes)
-        {
-          id: 'sc_hier_local_n',
-          kind: 'LOCAL_STREET',
-          a: { x: 8, z: 54 },
-          b: { x: 8, z: 73 },
-          width: 5.5,
-        },
-        {
-          id: 'sc_hier_local_s',
-          kind: 'LOCAL_STREET',
-          a: { x: 8, z: 73 },
-          b: { x: 8, z: 92 },
-          width: 5.5,
-        },
-        // Tier 4: Car-Free Pedestrian Alley (4.8m) continuing East from Boulevard end into Plaza
-        {
-          id: 'sc_hier_ped_alley',
-          kind: 'PEDESTRIAN_ALLEY',
-          a: { x: 26, z: 73 },
-          b: { x: 54, z: 73 },
-          width: 4.8,
-        },
+        { id: 'sc_col_n', kind: 'COLLECTOR', a: { x: -252, z: -248 }, b: { x: -252, z: -222 }, width: 8.5 },
+        { id: 'sc_col_s', kind: 'COLLECTOR', a: { x: -252, z: -222 }, b: { x: -252, z: -196 }, width: 8.5 },
+        { id: 'sc_loc_n', kind: 'LOCAL_STREET', a: { x: -202, z: -248 }, b: { x: -202, z: -222 }, width: 5.5 },
+        { id: 'sc_loc_s', kind: 'LOCAL_STREET', a: { x: -202, z: -222 }, b: { x: -202, z: -196 }, width: 5.5 },
+        { id: 'sc_ped_alley', kind: 'PEDESTRIAN_ALLEY', a: { x: -168, z: -222 }, b: { x: -120, z: -222 }, width: 4.8 },
       ],
-      crossings: [],
-      cityBlocks: [
-        {
-          id: 'sc_blk_street',
-          archetype: 'STREET',
-          polygon: [
-            { x: -66, z: -40 },
-            { x: -14, z: -40 },
-            { x: -14, z: -22 },
-            { x: -66, z: -22 },
-          ],
-          centroid: { x: -40, z: -31 },
-          area: 936,
-        },
-        {
-          id: 'sc_blk_compound',
-          archetype: 'COMPOUND',
-          corpTheme: 'KUROGANE',
-          polygon: [
-            { x: -8, z: -40 },
-            { x: 14, z: -40 },
-            { x: 14, z: -22 },
-            { x: -8, z: -22 },
-          ],
-          centroid: { x: 3, z: -31 },
-          area: 396,
-          gates: [
-            { id: 'sc_gate_1', kind: 'GATE', x: -2, z: -22, width: 6, normalX: 0, normalZ: 1 },
-            { id: 'sc_breach_1', kind: 'BREACH', x: 8, z: -22, width: 7, normalX: 0, normalZ: 1 },
-          ],
-        },
-        // Row 5 Path Hierarchy Diorama: Sidewalk blocks hugging Boulevard, Collector, Local Street & Alley
-        {
-          id: 'sc_hier_blk_nw',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          polygon: [
-            { x: -54, z: 54 },
-            { x: -29.5, z: 54 },
-            { x: -29.5, z: 64.7 },
-            { x: -54, z: 64.7 },
-          ],
-          centroid: { x: -41.75, z: 59.35 },
-          area: 262,
-        },
-        {
-          id: 'sc_hier_blk_sw',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          polygon: [
-            { x: -54, z: 81.3 },
-            { x: -29.5, z: 81.3 },
-            { x: -29.5, z: 92 },
-            { x: -54, z: 92 },
-          ],
-          centroid: { x: -41.75, z: 86.65 },
-          area: 262,
-        },
-        {
-          id: 'sc_hier_blk_nm',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          polygon: [
-            { x: -18.5, z: 54 },
-            { x: 4.6, z: 54 },
-            { x: 4.6, z: 64.7 },
-            { x: -18.5, z: 64.7 },
-          ],
-          centroid: { x: -6.95, z: 59.35 },
-          area: 247,
-        },
-        {
-          id: 'sc_hier_blk_sm',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          polygon: [
-            { x: -18.5, z: 81.3 },
-            { x: 4.6, z: 81.3 },
-            { x: 4.6, z: 92 },
-            { x: -18.5, z: 92 },
-          ],
-          centroid: { x: -6.95, z: 86.65 },
-          area: 247,
-        },
-        {
-          id: 'sc_hier_blk_ne',
-          archetype: 'STREET',
-          neighborhood: 'SPRAWL_MAZE',
-          polygon: [
-            { x: 11.4, z: 54 },
-            { x: 26, z: 54 },
-            { x: 26, z: 64.7 },
-            { x: 11.4, z: 64.7 },
-          ],
-          centroid: { x: 18.7, z: 59.35 },
-          area: 156,
-        },
-        {
-          id: 'sc_hier_blk_se',
-          archetype: 'STREET',
-          neighborhood: 'SPRAWL_MAZE',
-          polygon: [
-            { x: 11.4, z: 81.3 },
-            { x: 26, z: 81.3 },
-            { x: 26, z: 92 },
-            { x: 11.4, z: 92 },
-          ],
-          centroid: { x: 18.7, z: 86.65 },
-          area: 156,
-        },
-        // Tight Sprawl blocks flanking the Pedestrian Alley
-        {
-          id: 'sc_hier_blk_alley_n',
-          archetype: 'STREET',
-          neighborhood: 'SPRAWL_MAZE',
-          polygon: [
-            { x: 27.5, z: 56 },
-            { x: 52, z: 56 },
-            { x: 52, z: 70.0 },
-            { x: 27.5, z: 70.0 },
-          ],
-          centroid: { x: 39.75, z: 63.0 },
-          area: 343,
-        },
-        {
-          id: 'sc_hier_blk_alley_s',
-          archetype: 'STREET',
-          neighborhood: 'SPRAWL_MAZE',
-          polygon: [
-            { x: 27.5, z: 76.0 },
-            { x: 52, z: 76.0 },
-            { x: 52, z: 90 },
-            { x: 27.5, z: 90 },
-          ],
-          centroid: { x: 39.75, z: 83.0 },
-          area: 343,
-        },
-        // Row 6 (z = 106..134): Priority 2 — CANYON_CORE (MONOLITH_SLAB variants)
-        {
-          id: 'sc_p2_blk_monolith_podium',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          blockLayout: 'MONOLITH_SLAB',
-          blockLayoutVariant: 'STEPPED_PODIUM',
-          polygon: [
-            { x: -84, z: 106 },
-            { x: -50, z: 106 },
-            { x: -50, z: 134 },
-            { x: -84, z: 134 },
-          ],
-          centroid: { x: -67, z: 120 },
-          area: 952,
-        },
-        {
-          id: 'sc_p2_blk_monolith_twin',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          blockLayout: 'MONOLITH_SLAB',
-          blockLayoutVariant: 'BLOCK_CLUSTER',
-          polygon: [
-            { x: -44, z: 106 },
-            { x: -10, z: 106 },
-            { x: -10, z: 134 },
-            { x: -44, z: 134 },
-          ],
-          centroid: { x: -27, z: 120 },
-          area: 952,
-        },
-        {
-          id: 'sc_p2_blk_monolith_ziggurat',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          blockLayout: 'MONOLITH_SLAB',
-          blockLayoutVariant: 'ZIGGURAT',
-          polygon: [
-            { x: -4, z: 106 },
-            { x: 34, z: 106 },
-            { x: 34, z: 134 },
-            { x: -4, z: 134 },
-          ],
-          centroid: { x: 15, z: 120 },
-          area: 1064,
-        },
-        {
-          id: 'sc_p2_blk_monolith_twin_plinth',
-          archetype: 'STREET',
-          neighborhood: 'CANYON_CORE',
-          blockLayout: 'MONOLITH_SLAB',
-          blockLayoutVariant: 'TWIN_TOWER_PLINTH',
-          polygon: [
-            { x: 40, z: 106 },
-            { x: 84, z: 106 },
-            { x: 84, z: 134 },
-            { x: 40, z: 134 },
-          ],
-          centroid: { x: 62, z: 120 },
-          area: 1232,
-        },
-        // Row 7 (z = 144..172): Priority 2 — SPRAWL_MAZE (SERVICE_TRENCH variants)
-        {
-          id: 'sc_p2_blk_trench_linear',
-          archetype: 'STREET',
-          neighborhood: 'SPRAWL_MAZE',
-          blockLayout: 'SERVICE_TRENCH',
-          blockLayoutVariant: 'LINEAR_TRENCH',
-          polygon: [
-            { x: -78, z: 144 },
-            { x: -32, z: 144 },
-            { x: -32, z: 172 },
-            { x: -78, z: 172 },
-          ],
-          centroid: { x: -55, z: 158 },
-          area: 1288,
-        },
-        {
-          id: 'sc_p2_blk_trench_cross',
-          archetype: 'STREET',
-          neighborhood: 'SPRAWL_MAZE',
-          blockLayout: 'SERVICE_TRENCH',
-          blockLayoutVariant: 'CROSS_TRENCH',
-          polygon: [
-            { x: -24, z: 144 },
-            { x: 24, z: 144 },
-            { x: 24, z: 172 },
-            { x: -24, z: 172 },
-          ],
-          centroid: { x: 0, z: 158 },
-          area: 1344,
-        },
-        {
-          id: 'sc_p2_blk_trench_zbaffle',
-          archetype: 'STREET',
-          neighborhood: 'SPRAWL_MAZE',
-          blockLayout: 'SERVICE_TRENCH',
-          blockLayoutVariant: 'Z_BAFFLE',
-          polygon: [
-            { x: 32, z: 144 },
-            { x: 78, z: 144 },
-            { x: 78, z: 172 },
-            { x: 32, z: 172 },
-          ],
-          centroid: { x: 55, z: 158 },
-          area: 1288,
-        },
-        // Row 8 (z = 182..210): Priority 2 — CARGO_FRINGE (INDUSTRIAL_YARD variants)
-        {
-          id: 'sc_p2_blk_yard_side',
-          archetype: 'STREET',
-          neighborhood: 'CARGO_FRINGE',
-          blockLayout: 'INDUSTRIAL_YARD',
-          blockLayoutVariant: 'SIDE_WAREHOUSE',
-          polygon: [
-            { x: -80, z: 182 },
-            { x: -32, z: 182 },
-            { x: -32, z: 210 },
-            { x: -80, z: 210 },
-          ],
-          centroid: { x: -56, z: 196 },
-          area: 1344,
-        },
-        {
-          id: 'sc_p2_blk_yard_corridor',
-          archetype: 'STREET',
-          neighborhood: 'CARGO_FRINGE',
-          blockLayout: 'INDUSTRIAL_YARD',
-          blockLayoutVariant: 'CORRIDOR_YARD',
-          polygon: [
-            { x: -24, z: 182 },
-            { x: 24, z: 182 },
-            { x: 24, z: 210 },
-            { x: -24, z: 210 },
-          ],
-          centroid: { x: 0, z: 196 },
-          area: 1344,
-        },
-        {
-          id: 'sc_p2_blk_yard_corner',
-          archetype: 'STREET',
-          neighborhood: 'CARGO_FRINGE',
-          blockLayout: 'INDUSTRIAL_YARD',
-          blockLayoutVariant: 'CORNER_STAGE',
-          polygon: [
-            { x: 32, z: 182 },
-            { x: 80, z: 182 },
-            { x: 80, z: 210 },
-            { x: 32, z: 210 },
-          ],
-          centroid: { x: 56, z: 196 },
-          area: 1344,
-        },
-        // Row 9 (z = 224..288): Corporate Compounds Showcase (STANDARD vs L-Shaped MEGA)
-        {
-          id: 'sc_comp_standard',
-          archetype: 'COMPOUND',
-          corpTheme: 'KUROGANE',
-          compoundTier: 'STANDARD',
-          blockLayoutVariant: 'CITADEL_COURTYARD',
-          polygon: [
-            { x: -80, z: 224 },
-            { x: -24, z: 224 },
-            { x: -24, z: 272 },
-            { x: -80, z: 272 },
-          ],
-          centroid: { x: -52, z: 248 },
-          area: 2688,
-          gates: [
-            { id: 'sc_cs_gate_s', kind: 'GATE', x: -52, z: 272, width: 9.5, normalX: 0, normalZ: 1 },
-            { id: 'sc_cs_gate_w', kind: 'GATE', x: -80, z: 248, width: 9.0, normalX: -1, normalZ: 0 },
-            { id: 'sc_cs_breach_e', kind: 'BREACH', x: -24, z: 248, width: 12.5, normalX: 1, normalZ: 0 },
-          ],
-        },
-        {
-          id: 'sc_comp_mega',
-          archetype: 'COMPOUND',
-          corpTheme: 'KUROGANE',
-          compoundTier: 'MEGA',
-          blockLayoutVariant: 'FORTRESS_CITADEL',
-          polygon: [
-            { x: -12, z: 224 },
-            { x: 80, z: 224 },
-            { x: 80, z: 288 },
-            { x: 34, z: 288 },
-            { x: 34, z: 258 },
-            { x: -12, z: 258 },
-          ],
-          centroid: { x: 40, z: 248 },
-          area: 4508,
-          gates: [
-            { id: 'sc_cm_gate_n', kind: 'GATE', x: 34, z: 224, width: 10.0, normalX: 0, normalZ: -1 },
-            { id: 'sc_cm_gate_w', kind: 'GATE', x: -12, z: 241, width: 9.5, normalX: -1, normalZ: 0 },
-            { id: 'sc_cm_breach_in', kind: 'BREACH', x: 11, z: 258, width: 13.0, normalX: 0, normalZ: 1 },
-            { id: 'sc_cm_gate_s', kind: 'GATE', x: 57, z: 288, width: 10.0, normalX: 0, normalZ: 1 },
-          ],
-        },
-        // Row 10 (z = 304..372): MEGA DATA_VAULT_CAMPUS & SUPER_MEGA MEGACORP_ARCOLOGY
-        {
-          id: 'sc_comp_mega_vault',
-          archetype: 'COMPOUND',
-          corpTheme: 'KUROGANE',
-          compoundTier: 'MEGA',
-          blockLayoutVariant: 'DATA_VAULT_CAMPUS',
-          polygon: [
-            { x: -80, z: 304 },
-            { x: -12, z: 304 },
-            { x: -12, z: 364 },
-            { x: -80, z: 364 },
-          ],
-          centroid: { x: -46, z: 334 },
-          area: 4080,
-          gates: [
-            { id: 'sc_mv_gate_n', kind: 'GATE', x: -46, z: 304, width: 10.0, normalX: 0, normalZ: -1 },
-            { id: 'sc_mv_gate_s', kind: 'GATE', x: -46, z: 364, width: 10.0, normalX: 0, normalZ: 1 },
-            { id: 'sc_mv_breach_w', kind: 'BREACH', x: -80, z: 334, width: 12.0, normalX: -1, normalZ: 0 },
-          ],
-        },
-        {
-          id: 'sc_comp_super_mega',
-          archetype: 'COMPOUND',
-          corpTheme: 'KUROGANE',
-          compoundTier: 'SUPER_MEGA',
-          blockLayoutVariant: 'MEGACORP_ARCOLOGY',
-          polygon: [
-            { x: -2, z: 304 },
-            { x: 82, z: 304 },
-            { x: 82, z: 372 },
-            { x: -2, z: 372 },
-          ],
-          centroid: { x: 40, z: 338 },
-          area: 5712,
-          gates: [
-            { id: 'sc_sm_gate_n', kind: 'GATE', x: 40, z: 304, width: 11.0, normalX: 0, normalZ: -1 },
-            { id: 'sc_sm_gate_s', kind: 'GATE', x: 40, z: 372, width: 11.0, normalX: 0, normalZ: 1 },
-            { id: 'sc_sm_breach_w', kind: 'BREACH', x: -2, z: 338, width: 13.0, normalX: -1, normalZ: 0 },
-            { id: 'sc_sm_gate_e', kind: 'GATE', x: 82, z: 338, width: 10.0, normalX: 1, normalZ: 0 },
-          ],
-        },
+      crossings: [
+        { id: 'sc_cross_grade', arteryId: 'sc_art_rail', kind: 'GRADE_CROSSING', x: -308, z: -242, width: 22, length: 14, rotationY: 0 },
+        { id: 'sc_cross_inter', arteryId: 'sc_art_highway', kind: 'INTERSECTION', x: -308, z: -222, width: 14, length: 22, rotationY: 0 },
       ],
+      evacCheckpoint: { id: 'sc_evac_ckpt', x: -308, z: -230, width: 22, length: 10, rotationY: 0, edge: 'N' },
+      cityBlocks: [...staticCityBlocks, ...allGeneratedBlocks],
       plazas: [
-        {
-          id: 'sc_plaza_1',
-          x: 0,
-          z: 36,
-          radius: 10,
-          polygon: [
-            { x: -10, z: 28 },
-            { x: 10, z: 28 },
-            { x: 10, z: 44 },
-            { x: -10, z: 44 },
-          ],
-        },
-        // Tier 4 Destination: Car-Free Pedestrian Plaza at the end of the Pedestrian Alley
-        {
-          id: 'sc_hier_plaza',
-          x: 64,
-          z: 73,
-          radius: 11,
-          polygon: [
-            { x: 53, z: 60 },
-            { x: 75, z: 60 },
-            { x: 75, z: 86 },
-            { x: 53, z: 86 },
-          ],
-        },
+        { id: 'sc_spawn_plaza', x: -205, z: -275, radius: 18, polygon: makeRectPoly(-253, -293, -141, -257) },
+        { id: 'sc_rd_plaza', x: -102, z: -222, radius: 14, polygon: makeRectPoly(-118, -240, -86, -204) },
       ],
       cityUtilities: [
-        {
-          id: 'sc_util_vent',
-          kind: 'VENTILATION_SHAFT',
-          x: -54,
-          z: 14,
-          radius: 9,
-          pitRadius: 5.5,
-          depthY: -22,
-          bladeCount: 6,
-        },
-        {
-          id: 'sc_util_incin',
-          kind: 'INCINERATOR_PIT',
-          x: -32,
-          z: 14,
-          radius: 9,
-          pitRadius: 5.2,
-          depthY: -14,
-        },
-        {
-          id: 'sc_util_basin',
-          kind: 'COOLING_BASIN',
-          x: 52,
-          z: 14,
-          radius: 9,
-          pitRadius: 0,
-          depthY: -1.5,
-        },
+        { id: 'sc_u_vent', kind: 'VENTILATION_SHAFT', x: 65, z: -318, radius: 28, pitRadius: 15.5, depthY: -22, bladeCount: 6 },
+        { id: 'sc_u_turb', kind: 'TURBINE_WELL', x: 145, z: -318, radius: 28, pitRadius: 15.5, depthY: -16, bladeCount: 10 },
+        { id: 'sc_u_incin', kind: 'INCINERATOR_PIT', x: 225, z: -318, radius: 28, pitRadius: 15.0, depthY: -14 },
+        { id: 'sc_u_sink', kind: 'SINKHOLE_CHASM', x: 305, z: -318, radius: 28, pitRadius: 15.5, depthY: -14 },
+        { id: 'sc_u_man', kind: 'PIPE_MANIFOLD_HUB', x: 65, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
+        { id: 'sc_u_sub', kind: 'SUBSTATION_YARD', x: 145, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
+        { id: 'sc_u_gan', kind: 'CARGO_GANTRY_YARD', x: 225, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
+        { id: 'sc_u_basin', kind: 'COOLING_BASIN', x: 305, z: -238, radius: 28, pitRadius: 0, depthY: -1.5 },
       ],
       overheadPipes: [
-        {
-          id: 'sc_pipe_1',
-          kind: 'STEAM_CONDUIT',
-          elevationY: 6.5,
-          width: 3.4,
-          points: [
-            { x: -54, z: 14 },
-            { x: -32, z: 14 },
-          ],
-        },
+        { id: 'sc_pipe_steam', kind: 'STEAM_CONDUIT', elevationY: 6.5, width: 3.4, points: [{ x: 65, z: -318 }, { x: 145, z: -318 }] },
+        { id: 'sc_pipe_coolant', kind: 'COOLANT_MAIN', elevationY: 7.8, width: 3.8, points: [{ x: 65, z: -238 }, { x: 145, z: -238 }] },
+        { id: 'sc_pipe_power', kind: 'POWER_TRUSS', elevationY: 9.0, width: 4.2, points: [{ x: 145, z: -238 }, { x: 225, z: -238 }] },
       ],
-      skybridges: [
-        {
-          id: 'sc_skybridge_1',
-          fromBuildingId: 'sc_b_highrise_a',
-          toBuildingId: 'sc_b_highrise_b',
-          x: -31,
-          z: -31,
-          length: 11.4,
-          width: 4.0,
-          thickness: 3.2,
-          elevationY: 14.0,
-          rotationY: 0,
-        },
-        {
-          id: 'sc_skybridge_mega',
-          fromBuildingId: 'sc_cm_hq_west',
-          toBuildingId: 'sc_cm_hq_citadel',
-          x: 24.5,
-          z: 241.0,
-          length: 16.0,
-          width: 4.4,
-          thickness: 3.4,
-          elevationY: 18.0,
-          rotationY: 0,
-        },
-        {
-          id: 'sc_skybridge_super_mega',
-          fromBuildingId: 'sc_sm_hq_l_tower',
-          toBuildingId: 'sc_sm_hq_r_tower',
-          x: 40.0,
-          z: 331.0,
-          length: 20.0,
-          width: 4.6,
-          thickness: 3.6,
-          elevationY: 22.0,
-          rotationY: 0,
-        },
-      ],
+      skybridges,
       objectiveAnchors: [
-        { id: 'sc_obj_1', kind: 'COMPOUND_CORE', x: 30, z: 14, radius: 4.5 },
+        { id: 'sc_obj_core', kind: 'COMPOUND_CORE', x: -153, z: -275, radius: 4.5 },
       ],
     },
-    blocks: [
-      // Row 1 (Back, z = -31): Real Phase 4B FULL_WALL buildings & perimeter walls
-      { id: 'sc_b_midrise', meshId: 'demo_building', x: -56, z: -31, width: 10, depth: 10, visualHeight: 14, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_b_highrise_a', meshId: 'demo_building', x: -41, z: -31, width: 10, depth: 10, visualHeight: 30, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_b_highrise_b', meshId: 'demo_building', x: -21, z: -31, width: 10, depth: 10, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_b_hq', meshId: 'demo_hq', x: 3, z: -31, width: 12, depth: 10, visualHeight: 24, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_w_compound', meshId: 'compound_wall_kurogane', x: 22, z: -31, width: 10, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_w_bulkhead', meshId: 'bulkhead_bastion_wall', x: 37, z: -31, width: 12, depth: 4.5, visualHeight: 16.0, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_w_convoy', meshId: 'convoy_wreck_barrier', x: 52, z: -31, width: 10, depth: 4.0, visualHeight: 6.5, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_w_collapse', meshId: 'collapse_rubble_wall', x: 66, z: -31, width: 10, depth: 4.5, visualHeight: 9.5, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_w_rail_corridor', meshId: 'rail_corridor_wall', x: 80, z: -31, width: 12, depth: 1.35, visualHeight: 4.5, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_w_pier', meshId: 'manifold_support_pier', x: -69, z: -31, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
-
-      // Row 2 (z = -11): Real Phase 4B matte gray-box LOW_OBSTACLE, LOW_COVER & MID_COVER props
-      { id: 'sc_c_obs', meshId: 'demo_obstacle_low', x: -68, z: -11, width: 3.8, depth: 1.2, visualHeight: 0.55, rotationY: 0, coverType: 'LOW_OBSTACLE' },
-      { id: 'sc_c_low', meshId: 'demo_cover_low', x: -54, z: -11, width: 3.8, depth: 1.2, visualHeight: 1.15, rotationY: 0, coverType: 'LOW_COVER' },
-      { id: 'sc_c_median', meshId: 'highway_median_barrier', x: -38, z: -11, width: 10.0, depth: 1.4, visualHeight: 1.1, rotationY: 0, coverType: 'LOW_COVER' },
-      { id: 'sc_c_mid', meshId: 'demo_cover_mid', x: -18, z: -11, width: 3.2, depth: 2.2, visualHeight: 2.1, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_c_booth', meshId: 'evac_scanner_booth', x: 0, z: -11, width: 6.5, depth: 2.8, visualHeight: 2.4, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_c_veh', meshId: 'demo_vehicle_mid', x: 18, z: -11, width: 5.0, depth: 2.2, visualHeight: 2.1, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_c_wreck', meshId: 'highway_convoy_wreck', x: 36, z: -11, width: 6.4, depth: 2.5, visualHeight: 1.9, rotationY: 0.18, coverType: 'MID_COVER' },
-      { id: 'sc_c_boxcar', meshId: 'derailed_freight_car', x: 56, z: -11, width: 14.5, depth: 3.6, visualHeight: 2.6, rotationY: 0, coverType: 'MID_COVER' },
-
-      // Row 5 (z = 54..92): Path Hierarchy Diorama context buildings & street props
-      { id: 'sc_hier_b_nw', meshId: 'demo_building', x: -42, z: 59, width: 16, depth: 7, visualHeight: 18, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_b_sw', meshId: 'demo_building', x: -42, z: 87, width: 16, depth: 7, visualHeight: 14, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_b_nm', meshId: 'demo_building', x: -7, z: 59, width: 15, depth: 7, visualHeight: 22, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_b_sm', meshId: 'demo_building', x: -7, z: 87, width: 15, depth: 7, visualHeight: 16, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_b_ne', meshId: 'demo_building', x: 18.5, z: 59, width: 10, depth: 7, visualHeight: 11, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_b_se', meshId: 'demo_building', x: 18.5, z: 87, width: 10, depth: 7, visualHeight: 12, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_b_an', meshId: 'demo_building', x: 39.5, z: 62.5, width: 18, depth: 9, visualHeight: 9, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_b_as', meshId: 'demo_building', x: 39.5, z: 83.5, width: 18, depth: 9, visualHeight: 10, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_hier_hwy_med', meshId: 'highway_median_barrier', x: -64, z: 60, width: 1.2, depth: 8, visualHeight: 1.1, rotationY: 0, coverType: 'LOW_COVER' },
-      { id: 'sc_hier_blvd_veh', meshId: 'demo_vehicle_mid', x: -40, z: 76.5, width: 4.8, depth: 2.1, visualHeight: 1.9, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_hier_loc_veh', meshId: 'demo_vehicle_mid', x: 9.2, z: 85, width: 2.1, depth: 4.6, visualHeight: 1.8, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_hier_plaza_kiosk', meshId: 'demo_cover_mid', x: 64, z: 73, width: 3.4, depth: 3.4, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
-
-      // Row 6 (z = 106..134): Priority 2 — CANYON_CORE (MONOLITH_SLAB variants)
-      // 6A. STEPPED_PODIUM (28m L-Podium + 38m Mid-Shoulder + 62m Core Tower, 0.12m seams)
-      { id: 'sc_p2_mon_tower', meshId: 'demo_building', x: -73.0, z: 114.5, width: 14.0, depth: 13.0, visualHeight: 62, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_mon_shoulder', meshId: 'demo_building', x: -59.94, z: 114.5, width: 11.88, depth: 13.0, visualHeight: 38, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_mon_podium', meshId: 'demo_building', x: -67.0, z: 126.56, width: 26.0, depth: 10.88, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      // 6B. BLOCK_CLUSTER + TWIN_SLABS (Chunky towers + brutalist slab framing 4.2m shadowed canyon slit)
-      { id: 'sc_p2_twin_nw', meshId: 'demo_building', x: -35.0, z: 113.5, width: 12.0, depth: 11.0, visualHeight: 58, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_twin_ne', meshId: 'demo_building', x: -19.0, z: 113.5, width: 12.0, depth: 11.0, visualHeight: 42, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_twin_s', meshId: 'demo_building', x: -27.0, z: 127.7, width: 26.0, depth: 9.0, visualHeight: 48, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_twin_cov', meshId: 'demo_cover_mid', x: -29.0, z: 119.95, width: 3.2, depth: 1.3, visualHeight: 2.35, rotationY: 0, coverType: 'MID_COVER' },
-      // 6C. ZIGGURAT (Central 66m monolith flanked by 28m & 38m stepped wings, 0.12m seams)
-      { id: 'sc_p2_zig_core', meshId: 'demo_building', x: 15.0, z: 120.0, width: 13.0, depth: 20.0, visualHeight: 66, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zig_w', meshId: 'demo_building', x: 4.38, z: 120.0, width: 8.0, depth: 17.5, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zig_e', meshId: 'demo_building', x: 25.62, z: 120.0, width: 8.0, depth: 17.5, visualHeight: 38, rotationY: 0, coverType: 'FULL_WALL' },
-      // 6D. TWIN_TOWER_PLINTH (Diagonally offset 62m & 50m towers + opposing 28m podiums across 4.6m canyon)
-      { id: 'sc_p2_ttp_lt', meshId: 'demo_building', x: 52.7, z: 114.2, width: 14.0, depth: 13.0, visualHeight: 62, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_ttp_lp', meshId: 'demo_building', x: 52.7, z: 125.82, width: 14.0, depth: 10.0, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_ttp_rt', meshId: 'demo_building', x: 71.3, z: 125.8, width: 14.0, depth: 13.0, visualHeight: 50, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_ttp_rp', meshId: 'demo_building', x: 71.3, z: 114.18, width: 14.0, depth: 10.0, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-
-      // Row 7 (z = 144..172): Priority 2 — SPRAWL_MAZE (SERVICE_TRENCH variants)
-      // 7A. LINEAR_TRENCH (Continuous enclosed 4.0m straight-through trench; stepped flank walls >=28m joined by 0.12m seams)
-      { id: 'sc_p2_trn_n1', meshId: 'demo_building', x: -67.12, z: 151.5, width: 12.0, depth: 9.5, visualHeight: 40, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_trn_n2', meshId: 'demo_building', x: -55.0, z: 151.5, width: 12.0, depth: 9.5, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_trn_n3', meshId: 'demo_building', x: -42.88, z: 151.5, width: 12.0, depth: 9.5, visualHeight: 38, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_trn_s1', meshId: 'demo_building', x: -67.12, z: 164.5, width: 12.0, depth: 9.5, visualHeight: 30, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_trn_s2', meshId: 'demo_building', x: -55.0, z: 164.5, width: 12.0, depth: 9.5, visualHeight: 42, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_trn_s3', meshId: 'demo_building', x: -42.88, z: 164.5, width: 12.0, depth: 9.5, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_trn_gen', meshId: 'demo_cover_mid', x: -65.0, z: 156.95, width: 3.0, depth: 1.25, visualHeight: 2.35, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_trn_pipe', meshId: 'demo_cover_low', x: -55.0, z: 159.15, width: 3.4, depth: 1.05, visualHeight: 1.15, rotationY: 0, coverType: 'LOW_COVER' },
-      { id: 'sc_p2_trn_gen2', meshId: 'demo_cover_mid', x: -45.0, z: 156.95, width: 2.8, depth: 1.25, visualHeight: 2.25, rotationY: 0, coverType: 'MID_COVER' },
-      // 7B. CROSS_TRENCH (Intersecting '+' of two 4.0m trenches + 4 tenement quadrants >=28m + utility housings)
-      { id: 'sc_p2_crs_nw', meshId: 'demo_building', x: -12.0, z: 151.5, width: 18.0, depth: 9.5, visualHeight: 40, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_crs_ne', meshId: 'demo_building', x: 12.0, z: 151.5, width: 18.0, depth: 9.5, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_crs_sw', meshId: 'demo_building', x: -12.0, z: 164.5, width: 18.0, depth: 9.5, visualHeight: 30, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_crs_se', meshId: 'demo_building', x: 12.0, z: 164.5, width: 18.0, depth: 9.5, visualHeight: 44, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_crs_c1', meshId: 'demo_cover_mid', x: -11.0, z: 156.95, width: 3.0, depth: 1.25, visualHeight: 2.35, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_crs_c2', meshId: 'demo_cover_low', x: 11.0, z: 159.15, width: 3.2, depth: 1.05, visualHeight: 1.15, rotationY: 0, coverType: 'LOW_COVER' },
-      { id: 'sc_p2_crs_c3', meshId: 'demo_cover_mid', x: 1.15, z: 150.5, width: 3.0, depth: 1.25, visualHeight: 2.25, rotationY: 1.57, coverType: 'MID_COVER' },
-      // 7C. Z_BAFFLE (Dogleg chicane trench jogging around 1-story 5.2m central transformer bunker flanked by 36m tenements)
-      { id: 'sc_p2_zb_lw', meshId: 'demo_building', x: 40.5, z: 153.5, width: 11.0, depth: 14.0, visualHeight: 38, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zb_ls', meshId: 'demo_building', x: 40.5, z: 167.5, width: 11.0, depth: 6.0, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zb_c', meshId: 'demo_building', x: 55.5, z: 162.5, width: 11.0, depth: 14.0, visualHeight: 5.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zb_cn', meshId: 'demo_building', x: 55.5, z: 148.5, width: 11.0, depth: 6.0, visualHeight: 32, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zb_rw', meshId: 'demo_building', x: 70.5, z: 153.5, width: 11.0, depth: 14.0, visualHeight: 36, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zb_rs', meshId: 'demo_building', x: 70.5, z: 167.5, width: 11.0, depth: 6.0, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_zb_cov1', meshId: 'demo_cover_mid', x: 46.9, z: 158.0, width: 3.0, depth: 1.25, visualHeight: 2.35, rotationY: 1.57, coverType: 'MID_COVER' },
-      { id: 'sc_p2_zb_cov2', meshId: 'demo_cover_low', x: 64.1, z: 156.0, width: 3.2, depth: 1.05, visualHeight: 1.15, rotationY: 1.57, coverType: 'LOW_COVER' },
-
-      // Row 8 (z = 182..210): Priority 2 — CARGO_FRINGE (INDUSTRIAL_YARD variants)
-      // 8A. SIDE_WAREHOUSE (32m mega-warehouse + parallel container rows + 5.2m outer concrete piers)
-      { id: 'sc_p2_yrd_wh', meshId: 'demo_building', x: -71.0, z: 196.0, width: 14.0, depth: 24.0, visualHeight: 32, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_yrd_c1', meshId: 'demo_cover_mid', x: -56.5, z: 189.2, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_yrd_c2', meshId: 'demo_cover_mid', x: -49.0, z: 189.2, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_yrd_c3', meshId: 'demo_cover_mid', x: -41.5, z: 189.2, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_yrd_c4', meshId: 'demo_cover_mid', x: -56.5, z: 195.6, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_yrd_c5', meshId: 'demo_cover_mid', x: -49.0, z: 195.6, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_yrd_p1', meshId: 'demo_building', x: -58.0, z: 204.5, width: 2.4, depth: 2.4, visualHeight: 5.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_yrd_p2', meshId: 'demo_building', x: -49.0, z: 204.5, width: 2.4, depth: 2.4, visualHeight: 5.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_yrd_p3', meshId: 'demo_building', x: -40.0, z: 204.5, width: 2.4, depth: 2.4, visualHeight: 5.2, rotationY: 0, coverType: 'FULL_WALL' },
-      // 8B. CORRIDOR_YARD (Twin parallel 30m/34m factory halls framing central container corridor + 5.4m entrance piers)
-      { id: 'sc_p2_cor_w', meshId: 'demo_building', x: -17.5, z: 196.0, width: 10.0, depth: 24.0, visualHeight: 30, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_cor_e', meshId: 'demo_building', x: 17.5, z: 196.0, width: 10.0, depth: 24.0, visualHeight: 34, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_cor_c1', meshId: 'demo_cover_mid', x: -3.2, z: 192.0, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 1.57, coverType: 'MID_COVER' },
-      { id: 'sc_p2_cor_c2', meshId: 'demo_cover_mid', x: 3.2, z: 192.0, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 1.57, coverType: 'MID_COVER' },
-      { id: 'sc_p2_cor_c3', meshId: 'demo_cover_mid', x: -3.2, z: 200.0, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 1.57, coverType: 'MID_COVER' },
-      { id: 'sc_p2_cor_c4', meshId: 'demo_cover_mid', x: 3.2, z: 200.0, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 1.57, coverType: 'MID_COVER' },
-      { id: 'sc_p2_cor_p1', meshId: 'demo_building', x: -6.5, z: 185.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_cor_p2', meshId: 'demo_building', x: 6.5, z: 185.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_cor_p3', meshId: 'demo_building', x: -6.5, z: 207.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_cor_p4', meshId: 'demo_building', x: 6.5, z: 207.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      // 8C. CORNER_STAGE (L-shaped 30m factory + 42m silo opening onto 5.4m concrete pier grid + slotted containers)
-      { id: 'sc_p2_stg_hall', meshId: 'demo_building', x: 43.0, z: 189.5, width: 18.0, depth: 11.0, visualHeight: 30, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_silo', meshId: 'demo_building', x: 38.5, z: 201.12, width: 9.0, depth: 12.0, visualHeight: 42, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p1', meshId: 'demo_building', x: 56.0, z: 186.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p2', meshId: 'demo_building', x: 66.5, z: 186.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p3', meshId: 'demo_building', x: 77.0, z: 186.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p4', meshId: 'demo_building', x: 56.0, z: 196.5, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p5', meshId: 'demo_building', x: 66.5, z: 196.5, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p6', meshId: 'demo_building', x: 77.0, z: 196.5, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p7', meshId: 'demo_building', x: 56.0, z: 207.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p8', meshId: 'demo_building', x: 66.5, z: 207.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_p9', meshId: 'demo_building', x: 77.0, z: 207.0, width: 2.4, depth: 2.4, visualHeight: 5.4, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_p2_stg_c1', meshId: 'demo_cover_mid', x: 61.25, z: 191.25, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_stg_c2', meshId: 'demo_cover_mid', x: 71.75, z: 191.25, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_p2_stg_c3', meshId: 'demo_cover_mid', x: 61.25, z: 201.75, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 1.57, coverType: 'MID_COVER' },
-      { id: 'sc_p2_stg_c4', meshId: 'demo_cover_mid', x: 71.75, z: 201.75, width: 6.0, depth: 2.4, visualHeight: 2.45, rotationY: 0, coverType: 'MID_COVER' },
-
-      // Row 9 (z = 224..288): Corporate Compounds Showcase
-      // 9A. STANDARD COMPOUND (-80..-24, 224..272) — perimeter walls, 2 GATEs, 1 BREACH, HQ structures & yard cover
-      { id: 'sc_cs_w_n', meshId: 'compound_wall_kurogane', x: -52.0, z: 225.1, width: 53.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_w_s1', meshId: 'compound_wall_kurogane', x: -68.0, z: 270.9, width: 21.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_w_s2', meshId: 'compound_wall_kurogane', x: -36.0, z: 270.9, width: 21.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_w_w1', meshId: 'compound_wall_kurogane', x: -78.9, z: 234.5, width: 2.2, depth: 16.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_w_w2', meshId: 'compound_wall_kurogane', x: -78.9, z: 261.5, width: 2.2, depth: 16.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_w_e1', meshId: 'compound_wall_kurogane', x: -25.1, z: 233.5, width: 2.2, depth: 14.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_w_e2', meshId: 'compound_wall_kurogane', x: -25.1, z: 262.5, width: 2.2, depth: 14.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_hq_1', meshId: 'demo_hq', x: -58.0, z: 239.0, width: 18.0, depth: 14.0, visualHeight: 46, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_hq_2', meshId: 'demo_hq', x: -39.0, z: 237.0, width: 12.0, depth: 12.0, visualHeight: 30, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_hq_3', meshId: 'demo_hq', x: -64.0, z: 257.0, width: 12.0, depth: 10.0, visualHeight: 20, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cs_cov_1', meshId: 'demo_vehicle_mid', x: -46.0, z: 261.0, width: 6.0, depth: 2.4, visualHeight: 2.4, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_cs_cov_2', meshId: 'demo_cover_mid', x: -37.0, z: 253.0, width: 3.2, depth: 2.2, visualHeight: 2.1, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_cs_cov_3', meshId: 'demo_cover_low', x: -53.0, z: 255.0, width: 4.0, depth: 1.2, visualHeight: 1.15, rotationY: 0, coverType: 'LOW_COVER' },
-
-      // 9B. MEGA COMPOUND (L-Shaped Fortress: -12..80, 224..288) — perimeter walls, 3 GATEs, 1 BREACH, Citadel + Wings + Skybridge
-      { id: 'sc_cm_w_n1', meshId: 'compound_wall_kurogane', x: 8.5, z: 225.1, width: 38.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_n2', meshId: 'compound_wall_kurogane', x: 59.5, z: 225.1, width: 38.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_e', meshId: 'compound_wall_kurogane', x: 78.9, z: 256.0, width: 2.2, depth: 60.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_s1', meshId: 'compound_wall_kurogane', x: 43.0, z: 286.9, width: 16.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_s2', meshId: 'compound_wall_kurogane', x: 71.0, z: 286.9, width: 16.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_in_v', meshId: 'compound_wall_kurogane', x: 35.1, z: 273.0, width: 2.2, depth: 25.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_in_h1', meshId: 'compound_wall_kurogane', x: -3.5, z: 256.9, width: 14.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_in_h2', meshId: 'compound_wall_kurogane', x: 26.0, z: 256.9, width: 15.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_w1', meshId: 'compound_wall_kurogane', x: -10.9, z: 230.5, width: 2.2, depth: 10.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_w_w2', meshId: 'compound_wall_kurogane', x: -10.9, z: 251.5, width: 2.2, depth: 10.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_hq_citadel', meshId: 'demo_hq', x: 48.0, z: 241.0, width: 24.0, depth: 18.0, visualHeight: 62, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_hq_west', meshId: 'demo_hq', x: 9.0, z: 241.0, width: 16.0, depth: 14.0, visualHeight: 42, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_hq_ne', meshId: 'demo_hq', x: 69.0, z: 240.0, width: 10.0, depth: 16.0, visualHeight: 34, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_hq_se1', meshId: 'demo_hq', x: 50.0, z: 269.0, width: 16.0, depth: 12.0, visualHeight: 38, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_hq_se2', meshId: 'demo_hq', x: 68.0, z: 270.0, width: 11.0, depth: 14.0, visualHeight: 24, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_cm_cov_1', meshId: 'demo_vehicle_mid', x: 26.0, z: 235.0, width: 6.4, depth: 2.6, visualHeight: 2.5, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_cm_cov_2', meshId: 'demo_cover_mid', x: 26.0, z: 248.0, width: 3.4, depth: 2.2, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_cm_cov_3', meshId: 'demo_cover_low', x: 11.0, z: 251.5, width: 4.2, depth: 1.2, visualHeight: 1.15, rotationY: 0, coverType: 'LOW_COVER' },
-      { id: 'sc_cm_cov_4', meshId: 'demo_vehicle_mid', x: 57.0, z: 280.0, width: 5.2, depth: 2.2, visualHeight: 2.1, rotationY: 0, coverType: 'MID_COVER' },
-
-      // Row 10 (z = 304..372): MEGA DATA_VAULT_CAMPUS & SUPER_MEGA MEGACORP_ARCOLOGY
-      // 10A. MEGA: DATA_VAULT_CAMPUS (-80..-12, 304..364) — 3x2 chunky server-vault grid + security corridors
-      { id: 'sc_mv_w_n1', meshId: 'compound_wall_kurogane', x: -65.5, z: 305.1, width: 26.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_w_n2', meshId: 'compound_wall_kurogane', x: -26.5, z: 305.1, width: 26.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_w_s1', meshId: 'compound_wall_kurogane', x: -65.5, z: 362.9, width: 26.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_w_s2', meshId: 'compound_wall_kurogane', x: -26.5, z: 362.9, width: 26.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_w_e', meshId: 'compound_wall_kurogane', x: -13.1, z: 334.0, width: 2.2, depth: 56.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_w_w1', meshId: 'compound_wall_kurogane', x: -78.9, z: 317.0, width: 2.2, depth: 21.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_w_w2', meshId: 'compound_wall_kurogane', x: -78.9, z: 351.0, width: 2.2, depth: 21.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_hq_1', meshId: 'demo_hq', x: -64.0, z: 322.0, width: 14.0, depth: 14.0, visualHeight: 52, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_hq_2', meshId: 'demo_hq', x: -46.0, z: 322.0, width: 14.0, depth: 14.0, visualHeight: 36, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_hq_3', meshId: 'demo_hq', x: -28.0, z: 322.0, width: 14.0, depth: 14.0, visualHeight: 42, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_hq_4', meshId: 'demo_hq', x: -64.0, z: 344.0, width: 14.0, depth: 14.0, visualHeight: 30, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_hq_5', meshId: 'demo_hq', x: -46.0, z: 344.0, width: 14.0, depth: 14.0, visualHeight: 46, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_hq_6', meshId: 'demo_hq', x: -28.0, z: 344.0, width: 14.0, depth: 14.0, visualHeight: 34, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_mv_cov_1', meshId: 'demo_cover_mid', x: -55.0, z: 333.0, width: 3.4, depth: 2.0, visualHeight: 2.1, rotationY: 0, coverType: 'MID_COVER' },
-      { id: 'sc_mv_cov_2', meshId: 'demo_cover_low', x: -37.0, z: 333.0, width: 4.0, depth: 1.2, visualHeight: 1.15, rotationY: 0, coverType: 'LOW_COVER' },
-
-      // 10B. SUPER_MEGA: MEGACORP_ARCOLOGY (-2..82, 304..372) — Twin colossal stepped citadels + skybridge + central spine
-      { id: 'sc_sm_w_n1', meshId: 'compound_wall_kurogane', x: 16.5, z: 305.1, width: 34.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_w_n2', meshId: 'compound_wall_kurogane', x: 63.5, z: 305.1, width: 34.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_w_s1', meshId: 'compound_wall_kurogane', x: 16.5, z: 370.9, width: 34.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_w_s2', meshId: 'compound_wall_kurogane', x: 63.5, z: 370.9, width: 34.0, depth: 2.2, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_w_w1', meshId: 'compound_wall_kurogane', x: -0.9, z: 318.5, width: 2.2, depth: 24.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_w_w2', meshId: 'compound_wall_kurogane', x: -0.9, z: 357.5, width: 2.2, depth: 24.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_w_e1', meshId: 'compound_wall_kurogane', x: 80.9, z: 319.5, width: 2.2, depth: 26.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_w_e2', meshId: 'compound_wall_kurogane', x: 80.9, z: 356.5, width: 2.2, depth: 26.0, visualHeight: 6.2, rotationY: 0, coverType: 'FULL_WALL' },
-      // West Citadel (68m tower + 38m shoulder + 28m podium, 0.12m seams)
-      { id: 'sc_sm_hq_l_tower', meshId: 'demo_hq', x: 22.0, z: 331.0, width: 16.0, depth: 15.0, visualHeight: 68, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_hq_l_sh', meshId: 'demo_hq', x: 9.88, z: 331.0, width: 8.0, depth: 15.0, visualHeight: 38, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_hq_l_pod', meshId: 'demo_hq', x: 17.94, z: 344.62, width: 24.12, depth: 12.0, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      // East Citadel (62m tower + 36m shoulder + 28m podium, 0.12m seams)
-      { id: 'sc_sm_hq_r_tower', meshId: 'demo_hq', x: 58.0, z: 331.0, width: 16.0, depth: 15.0, visualHeight: 62, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_hq_r_sh', meshId: 'demo_hq', x: 70.12, z: 331.0, width: 8.0, depth: 15.0, visualHeight: 36, rotationY: 0, coverType: 'FULL_WALL' },
-      { id: 'sc_sm_hq_r_pod', meshId: 'demo_hq', x: 62.06, z: 344.62, width: 24.12, depth: 12.0, visualHeight: 28, rotationY: 0, coverType: 'FULL_WALL' },
-      // Central Fortified Spine Cover
-      { id: 'sc_sm_cov_1', meshId: 'demo_vehicle_mid', x: 40.0, z: 325.0, width: 6.4, depth: 2.6, visualHeight: 2.5, rotationY: 1.57, coverType: 'MID_COVER' },
-      { id: 'sc_sm_cov_2', meshId: 'demo_cover_low', x: 40.0, z: 338.0, width: 4.4, depth: 1.4, visualHeight: 1.2, rotationY: 0, coverType: 'LOW_COVER' },
-      { id: 'sc_sm_cov_3', meshId: 'demo_vehicle_mid', x: 40.0, z: 351.0, width: 5.4, depth: 2.3, visualHeight: 2.2, rotationY: 1.57, coverType: 'MID_COVER' },
-    ],
+    blocks,
     zones: [
-      { id: 'sc_spawn', type: 'SPAWN_AIRLOCK', x: 0, z: 2, radius: 2.5 },
-      { id: 'sc_extract', type: 'EXTRACTION_PAD', x: -12, z: 14, radius: 4.5 },
-      { id: 'sc_vault', type: 'RD_VAULT', x: 12, z: 14, radius: 3.0 },
+      { id: 'sc_spawn', type: 'SPAWN_AIRLOCK', x: -205, z: -275, radius: 2.5 },
+      { id: 'sc_extract', type: 'EXTRACTION_PAD', x: -239, z: -275, radius: 4.5 },
+      { id: 'sc_vault', type: 'RD_VAULT', x: -171, z: -275, radius: 3.0 },
     ],
     lootSpawns: [
-      { x: 12, z: 14, tier: 3 },
-      { x: 0, z: -4, tier: 2 },
+      { x: -171, z: -275, tier: 3 },
+      { x: -196, z: -275, tier: 2 },
     ],
   };
 
@@ -818,8 +386,8 @@ export function createShowcaseSceneData(): ShowcaseSceneData {
     {
       id: 'sc_ent_player',
       kind: 'PLAYER',
-      x: -18,
-      z: 2,
+      x: -223,
+      z: -275,
       vx: 0,
       vz: 0,
       yaw: -Math.PI * 0.25,
@@ -833,121 +401,174 @@ export function createShowcaseSceneData(): ShowcaseSceneData {
       osActive: false,
       stealthAlpha: 1,
     },
-    {
-      id: 'sc_ent_drone',
-      kind: 'AI_DRONE',
-      x: -9,
-      z: 2,
-      vx: 0,
-      vz: 0,
-      yaw: Math.PI * 0.35,
-      hp: 55,
-      maxHp: 55,
-      shield: 20,
-      maxShield: 20,
-    },
-    {
-      id: 'sc_ent_loot',
-      kind: 'LOOT',
-      x: 9,
-      z: 2,
-      yaw: 0,
-      itemId: 'kestrel_ar',
-    },
-    {
-      id: 'sc_ent_deathbox',
-      kind: 'LOOT_CONTAINER',
-      x: 18,
-      z: 2,
-      yaw: 0,
-      itemId: 'deathbox',
-    },
-    {
-      id: 'sc_ent_vault',
-      kind: 'LOOT_CONTAINER',
-      x: 12,
-      z: 14,
-      yaw: 0,
-      itemId: 'VAULT',
-    },
+    { id: 'sc_ent_drone', kind: 'AI_DRONE', x: -214, z: -275, vx: 0, vz: 0, yaw: Math.PI * 0.35, hp: 55, maxHp: 55, shield: 20, maxShield: 20 },
+    { id: 'sc_ent_loot', kind: 'LOOT', x: -196, z: -275, yaw: 0, itemId: 'kestrel_ar' },
+    { id: 'sc_ent_deathbox', kind: 'LOOT_CONTAINER', x: -187, z: -275, yaw: 0, itemId: 'deathbox' },
+    { id: 'sc_ent_vault', kind: 'LOOT_CONTAINER', x: -171, z: -275, yaw: 0, itemId: 'VAULT' },
   ];
 
   const labels: ShowcaseLabel[] = [
-    // Row 1: Buildings, Walls & Skybridge
-    { text: 'manifold_support_pier', x: -69, y: 8.6, z: -31 },
-    { text: 'demo_building (Mid-Rise)', x: -56, y: 15.2, z: -31 },
-    { text: 'demo_building (High-Rise)', x: -41, y: 31.2, z: -31 },
-    { text: 'Skybridge (y=14m)', x: -31, y: 16.8, z: -31 },
-    { text: 'demo_building (High-Rise)', x: -21, y: 29.2, z: -31 },
-    { text: 'demo_hq (Compound HQ)', x: 3, y: 25.2, z: -31 },
-    { text: 'compound_wall', x: 22, y: 7.4, z: -31 },
-    { text: 'bulkhead_bastion_wall', x: 37, y: 17.2, z: -31 },
-    { text: 'convoy_wreck_barrier', x: 52, y: 7.8, z: -31 },
-    { text: 'collapse_rubble_wall', x: 66, y: 10.8, z: -31 },
-    { text: 'rail_corridor_wall (4.5m)', x: 80, y: 5.8, z: -31 },
+    // Gallery 3: Boundaries + All 3 Corp Walls
+    { text: 'GALLERY 3 // PERIMETER, MACRO BOUNDARIES & ALL 3 CORP WALLS', x: -206, y: 14.0, z: -369, isSection: true },
+    { text: 'compound_wall_kurogane (6.2m)', x: -358, y: 7.4, z: -358, assetId: 'compound_wall_kurogane' },
+    { text: 'compound_wall_vanguard (6.0m)', x: -332, y: 7.2, z: -358, assetId: 'compound_wall_kurogane' },
+    { text: 'compound_wall_aegis (5.6m)', x: -306, y: 6.8, z: -358, assetId: 'compound_wall_kurogane' },
+    { text: 'bulkhead_bastion_wall (16m)', x: -274, y: 17.2, z: -358, assetId: 'bulkhead_bastion_wall' },
+    { text: 'bulkhead_buttress (14m)', x: -259, y: 15.2, z: -358, assetId: 'bulkhead_buttress' },
+    { text: 'convoy_wreck_barrier', x: -232, y: 7.8, z: -358, assetId: 'convoy_wreck_barrier' },
+    { text: 'collapse_rubble_wall (9.5m)', x: -202, y: 10.8, z: -358, assetId: 'collapse_rubble_wall' },
+    { text: 'quarantine_wall (8m)', x: -172, y: 9.2, z: -358, assetId: 'quarantine_wall' },
+    { text: 'rail_corridor_wall (4.5m)', x: -142, y: 5.8, z: -358, assetId: 'rail_corridor_wall' },
+    { text: 'manifold_support_pier (7.5m)', x: -116, y: 8.8, z: -358, assetId: 'manifold_support_pier' },
+    { text: 'jackknifed_hauler (12m)', x: -86, y: 5.4, z: -358, assetId: 'jackknifed_hauler' },
+    { text: 'rubble_pile_edge', x: -56, y: 3.4, z: -358, assetId: 'rubble_pile_edge' },
 
-    // Row 2: Real Gray-Box Cover Props
-    { text: 'LOW_OBSTACLE: demo_obstacle_low (shoot-over)', x: -68, y: 1.4, z: -11 },
-    { text: 'LOW: demo_cover_low', x: -54, y: 2.0, z: -11 },
-    { text: 'LOW: highway_median_barrier', x: -38, y: 2.0, z: -11 },
-    { text: 'MID: demo_cover_mid', x: -18, y: 2.8, z: -11 },
-    { text: 'MID: evac_scanner_booth', x: 0, y: 3.1, z: -11 },
-    { text: 'MID: demo_vehicle_mid', x: 18, y: 2.8, z: -11 },
-    { text: 'MID: highway_convoy_wreck', x: 36, y: 2.7, z: -11 },
-    { text: 'MID: derailed_freight_car', x: 56, y: 3.4, z: -11 },
+    // Gallery 2: Cover & Street Props
+    { text: 'GALLERY 2 // COVER PROPS, VEHICLES & RAIL', x: -208, y: 8.0, z: -330, isSection: true },
+    { text: 'LOW_OBSTACLE: demo_obstacle_low', x: -332, y: 1.5, z: -318, assetId: 'demo_obstacle_low' },
+    { text: 'LOW: demo_cover_low', x: -312, y: 2.1, z: -318, assetId: 'demo_cover_low' },
+    { text: 'LOW: highway_median_barrier', x: -288, y: 2.1, z: -318, assetId: 'highway_median_barrier' },
+    { text: 'LOW: rail_wall_rubble', x: -264, y: 2.2, z: -318, assetId: 'rail_wall_rubble' },
+    { text: 'MID: demo_cover_mid', x: -244, y: 3.1, z: -318, assetId: 'demo_cover_mid' },
+    { text: 'MID: evac_scanner_booth', x: -220, y: 3.3, z: -318, assetId: 'evac_scanner_booth' },
+    { text: 'MID: substation_transformer', x: -194, y: 3.1, z: -318, assetId: 'substation_transformer' },
+    { text: 'MID: gantry_container_stack', x: -170, y: 3.5, z: -318, assetId: 'gantry_container_stack' },
+    { text: 'VEH: demo_vehicle_mid', x: -146, y: 3.0, z: -318, assetId: 'demo_vehicle_mid' },
+    { text: 'VEH: highway_convoy_wreck', x: -122, y: 2.9, z: -318, assetId: 'highway_convoy_wreck' },
+    { text: 'RAIL: derailed_freight_car', x: -90, y: 3.6, z: -318, assetId: 'derailed_freight_car' },
 
-    // Row 3: Entities & Zones
-    { text: 'Remote Proxy', x: -18, y: 2.0, z: 2 },
-    { text: 'Corp Security Drone', x: -9, y: 1.8, z: 2 },
-    { text: 'Floor Loot Drop', x: 9, y: 1.4, z: 2 },
-    { text: 'Death Box', x: 18, y: 1.6, z: 2 },
-    { text: 'EXTRACTION_PAD', x: -12, y: 2.2, z: 14 },
-    { text: 'RD_VAULT + Crate', x: 12, y: 3.4, z: 14 },
-    { text: 'Objective Anchor', x: 30, y: 1.4, z: 14 },
+    // Gallery 1: Entities, Zones & Human Scale
+    { text: 'GALLERY 1 // ENTITIES, ZONES & HUMAN SCALE (1.56m vs REAL p50 TOWERS)', x: -205, y: 8.0, z: -290, isSection: true },
+    { text: 'Real p50 HK Tower (34×22×65m)', x: -309, y: 16.0, z: -275, assetId: 'demo_building' },
+    { text: '1F Gatehouse (5.2m)', x: -269, y: 6.4, z: -275, assetId: 'demo_building' },
+    { text: 'EXTRACTION_PAD', x: -239, y: 2.6, z: -275, assetId: 'zone_extraction' },
+    { text: 'Operator Proxy (1.56m)', x: -223, y: 2.2, z: -275, assetId: 'entity_player' },
+    { text: 'Corp Security Drone', x: -214, y: 2.0, z: -275, assetId: 'entity_drone' },
+    { text: 'SPAWN_AIRLOCK', x: -205, y: 1.8, z: -275, assetId: 'zone_extraction' },
+    { text: 'Floor Loot', x: -196, y: 1.5, z: -275, assetId: 'entity_loot' },
+    { text: 'Death Box', x: -187, y: 1.8, z: -275, assetId: 'entity_loot' },
+    { text: 'RD_VAULT + Crate', x: -171, y: 3.4, z: -275, assetId: 'zone_extraction' },
+    { text: 'Objective Anchor', x: -153, y: 1.8, z: -275 },
+    { text: 'Real p50 Corp HQ (38×28×64m)', x: -101, y: 16.0, z: -275, assetId: 'demo_hq' },
 
-    // Row 4: Organic Layout Set-Pieces
-    { text: 'VENTILATION_SHAFT + Overhead Pipe', x: -54, y: 7.6, z: 14 },
-    { text: 'INCINERATOR_PIT', x: -32, y: 1.8, z: 14 },
-    { text: 'COOLING_BASIN', x: 52, y: 1.8, z: 14 },
-    { text: 'At-Grade HIGHWAY', x: -41, y: 1.4, z: 36 },
-    { text: 'Civic Plaza', x: 0, y: 1.4, z: 36 },
-    { text: 'At-Grade FREIGHT_RAIL', x: 41, y: 1.4, z: 36 },
+    // Gallery 4: Road Hierarchy (Roads Only)
+    { text: 'GALLERY 4 // 4-TIER ROAD HIERARCHY, RAIL & EVAC (ROADS ONLY)', x: -215, y: 8.0, z: -252, isSection: true },
+    { text: 'GRADE CROSSING (Rail × Highway)', x: -308, y: 3.0, z: -242, assetId: 'road_hierarchy' },
+    { text: 'EVAC CHECKPOINT', x: -308, y: 3.6, z: -230, assetId: 'evac_scanner_booth' },
+    { text: 'TIER 1: HIGHWAY (22m)', x: -308, y: 2.6, z: -202, assetId: 'road_hierarchy' },
+    { text: 'TIER 2: BOULEVARD (14m)', x: -276, y: 2.6, z: -222, assetId: 'road_hierarchy' },
+    { text: 'TIER 3A: COLLECTOR (8.5m)', x: -252, y: 2.6, z: -200, assetId: 'road_hierarchy' },
+    { text: 'TIER 3B: LOCAL STREET (5.5m)', x: -202, y: 2.6, z: -200, assetId: 'road_hierarchy' },
+    { text: 'TIER 4: PEDESTRIAN ALLEY (4.8m)', x: -145, y: 2.6, z: -222, assetId: 'road_hierarchy' },
+    { text: 'CIVIC PLAZA', x: -102, y: 3.6, z: -222, assetId: 'road_hierarchy' },
 
-    // Row 5: Path Hierarchy Showcase (How Highway -> Boulevard -> Collector -> Local -> Pedestrian should connect)
-    { text: 'TIER 1: HIGHWAY (20m, yellow dashes)', x: -64, y: 2.2, z: 54 },
-    { text: 'TIER 2: BOULEVARD (14m, white dashes + raised sidewalks)', x: -42, y: 2.2, z: 73 },
-    { text: 'TIER 3A: COLLECTOR (8.5m, dashes + crosswalks)', x: -24, y: 2.2, z: 54 },
-    { text: 'TIER 3B: LOCAL STREET (5.5m, edge lines + stop bar)', x: 8, y: 2.2, z: 54 },
-    { text: 'TIER 4: PEDESTRIAN ALLEY (bollards -> no cars)', x: 39, y: 2.2, z: 73 },
-    { text: 'TIER 4: PEDESTRIAN PLAZA', x: 64, y: 3.4, z: 73 },
+    // Gallery 5: All 8 City Utilities
+    { text: 'GALLERY 5 // ALL 8 CITY UTILITIES (REAL R=28m, PIT=15.5m) & 3 PIPES', x: 185, y: 14.0, z: -355, isSection: true },
+    { text: 'VENTILATION_SHAFT (R=28m, Pit=15.5m)', x: 65, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'STEAM_CONDUIT (y=6.5m)', x: 105, y: 8.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'TURBINE_WELL (R=28m, 10 blades)', x: 145, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'INCINERATOR_PIT (R=28m, -14m)', x: 225, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'SINKHOLE_CHASM (R=28m, -14m)', x: 305, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'PIPE_MANIFOLD_HUB (R=28m)', x: 65, y: 8.8, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'COOLANT_MAIN (y=7.8m)', x: 105, y: 9.5, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'SUBSTATION_YARD (R=28m)', x: 145, y: 3.4, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'POWER_TRUSS (y=9.0m)', x: 185, y: 10.6, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'CARGO_GANTRY_YARD (R=28m)', x: 225, y: 3.6, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'COOLING_BASIN (R=28m)', x: 305, y: 3.2, z: -238, assetId: 'utility_set_pieces' },
 
-    // Row 6: CANYON_CORE — MONOLITH_SLAB variants
-    { text: 'MONOLITH: STEPPED_PODIUM (16m + 28m + 58m)', x: -67, y: 18.5, z: 127 },
-    { text: 'MONOLITH: BLOCK_CLUSTER + TWIN_SLABS', x: -27, y: 4.5, z: 121 },
-    { text: 'MONOLITH: ZIGGURAT (18m + 64m + 32m)', x: 15, y: 20.5, z: 128 },
-    { text: 'MONOLITH: TWIN_TOWER_PLINTH (4.6m Canyon)', x: 62, y: 4.5, z: 120 },
+    // Gallery 6A: CANYON_CORE — all 4 MONOLITH_SLAB variants
+    { text: 'GALLERY 6A // CANYON_CORE — ALL 4 MONOLITH_SLAB VARIANTS (100×72m)', x: 0, y: 24.0, z: -184, isSection: true },
+    ...canyonBlocks.map((cb) => ({
+      text: `MONOLITH: ${cb.blockLayoutVariant ?? 'STEPPED_PODIUM'} (100×72m)`,
+      x: cb.centroid.x,
+      y: 26.0,
+      z: cb.centroid.z,
+      assetId: 'demo_building',
+    })),
 
-    // Row 7: SPRAWL_MAZE — SERVICE_TRENCH variants
-    { text: 'TRENCH: LINEAR_TRENCH (Continuous 4m Alley)', x: -55, y: 4.5, z: 158 },
-    { text: 'TRENCH: CROSS_TRENCH (4-Way + Hub)', x: 0, y: 4.5, z: 158 },
-    { text: 'TRENCH: Z_BAFFLE (Chicane + Bunker)', x: 55, y: 4.5, z: 158 },
+    // Gallery 6B: SPRAWL_MAZE — all 3 SERVICE_TRENCH variants
+    { text: 'GALLERY 6B // SPRAWL_MAZE — ALL 3 SERVICE_TRENCH VARIANTS (84×62m)', x: 0, y: 20.0, z: -98, isSection: true },
+    ...sprawlBlocks.map((cb) => ({
+      text: `TRENCH: ${cb.blockLayoutVariant ?? 'LINEAR_TRENCH'} (84×62m)`,
+      x: cb.centroid.x,
+      y: 18.0,
+      z: cb.centroid.z,
+      assetId: 'demo_building',
+    })),
 
-    // Row 8: CARGO_FRINGE — INDUSTRIAL_YARD variants
-    { text: 'YARD: SIDE_WAREHOUSE + Containers + Piers', x: -56, y: 4.5, z: 196 },
-    { text: 'YARD: CORRIDOR_YARD (Twin Factories)', x: 0, y: 4.5, z: 196 },
-    { text: 'YARD: CORNER_STAGE (L-Factory + Pier Grid)', x: 56, y: 4.5, z: 196 },
+    // Gallery 6C: CARGO_FRINGE — all 3 INDUSTRIAL_YARD variants
+    { text: 'GALLERY 6C // CARGO_FRINGE — ALL 3 INDUSTRIAL_YARD VARIANTS (100×76m)', x: 0, y: 20.0, z: -22, isSection: true },
+    ...cargoBlocks.map((cb) => ({
+      text: `YARD: ${cb.blockLayoutVariant ?? 'SIDE_WAREHOUSE'} (100×76m)`,
+      x: cb.centroid.x,
+      y: 18.0,
+      z: cb.centroid.z,
+      assetId: 'demo_building',
+    })),
 
-    // Row 9: Corporate Compounds Showcase (STANDARD vs L-Shaped MEGA)
-    { text: 'STANDARD COMPOUND (56x48m, 2 Gates + 1 Breach)', x: -52, y: 8.5, z: 271 },
-    { text: 'BREACH (Blown-Out Entry)', x: -24, y: 3.5, z: 248 },
-    { text: 'MEGA COMPOUND (L-Shaped Fortress + 62m Citadel)', x: 48, y: 22.0, z: 258 },
-    { text: 'Compound Skybridge (y=18m)', x: 24.5, y: 21.0, z: 241 },
-    { text: 'GATE (Intact Checkpoint)', x: 57, y: 3.5, z: 288 },
+    // Gallery 7A: MEGA Compounds (all 3 Corp Themes + all 3 MEGA variants)
+    { text: 'GALLERY 7A // MEGA COMPOUNDS — KUROGANE / VANGUARD / AEGIS (176×136m)', x: 0, y: 26.0, z: 68, isSection: true },
+    ...megaBlocks.map((cb) => ({
+      text: `${cb.corpTheme} MEGA • ${cb.blockLayoutVariant ?? ''} (23,936m²)`,
+      x: cb.centroid.x,
+      y: 28.0,
+      z: cb.centroid.z,
+      assetId: 'demo_hq',
+    })),
 
-    // Row 10: MEGA DATA_VAULT_CAMPUS & SUPER_MEGA MEGACORP_ARCOLOGY
-    { text: 'MEGA: DATA_VAULT_CAMPUS (3x2 Vault Grid)', x: -46, y: 10.0, z: 334 },
-    { text: 'SUPER_MEGA: MEGACORP_ARCOLOGY (Twin 68m/62m Citadels)', x: 40, y: 26.0, z: 338 },
+    // Gallery 7B: SUPER_MEGA Compounds
+    { text: 'GALLERY 7B // SUPER_MEGA COMPOUNDS — ARCOLOGY & BLACKSITE (240×150m)', x: 0, y: 28.0, z: 218, isSection: true },
+    ...superBlocks.map((cb) => ({
+      text: `${cb.corpTheme} SUPER_MEGA • ${cb.blockLayoutVariant ?? ''} (36,000m²)`,
+      x: cb.centroid.x,
+      y: 32.0,
+      z: cb.centroid.z,
+      assetId: 'demo_hq',
+    })),
   ];
 
-  return { map, sampleEntities, labels };
+  const slotTargets: Record<string, ShowcaseSlotTarget> = {
+    entity_player: { x: -223, z: -275, altitude: 28 },
+    entity_drone: { x: -214, z: -275, altitude: 28 },
+    entity_loot: { x: -191, z: -275, altitude: 28 },
+    zone_extraction: { x: -239, z: -275, altitude: 36 },
+    demo_obstacle_low: { x: -332, z: -318, altitude: 26 },
+    demo_cover_low: { x: -312, z: -318, altitude: 26 },
+    highway_median_barrier: { x: -288, z: -318, altitude: 32 },
+    rail_wall_rubble: { x: -264, z: -318, altitude: 26 },
+    demo_cover_mid: { x: -244, z: -318, altitude: 28 },
+    evac_scanner_booth: { x: -220, z: -318, altitude: 32 },
+    substation_transformer: { x: -194, z: -318, altitude: 32 },
+    gantry_container_stack: { x: -170, z: -318, altitude: 36 },
+    demo_vehicle_mid: { x: -146, z: -318, altitude: 28 },
+    highway_convoy_wreck: { x: -122, z: -318, altitude: 30 },
+    derailed_freight_car: { x: -90, z: -318, altitude: 38 },
+    compound_wall_kurogane: { x: -332, z: -358, altitude: 48 },
+    bulkhead_bastion_wall: { x: -274, z: -358, altitude: 52 },
+    bulkhead_buttress: { x: -259, z: -358, altitude: 48 },
+    convoy_wreck_barrier: { x: -232, z: -358, altitude: 42 },
+    collapse_rubble_wall: { x: -202, z: -358, altitude: 44 },
+    quarantine_wall: { x: -172, z: -358, altitude: 42 },
+    rail_corridor_wall: { x: -142, z: -358, altitude: 38 },
+    manifold_support_pier: { x: -116, z: -358, altitude: 38 },
+    jackknifed_hauler: { x: -86, z: -358, altitude: 38 },
+    rubble_pile_edge: { x: -56, z: -358, altitude: 34 },
+    road_hierarchy: { x: -215, z: -222, altitude: 105 },
+    utility_set_pieces: { x: 185, z: -278, altitude: 175 },
+    demo_building: { x: 0, z: -142, altitude: 200 },
+    demo_hq: { x: 0, z: 144, altitude: 260 },
+  };
+
+  return { map, sampleEntities, labels, sections, slotTargets };
+}
+
+/**
+ * Returns the singleton cached HK-scale Asset Showcase scene containing all 3 Corp Themes
+ * and all real-scale district/compound variants populated once via `populateCityBlocks`.
+ */
+export function createShowcaseSceneData(): ShowcaseSceneData {
+  if (!cachedShowcaseScene) {
+    cachedShowcaseScene = buildShowcaseSceneData();
+  }
+  return cachedShowcaseScene;
 }

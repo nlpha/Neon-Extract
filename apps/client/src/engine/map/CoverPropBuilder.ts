@@ -116,23 +116,76 @@ export function buildCovers(
     const lowMats: THREE.Matrix4[] = [];
     const midMats: THREE.Matrix4[] = [];
     const vehMats: THREE.Matrix4[] = [];
+    const glbBucketsLayout = new Map<THREE.Material, THREE.BufferGeometry[]>();
     const dummy = new THREE.Object3D();
+
+    const tryPushLayoutGlb = (b: MapColliderBlock, fallbackMat: THREE.Material): boolean => {
+      const metrics = extractGLBMetrics(ctx.assetLoader, b.meshId);
+      if (!metrics) return false;
+      const w = b.width;
+      const d = b.depth;
+      const h = b.visualHeight;
+      const alongX = w >= d;
+      const naturalAlongX = metrics.size.x >= metrics.size.z;
+      const alignRotY = alongX === naturalAlongX ? 0 : Math.PI * 0.5;
+      const rotatedW = alongX === naturalAlongX ? metrics.size.x : metrics.size.z;
+      const rotatedD = alongX === naturalAlongX ? metrics.size.z : metrics.size.x;
+      const sx = (w * 0.96) / Math.max(0.05, rotatedW);
+      const sy = h / Math.max(0.05, metrics.size.y);
+      const sz = (d * 0.96) / Math.max(0.05, rotatedD);
+
+      const xform = new THREE.Matrix4()
+        .makeTranslation(b.x, 0, b.z)
+        .multiply(new THREE.Matrix4().makeRotationY(b.rotationY))
+        .multiply(new THREE.Matrix4().makeScale(sx, sy, sz))
+        .multiply(new THREE.Matrix4().makeRotationY(alignRotY))
+        .multiply(
+          new THREE.Matrix4().makeTranslation(-metrics.center.x, -metrics.minY, -metrics.center.z)
+        );
+
+      for (const part of metrics.parts) {
+        const geo = part.geo.clone();
+        geo.applyMatrix4(xform);
+        applyWorldBoxProjectedUVs(geo, METERS_PER_TILE_64);
+        let list = glbBucketsLayout.get(fallbackMat);
+        if (!list) {
+          list = [];
+          glbBucketsLayout.set(fallbackMat, list);
+        }
+        list.push(geo);
+      }
+      return true;
+    };
 
     for (const b of covers) {
       if (b.meshId === 'pit_void_barrier') continue; // Invisible collision rim around recessed pits
-      dummy.position.set(b.x, b.visualHeight * 0.5, b.z);
-      dummy.rotation.set(0, b.rotationY, 0);
-      dummy.scale.set(b.width, b.visualHeight, b.depth);
-      dummy.updateMatrix();
-      const mat = dummy.matrix.clone();
-      if (
+      const isVeh =
         b.meshId.includes('vehicle') ||
         b.meshId.includes('wreck') ||
         b.meshId.includes('freight') ||
         b.meshId.includes('van') ||
         b.meshId.includes('truck') ||
-        b.meshId.includes('sedan')
-      ) {
+        b.meshId.includes('sedan') ||
+        b.meshId.includes('hauler');
+      const targetMat = isVeh
+        ? vehicleDemoMat
+        : b.coverType === 'LOW_OBSTACLE'
+          ? obstacleDemoMat
+          : b.coverType === 'LOW_COVER'
+            ? lowDemoMat
+            : midDemoMat;
+
+      // Phase 5 forward-compatible hook: if a GLB is registered for this meshId, render it directly.
+      if (ctx.assetLoader?.hasLoaded(b.meshId) && tryPushLayoutGlb(b, targetMat)) {
+        continue;
+      }
+
+      dummy.position.set(b.x, b.visualHeight * 0.5, b.z);
+      dummy.rotation.set(0, b.rotationY, 0);
+      dummy.scale.set(b.width, b.visualHeight, b.depth);
+      dummy.updateMatrix();
+      const mat = dummy.matrix.clone();
+      if (isVeh) {
         vehMats.push(mat);
       } else if (b.coverType === 'LOW_OBSTACLE') {
         obsMats.push(mat);
@@ -157,6 +210,18 @@ export function buildCovers(
     addInst(lowMats, lowDemoMat);
     addInst(midMats, midDemoMat);
     addInst(vehMats, vehicleDemoMat);
+
+    for (const [mat, geos] of glbBucketsLayout.entries()) {
+      if (geos.length === 0) continue;
+      const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+      if (geos.length > 1) for (const g of geos) g.dispose();
+      if (!merged) continue;
+      ctx.tracker.trackGeo(merged);
+      const m = new THREE.Mesh(merged, mat);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      ctx.group.add(m);
+    }
     return;
   }
 

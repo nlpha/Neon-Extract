@@ -719,9 +719,21 @@ function tryPopulateMonolithSlab(
   const seam = 0.12;
   let primaryVariant: string | undefined;
 
+  const requestedVariant = cb.blockLayoutVariant;
+
   for (let b = 0; b < bayCount; b++) {
     const bayCenterU = -spanU * 0.5 + bayU * 0.5 + b * (bayU + bayGap);
-    const roll = rng();
+    const rawRoll = rng();
+    const roll =
+      requestedVariant === 'ZIGGURAT'
+        ? 0.1
+        : requestedVariant === 'TWIN_TOWER_PLINTH'
+          ? 0.3
+          : requestedVariant === 'TWIN_SLABS' || requestedVariant === 'BLOCK_CLUSTER'
+            ? 0.9
+            : requestedVariant === 'STEPPED_PODIUM'
+              ? 0.55
+              : rawRoll;
 
     // Variant 5 (~20%): HK Symmetrical Podium + Central Tower (e.g. Central Plaza / Sun Hung Kai Centre)
     if (roll < 0.2 && bayU >= 32 && spanV >= 20) {
@@ -1228,9 +1240,15 @@ function tryPopulateServiceTrench(
   let bldgSeq = 1;
   let coverSeq = 1;
   const localBuildings: MapColliderBlock[] = [];
-  const variantRoll = rng();
-
-  // Variant 1 (~33%): CROSS_TRENCH — 4 chunky Mong Kok composite mansion blocks around a '+' hawker back-alley
+  const rawVariantRoll = rng();
+  const variantRoll =
+    cb.blockLayoutVariant === 'CROSS_TRENCH'
+      ? 0.15
+      : cb.blockLayoutVariant === 'Z_BAFFLE'
+        ? 0.5
+        : cb.blockLayoutVariant === 'LINEAR_TRENCH'
+          ? 0.85
+          : rawVariantRoll;
   if (variantRoll < 0.34 && spanU >= 40 && spanV >= 32) {
     const quadU = round2((spanU - trenchW) * 0.5);
     const quadV = round2((spanV - trenchW) * 0.5);
@@ -1643,7 +1661,15 @@ function tryPopulateIndustrialYard(
   let coverSeq = 1;
   const localBuildings: MapColliderBlock[] = [];
   const apronGap = round2(randRange(rng, 4.0, 4.8));
-  const variantRoll = rng();
+  const rawVariantRoll = rng();
+  const variantRoll =
+    cb.blockLayoutVariant === 'CORRIDOR_YARD'
+      ? 0.15
+      : cb.blockLayoutVariant === 'CORNER_STAGE'
+        ? 0.5
+        : cb.blockLayoutVariant === 'SIDE_WAREHOUSE'
+          ? 0.85
+          : rawVariantRoll;
 
   // Variant 1 (~33%): CORRIDOR_YARD — Twin massive Kwai Chung Flatted Factories (44-88m) framing a compact central container dock
   if (variantRoll < 0.34 && (spanU >= 52 || spanV >= 46)) {
@@ -2580,7 +2606,20 @@ function populateCompoundBlock(
 
   if (coreRect && coreRect.spanU >= 24 && coreRect.spanV >= 20) {
     const { frame: subFrame, spanU, spanV } = coreRect;
-    const roll = rng();
+    const rawRoll = rng();
+    const reqVar = cb.blockLayoutVariant;
+    const roll =
+      reqVar === 'MEGACORP_ARCOLOGY'
+        ? 0.2
+        : reqVar === 'BLACKSITE_GRID'
+          ? 0.8
+          : reqVar === 'FORTRESS_CITADEL' || reqVar === 'CITADEL_COURTYARD'
+            ? 0.15
+            : reqVar === 'DATA_VAULT_CAMPUS' || reqVar === 'TWIN_WING_HQ'
+              ? 0.5
+              : reqVar === 'REACTOR_FOUNDRY' || reqVar === 'LOGISTICS_DEPOT'
+                ? 0.85
+                : rawRoll;
 
     if (tier === 'SUPER_MEGA') {
       // SUPER_MEGA (2-block fortress): MEGACORP_ARCOLOGY vs BLACKSITE_GRID

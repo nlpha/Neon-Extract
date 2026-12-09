@@ -19,6 +19,11 @@ import { createRng, NAV_CELL_SIZE } from './worldgen/primitives.js';
 import { generateSkybridges } from './worldgen/skybridges.js';
 import { placeZonesAndAnchors } from './worldgen/zonesAndAnchors.js';
 
+export { populateCityBlocks } from './worldgen/blockPopulation.js';
+export { buildCompoundPerimeter } from './worldgen/compounds.js';
+export { createRng } from './worldgen/primitives.js';
+export { generateSkybridges } from './worldgen/skybridges.js';
+
 export interface WorldGenOptions {
   seed: string | number;
   corpTheme?: CorpTheme;
