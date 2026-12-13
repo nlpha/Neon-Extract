@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createDustWispTexture } from '../ProceduralTextures.js';
+import { createDustWispTexture } from '../textures/propTextures.js';
 import type { DustWispEntry, LightAnchor, MapResourceTracker } from './MeshGeometryUtils.js';
 
 export class AtmosphereController {

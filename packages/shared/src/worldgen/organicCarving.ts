@@ -5,7 +5,7 @@ import {
   polygonCentroid,
 } from '../geometry.js';
 import type { BoulevardCorridor, MapArtery, SkeletonStyle } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
+import type { Vec2 } from '../mapSchema.js';
 import type { TStemSpec } from './arteries.js';
 import {
   HALF_SIZE,

@@ -8,7 +8,7 @@ import {
   polygonCentroid,
 } from '../geometry.js';
 import type { CivicPlaza, MapColliderBlock } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
+import type { Vec2 } from '../mapSchema.js';
 import { clamp, polygonInradius, randRange, round2, segmentRotationY, type Rng } from './primitives.js';
 
 /**

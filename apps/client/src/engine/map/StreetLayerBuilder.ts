@@ -6,12 +6,15 @@ import {
   createChevronStripTexture,
   createCrosswalkTexture,
   createDrainGrateTexture,
-  createExtractionPadTexture,
-  createReservedPadTexture,
   createRoadDashTexture,
   createSec09StencilTexture,
+} from '../textures/groundTextures.js';
+import {
+  createExtractionPadTexture,
+  createReservedPadTexture,
   createVaultPadTexture,
-} from '../ProceduralTextures.js';
+} from '../textures/padTextures.js';
+import type { MapTextureSet } from './MapTextureSet.js';
 import {
   createCyberpunkWorldMaterial,
   createNoirDecalMaterial,
@@ -51,13 +54,10 @@ export function buildGround(
   map: MapDefinition,
   sharedUniforms: SharedShaderUniforms,
   shadowProxyMat: THREE.MeshBasicMaterial,
-  asphaltTex: THREE.CanvasTexture,
-  asphaltBump: THREE.CanvasTexture,
-  asphaltRough: THREE.CanvasTexture,
-  concreteTex: THREE.CanvasTexture,
-  concreteBump: THREE.CanvasTexture,
-  concreteRough: THREE.CanvasTexture
+  textures: MapTextureSet
 ): void {
+  const { map: asphaltTex, bump: asphaltBump, rough: asphaltRough } = textures.asphalt;
+  const { map: concreteTex, bump: concreteBump, rough: concreteRough } = textures.concrete;
   const repX = map.bounds.width / METERS_PER_TILE_128;
   const repZ = map.bounds.depth / METERS_PER_TILE_128;
   asphaltTex.repeat.set(repX, repZ);
@@ -177,13 +177,10 @@ export function buildSidewalkPlinths(
   ctx: StreetLayerBuilderContext,
   map: MapDefinition,
   sharedUniforms: SharedShaderUniforms,
-  sidewalkTex: THREE.CanvasTexture,
-  sidewalkBump: THREE.CanvasTexture,
-  sidewalkRough: THREE.CanvasTexture,
-  alloyTex: THREE.CanvasTexture,
-  alloyBump: THREE.CanvasTexture,
-  alloyRough: THREE.CanvasTexture
+  textures: MapTextureSet
 ): void {
+  const { map: sidewalkTex, bump: sidewalkBump, rough: sidewalkRough } = textures.sidewalk;
+  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
   const fullWalls = map.blocks.filter((b) => b.coverType === 'FULL_WALL');
   if (fullWalls.length === 0) return;
 
@@ -536,10 +533,9 @@ export function buildZones(
   sharedUniforms: SharedShaderUniforms,
   unitBox: THREE.BoxGeometry,
   unitCylinder: THREE.CylinderGeometry,
-  alloyTex: THREE.CanvasTexture,
-  alloyBump: THREE.CanvasTexture,
-  alloyRough: THREE.CanvasTexture
+  textures: MapTextureSet
 ): void {
+  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
   const extractDeckMat = ctx.tracker.trackMat(
     createNoirDecalMaterial(ctx.tracker.trackTex(createExtractionPadTexture()), sharedUniforms, {
       fovDimFactor: 0.38,
@@ -687,13 +683,10 @@ export function buildStreetFurnitureAndLights(
   sharedUniforms: SharedShaderUniforms,
   unitBox: THREE.BoxGeometry,
   unitCylinder: THREE.CylinderGeometry,
-  alloyTex: THREE.CanvasTexture,
-  alloyBump: THREE.CanvasTexture,
-  alloyRough: THREE.CanvasTexture,
-  pipeTex: THREE.CanvasTexture,
-  pipeBump: THREE.CanvasTexture,
-  pipeRough: THREE.CanvasTexture
+  textures: MapTextureSet
 ): void {
+  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
+  const { map: pipeTex, bump: pipeBump, rough: pipeRough } = textures.pipe;
   const poleMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
       color: 0xffffff,

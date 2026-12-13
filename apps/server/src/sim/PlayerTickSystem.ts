@@ -1,4 +1,3 @@
-import type RAPIER from '@dimforge/rapier2d-compat';
 import {
   NEURAL_OS_CHIPS,
   SHIELD_REGEN_DELAY_SEC,
@@ -10,13 +9,11 @@ import {
   getScaledWeaponStats,
   isAngleWithinFov,
   normalizeAngle,
-  type CombatEventPacket,
   type EquippedLoadout,
-  type SoundEventPacket,
 } from '@neon-extract/shared';
 import { resolveMeleeSlash, resolvePlayerShot } from './CombatSystem.js';
 import { cancelPlayerChannel, completePlayerChannel } from './LootSystem.js';
-import type { DiedPlayerPayload, PlayerSession, SimState } from './SimTypes.js';
+import type { TickContext } from './SimTypes.js';
 
 export function getActiveOsId(loadout: EquippedLoadout): 'stock_os' | 'sandevistan_os' | null {
   const neural = loadout.implants.neural;
@@ -25,36 +22,15 @@ export function getActiveOsId(loadout: EquippedLoadout): 'stock_os' | 'sandevist
   return 'stock_os';
 }
 
-export function getPlayerFovDeg(p: PlayerSession): number {
-  return getPlayerFovDegFromLoadout(p.loadout);
-}
-
-export interface StepPlayersParams {
-  sim: SimState;
-  dtSec: number;
-  dtMs: number;
-  moveWithController: (
-    body: RAPIER.RigidBody,
-    collider: RAPIER.Collider,
-    dx: number,
-    dz: number
-  ) => { x: number; z: number };
-  globalCombatEvents: CombatEventPacket[];
-  globalSoundEvents: SoundEventPacket[];
-  diedPlayers: DiedPlayerPayload[];
-  despawnedPlayerIds: string[];
-}
-
-export function stepPlayers({
-  sim,
-  dtSec,
-  dtMs,
-  moveWithController,
-  globalCombatEvents,
-  globalSoundEvents,
-  diedPlayers,
-  despawnedPlayerIds,
-}: StepPlayersParams): void {
+export function stepPlayers(ctx: TickContext): void {
+  const {
+    sim,
+    dtSec,
+    dtMs,
+    combatEvents: globalCombatEvents,
+    soundEvents: globalSoundEvents,
+    despawnedPlayerIds,
+  } = ctx;
   const tick = sim.getTick();
   const serverTime = sim.getServerTime();
 
@@ -168,7 +144,7 @@ export function stepPlayers({
 
       if (activeOsId === 'stock_os') {
         p.osActiveMs = chip.durationSec * 1000;
-        const halfFov = ((getPlayerFovDeg(p) * Math.PI) / 180) / 2;
+        const halfFov = ((getPlayerFovDegFromLoadout(p.loadout) * Math.PI) / 180) / 2;
         const expiresAt = serverTime + chip.durationSec * 1000;
         for (const other of sim.players.values()) {
           if (!other.alive || other.id === p.id) continue;
@@ -222,7 +198,7 @@ export function stepPlayers({
 
     const prevX = p.x;
     const prevZ = p.z;
-    const nextPos = moveWithController(p.body, p.collider, stepDx, stepDz);
+    const nextPos = sim.moveWithController(p.body, p.collider, stepDx, stepDz);
     p.x = nextPos.x;
     p.z = nextPos.z;
     p.vx = (p.x - prevX) / dtSec;
@@ -294,30 +270,20 @@ export function stepPlayers({
         const spreadMult = hasSmartGrip ? 0.75 : 1.0;
         const renderedTick = input ? input.renderedSnapshotTick : tick;
         resolvePlayerShot(
-          sim,
+          ctx,
           p,
           renderedTick,
           weaponStats.def.id,
           weaponStats.damage,
           weaponStats.def.effRangeM,
           weaponStats.def.spreadRad * spreadMult,
-          weaponStats.def.pellets,
-          globalCombatEvents,
-          globalSoundEvents,
-          diedPlayers
+          weaponStats.def.pellets
         );
       }
     } else if (weaponStats && weaponStats.def.isMelee && firing && p.fireCooldownMs <= 0) {
       p.spawnProtectMs = 0;
       p.fireCooldownMs = 1000 / weaponStats.def.fireRateRps;
-      resolveMeleeSlash(
-        sim,
-        p,
-        weaponStats.damage,
-        weaponStats.def.effRangeM,
-        globalCombatEvents,
-        diedPlayers
-      );
+      resolveMeleeSlash(ctx, p, weaponStats.damage, weaponStats.def.effRangeM);
     }
   }
 }

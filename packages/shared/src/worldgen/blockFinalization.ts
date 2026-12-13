@@ -19,7 +19,7 @@ import type {
   MapColliderBlock,
   NeighborhoodKind,
 } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
+import type { Vec2 } from '../mapSchema.js';
 import { buildCompoundPerimeter, tryAnnexAdjacentStreetBlock } from './compounds.js';
 import { populateCivicPlazas, reserveCivicPlazas } from './plazas.js';
 import {

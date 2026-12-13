@@ -7,7 +7,7 @@ import {
   type MarketOfferDTO,
   type PlayerProfileDTO,
 } from '@neon-extract/shared';
-import { DbRpcError, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
+import { DbRpcError, findItemInStorage, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
 
 const PERMANENT_MARKET_OFFERS: MarketOfferDTO[] = [
   { offerId: 'mkt_med_stim', itemId: 'med_stim', tier: 1, priceCr: 150, isRotatingStock: false },
@@ -64,49 +64,12 @@ export function getMarketStock(nowUnixMs = Date.now()): {
   return { stock, rotatesAtUnixMs };
 }
 
-export interface MarketTxHandlers {
-  txStashSell(
-    guestId: string,
-    instanceId: string
-  ): { creditsAdded: number; newCredits: number; profile: PlayerProfileDTO };
-  txSellValuables(
-    guestId: string
-  ): { creditsAdded: number; newCredits: number; profile: PlayerProfileDTO };
-  txMarketBuy(guestId: string, offerId: string, quantity?: number): PlayerProfileDTO;
-}
+export function createMarketTx(repo: ProfileRepo) {
+  const { tx, requireProfile, saveProfile } = repo;
 
-export function createMarketTx(repo: ProfileRepo): MarketTxHandlers {
-  const { db, requireProfile, saveProfile } = repo;
-
-  const txStashSell = db.transaction((guestId: string, instanceId: string) => {
+  const txStashSell = tx((guestId: string, instanceId: string) => {
     const p = requireProfile(guestId);
-
-    let foundIn: 'stash' | 'backpack' | null = null;
-    let foundIdx = -1;
-    let item: InventoryItemInstance | null = null;
-
-    for (let i = 0; i < p.stash.length; i++) {
-      if (p.stash[i]?.instanceId === instanceId) {
-        foundIn = 'stash';
-        foundIdx = i;
-        item = p.stash[i];
-        break;
-      }
-    }
-    if (!item) {
-      for (let i = 0; i < p.raidBackpack.length; i++) {
-        if (p.raidBackpack[i]?.instanceId === instanceId) {
-          foundIn = 'backpack';
-          foundIdx = i;
-          item = p.raidBackpack[i];
-          break;
-        }
-      }
-    }
-
-    if (!item || !foundIn) {
-      throw new DbRpcError(404, 'ITEM_NOT_FOUND', 'Item not found in stash or backpack');
-    }
+    const { source: foundIn, index: foundIdx, item } = findItemInStorage(p, instanceId);
     if (item.starterBound) {
       throw new DbRpcError(400, 'STARTER_BOUND', 'Starter Kit items have 0 Cr sell value');
     }
@@ -120,7 +83,7 @@ export function createMarketTx(repo: ProfileRepo): MarketTxHandlers {
     return { creditsAdded, newCredits: p.credits, profile: p };
   });
 
-  const txSellValuables = db.transaction((guestId: string) => {
+  const txSellValuables = tx((guestId: string) => {
     const p = requireProfile(guestId);
     let creditsAdded = 0;
     for (let i = 0; i < p.stash.length; i++) {
@@ -137,7 +100,7 @@ export function createMarketTx(repo: ProfileRepo): MarketTxHandlers {
     return { creditsAdded, newCredits: p.credits, profile: p };
   });
 
-  const txMarketBuy = db.transaction((guestId: string, offerId: string, quantity = 1) => {
+  const txMarketBuy = tx((guestId: string, offerId: string, quantity = 1) => {
     if (
       quantity !== undefined &&
       (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity < 1)

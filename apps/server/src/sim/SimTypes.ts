@@ -12,6 +12,7 @@ import type {
   MapZone,
   RaidLifecyclePacket,
   ServerSnapshotPacket,
+  SoundEventPacket,
 } from '@neon-extract/shared';
 import type { AIDrone } from './AIDrone.js';
 import type { NavGrid } from './NavGrid.js';
@@ -145,9 +146,27 @@ export interface SimState {
   readonly loots: Map<string, FloorLoot>;
   readonly containers: Map<string, LootContainer>;
   readonly vaultZones: MapZone[];
+  readonly extractPads: MapZone[];
   readonly droneRespawnQueue: Array<{ respawnAtMs: number }>;
   readonly rewindHistory: RewindHistory;
   getTick(): number;
   getServerTime(): number;
   nextEntityId(prefix: string): string;
+  moveWithController(
+    body: RAPIER.RigidBody,
+    collider: RAPIER.Collider,
+    dx: number,
+    dz: number
+  ): { x: number; z: number };
+}
+
+export interface TickContext {
+  readonly sim: SimState;
+  readonly dtSec: number;
+  readonly dtMs: number;
+  readonly combatEvents: CombatEventPacket[];
+  readonly soundEvents: SoundEventPacket[];
+  readonly diedPlayers: DiedPlayerPayload[];
+  readonly extractedPlayers: ExtractedPlayerPayload[];
+  readonly despawnedPlayerIds: string[];
 }

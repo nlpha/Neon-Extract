@@ -1,15 +1,56 @@
-import type { CityBlock, MapColliderBlock } from '../../mapSchema.js';
-import type { Vec2 } from '../../mathTypes.js';
+import type { CityBlock, MapColliderBlock, Vec2 } from '../../mapSchema.js';
 import { pick, randRange, round2, type Rng } from '../primitives.js';
 import {
   BlockPlacer,
   SERVICE_TRENCH_UTILITY_TEMPLATES,
-  placeTrenchUtilityCover,
   type InscribedRect,
+  type LocalFrame,
   type PlacedEntry,
 } from './placement.js';
 
 const SEAM = 0.12;
+
+/** Places a single row of wall-hugging utility cover along a service trench axis. */
+function placeTrenchUtilityCover(
+  placer: BlockPlacer,
+  subFrame: LocalFrame,
+  opts: {
+    axis: 'U' | 'V';
+    positions: readonly number[];
+    trenchCenter: number;
+    trenchWidth: number;
+    sideSignStart?: number;
+    rng: Rng;
+    nextCovId: () => string;
+  }
+): void {
+  const { axis, positions, trenchCenter, trenchWidth, rng, nextCovId } = opts;
+  const startSign = opts.sideSignStart ?? 1;
+  for (let i = 0; i < positions.length; i++) {
+    const tmpl = pick(SERVICE_TRENCH_UTILITY_TEMPLATES, rng);
+    if (trenchWidth - tmpl.depth - 0.3 < 2.2) continue;
+    const wallSide = (i % 2 === 0 ? 1 : -1) * startSign;
+    const hugOffset = wallSide * (trenchWidth * 0.5 - tmpl.depth * 0.5 - 0.3);
+    const lu = axis === 'U' ? positions[i] : trenchCenter + hugOffset;
+    const lv = axis === 'U' ? trenchCenter + hugOffset : positions[i];
+    const rotOffset = axis === 'U' ? 0 : Math.PI * 0.5;
+    placer.place(
+      subFrame,
+      lu,
+      lv,
+      tmpl.width,
+      tmpl.depth,
+      rotOffset,
+      {
+        id: nextCovId(),
+        meshId: tmpl.meshId,
+        visualHeight: tmpl.visualHeight,
+        coverType: tmpl.coverType,
+      },
+      { wallClearance: 0.25, coverClearance: 1.8, coverToWallClearance: 0.25 }
+    );
+  }
+}
 
 export function tryPopulateServiceTrench(
   cb: CityBlock,

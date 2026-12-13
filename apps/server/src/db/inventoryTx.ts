@@ -9,82 +9,22 @@ import {
   normalizeGridBackpack,
   setLoadoutSlot,
   stripGridPlacement,
-  type InventoryItemInstance,
   type LoadoutSlotKey,
-  type PlayerProfileDTO,
 } from '@neon-extract/shared';
-import { DbRpcError, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
+import {
+  DbRpcError,
+  findItemInStorage,
+  insertIntoSlots,
+  type ProfileRepo,
+} from './profileRepo.js';
 
-export interface InventoryTxHandlers {
-  txStashEquip(
-    guestId: string,
-    instanceId: string,
-    targetSlot: LoadoutSlotKey
-  ): PlayerProfileDTO;
-  txStashUnequip(
-    guestId: string,
-    sourceSlot: LoadoutSlotKey,
-    toBackpack?: { gridX: number; gridY: number; rotated: boolean }
-  ): PlayerProfileDTO;
-  txMoveToBackpack(
-    guestId: string,
-    stashSlot: number,
-    gridX?: number,
-    gridY?: number,
-    rotated?: boolean
-  ): PlayerProfileDTO;
-  txMoveBackpackItem(
-    guestId: string,
-    instanceId: string,
-    gridX: number,
-    gridY: number,
-    rotated: boolean
-  ): PlayerProfileDTO;
-  txMoveToStash(
-    guestId: string,
-    backpackSlotOrId: number | string,
-    stashSlot?: number
-  ): PlayerProfileDTO;
-  txResolveOverflow(
-    guestId: string,
-    instanceId: string,
-    action: 'MOVE_TO_STASH' | 'SELL' | 'DISCARD'
-  ): PlayerProfileDTO;
-}
+export function createInventoryTx(repo: ProfileRepo) {
+  const { tx, requireProfile, saveProfile } = repo;
 
-export function createInventoryTx(repo: ProfileRepo): InventoryTxHandlers {
-  const { db, requireProfile, saveProfile } = repo;
-
-  const txStashEquip = db.transaction(
+  const txStashEquip = tx(
     (guestId: string, instanceId: string, targetSlot: LoadoutSlotKey) => {
       const p = requireProfile(guestId);
-
-      let sourceType: 'stash' | 'backpack' | null = null;
-      let sourceIdx = -1;
-      let item: InventoryItemInstance | null = null;
-
-      for (let i = 0; i < p.stash.length; i++) {
-        if (p.stash[i]?.instanceId === instanceId) {
-          sourceType = 'stash';
-          sourceIdx = i;
-          item = p.stash[i];
-          break;
-        }
-      }
-      if (!item) {
-        for (let i = 0; i < p.raidBackpack.length; i++) {
-          if (p.raidBackpack[i]?.instanceId === instanceId) {
-            sourceType = 'backpack';
-            sourceIdx = i;
-            item = p.raidBackpack[i];
-            break;
-          }
-        }
-      }
-
-      if (!item || !sourceType) {
-        throw new DbRpcError(404, 'ITEM_NOT_FOUND', 'Item not found in stash or backpack');
-      }
+      const { source: sourceType, index: sourceIdx, item } = findItemInStorage(p, instanceId);
       if (!isItemValidForSlot(item.itemId, targetSlot)) {
         throw new DbRpcError(400, 'INVALID_SLOT', 'Item cannot be equipped into target slot');
       }
@@ -109,7 +49,7 @@ export function createInventoryTx(repo: ProfileRepo): InventoryTxHandlers {
     }
   );
 
-  const txStashUnequip = db.transaction(
+  const txStashUnequip = tx(
     (
       guestId: string,
       sourceSlot: LoadoutSlotKey,
@@ -149,7 +89,7 @@ export function createInventoryTx(repo: ProfileRepo): InventoryTxHandlers {
     }
   );
 
-  const txMoveToBackpack = db.transaction(
+  const txMoveToBackpack = tx(
     (
       guestId: string,
       stashSlot: number,
@@ -181,7 +121,7 @@ export function createInventoryTx(repo: ProfileRepo): InventoryTxHandlers {
     }
   );
 
-  const txMoveBackpackItem = db.transaction(
+  const txMoveBackpackItem = tx(
     (
       guestId: string,
       instanceId: string,
@@ -202,7 +142,7 @@ export function createInventoryTx(repo: ProfileRepo): InventoryTxHandlers {
     }
   );
 
-  const txMoveToStash = db.transaction(
+  const txMoveToStash = tx(
     (guestId: string, backpackSlotOrId: number | string, stashSlot?: number) => {
       const p = requireProfile(guestId);
       const idx =
@@ -240,7 +180,7 @@ export function createInventoryTx(repo: ProfileRepo): InventoryTxHandlers {
     }
   );
 
-  const txResolveOverflow = db.transaction(
+  const txResolveOverflow = tx(
     (guestId: string, instanceId: string, action: 'MOVE_TO_STASH' | 'SELL' | 'DISCARD') => {
       if (action !== 'MOVE_TO_STASH' && action !== 'SELL' && action !== 'DISCARD') {
         throw new DbRpcError(400, 'INVALID_ACTION', 'Invalid overflow resolution action');

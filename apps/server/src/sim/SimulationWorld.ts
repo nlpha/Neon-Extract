@@ -125,14 +125,17 @@ export class SimulationWorld {
       loots: this.loots,
       containers: this.containers,
       vaultZones: this.vaultZones,
+      extractPads: this.extractPads,
       droneRespawnQueue: this.droneRespawnQueue,
       rewindHistory: this.rewindHistory,
       getTick: () => this.tick,
       getServerTime: () => this.serverTime,
       nextEntityId: (prefix: string) => `${prefix}_${this.nextEntityCounter++}`,
+      moveWithController: (body, collider, dx, dz) =>
+        this.moveWithController(body, collider, dx, dz),
     };
 
-    this.buildStaticColliders();
+    buildRapierMapColliders(RAPIER, this.world, this.map);
     spawnInitialVaultContainers(this.simState);
     this.spawnInitialDrones();
   }
@@ -157,10 +160,6 @@ export class SimulationWorld {
     this.containers.clear();
     this.world.removeCharacterController(this.charController);
     this.world.free();
-  }
-
-  private buildStaticColliders(): void {
-    buildRapierMapColliders(RAPIER, this.world, this.map);
   }
 
   private spawnInitialDrones(): void {
@@ -501,17 +500,18 @@ export class SimulationWorld {
       }
     }
 
-    stepPlayers({
+    const tickCtx = {
       sim: this.simState,
       dtSec,
       dtMs,
-      moveWithController: (body, collider, dx, dz) =>
-        this.moveWithController(body, collider, dx, dz),
-      globalCombatEvents,
-      globalSoundEvents,
+      combatEvents: globalCombatEvents,
+      soundEvents: globalSoundEvents,
       diedPlayers,
+      extractedPlayers,
       despawnedPlayerIds,
-    });
+    };
+
+    stepPlayers(tickCtx);
 
     // 3. Step Rapier world for players
     this.world.step();
@@ -550,15 +550,12 @@ export class SimulationWorld {
 
       if (shot) {
         resolveDroneShot(
-          this.simState,
+          tickCtx,
           d,
           shot.aimYaw,
           shot.spreadRad,
           shot.damage,
-          shot.effRangeM,
-          globalCombatEvents,
-          globalSoundEvents,
-          diedPlayers
+          shot.effRangeM
         );
       }
     }
@@ -607,15 +604,10 @@ export class SimulationWorld {
     this.rewindHistory.record(this.tick, this.serverTime, rewindEntities);
 
     // 7. Extraction Pads
-    const { extractionStates, nextBeaconSoundTimerMs } = stepExtractionPads({
-      sim: this.simState,
-      extractPads: this.extractPads,
-      dtSec,
-      dtMs,
-      extractBeaconSoundTimerMs: this.extractBeaconSoundTimerMs,
-      extractedPlayers,
-      globalSoundEvents,
-    });
+    const { extractionStates, nextBeaconSoundTimerMs } = stepExtractionPads(
+      tickCtx,
+      this.extractBeaconSoundTimerMs
+    );
     this.extractBeaconSoundTimerMs = nextBeaconSoundTimerMs;
 
     pruneEmptyDeathBoxes(this.simState);

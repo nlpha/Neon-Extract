@@ -8,7 +8,7 @@ import {
   type MapColliderBlock,
   type SkeletonStyle,
 } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
+import type { Vec2 } from '../mapSchema.js';
 import {
   HALF_SIZE,
   clamp,

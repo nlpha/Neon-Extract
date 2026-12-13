@@ -33,6 +33,7 @@ interface ProfileRow {
 
 export interface ProfileRepo {
   readonly db: Database.Database;
+  tx<TArgs extends unknown[], TRes>(fn: (...args: TArgs) => TRes): (...args: TArgs) => TRes;
   getOrCreateProfile(guestId: string): PlayerProfileDTO;
   requireProfile(guestId: string): PlayerProfileDTO;
   saveProfile(profile: PlayerProfileDTO): void;
@@ -127,6 +128,7 @@ export function createProfileRepo(db: Database.Database): ProfileRepo {
 
   return {
     db,
+    tx: (fn) => db.transaction(fn),
     getOrCreateProfile,
     requireProfile,
     saveProfile,
@@ -191,4 +193,23 @@ export function insertIntoSlots(
   }
 
   return false;
+}
+
+export function findItemInStorage(
+  p: PlayerProfileDTO,
+  instanceId: string
+): { source: 'stash' | 'backpack'; index: number; item: InventoryItemInstance } {
+  for (let i = 0; i < p.stash.length; i++) {
+    const item = p.stash[i];
+    if (item?.instanceId === instanceId) {
+      return { source: 'stash', index: i, item };
+    }
+  }
+  for (let i = 0; i < p.raidBackpack.length; i++) {
+    const item = p.raidBackpack[i];
+    if (item?.instanceId === instanceId) {
+      return { source: 'backpack', index: i, item };
+    }
+  }
+  throw new DbRpcError(404, 'ITEM_NOT_FOUND', 'Item not found in stash or backpack');
 }

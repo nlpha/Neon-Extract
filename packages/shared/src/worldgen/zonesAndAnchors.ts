@@ -8,7 +8,7 @@ import {
   type MapZone,
   type ObjectiveAnchor,
 } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
+import type { Vec2 } from '../mapSchema.js';
 import { gridToWorld, rasterizeNavGrid, worldToGrid } from '../validateMap.js';
 import { HALF_SIZE, NAV_CELL_SIZE, round2 } from './primitives.js';
 

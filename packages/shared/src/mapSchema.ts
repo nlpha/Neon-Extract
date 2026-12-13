@@ -1,4 +1,7 @@
-import type { Vec2 } from './mathTypes.js';
+export interface Vec2 {
+  x: number;
+  z: number;
+}
 
 export type CoverType = 'FULL_WALL' | 'MID_COVER' | 'LOW_COVER' | 'LOW_OBSTACLE' | 'DECOR_ONLY';
 

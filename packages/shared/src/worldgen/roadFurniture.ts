@@ -15,8 +15,8 @@ import type {
   CompoundGate,
   MapArtery,
   MapColliderBlock,
+  Vec2,
 } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
 import {
   HALF_SIZE,
   intersectSegments,
@@ -27,8 +27,6 @@ import {
   type Rng,
 } from './primitives.js';
 import { isClearOfGates as isObbClearOfGates, type PlacedEntry } from './population/placement.js';
-
-export type { PlacedEntry };
 
 interface CoverSpec {
   meshId: string;
@@ -70,14 +68,6 @@ function obbWithinMapBounds(
     }
   }
   return true;
-}
-
-function isClearOfGates(
-  cand: MapColliderBlock,
-  gates: readonly CompoundGate[],
-  minClearance: number
-): boolean {
-  return isObbClearOfGates(cand.x, cand.z, cand.width, cand.depth, cand.rotationY, gates, minClearance);
 }
 
 function isInsideReservedParcel(
@@ -198,7 +188,7 @@ export function placeStructuredRoadFurniture(
     if (!obbWithinMapBounds(cand.x, cand.z, cand.width, cand.depth, cand.rotationY, 11.0)) {
       return false;
     }
-    if (!isClearOfGates(cand, allGates, 7.5)) return false;
+    if (!isObbClearOfGates(cand.x, cand.z, cand.width, cand.depth, cand.rotationY, allGates, 7.5)) return false;
     if (isInsideReservedParcel(cand, cityBlocks, plazas, cityUtilities)) return false;
     if (
       hasRoadOverlap(cand, placed, wallClearance, coverClearance, clusterPrefix, clusterClearance)

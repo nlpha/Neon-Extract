@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CORP_ACCENT_INT, distancePointToSegment, type MapDefinition } from '@neon-extract/shared';
 import { createCyberpunkWorldMaterial, type SharedShaderUniforms } from '../Shaders.js';
 import type { AtmosphereController } from './AtmosphereController.js';
+import type { MapTextureSet } from './MapTextureSet.js';
 import {
   applyWorldBoxProjectedUVs,
   METERS_PER_TILE_128,
@@ -149,16 +150,11 @@ export function buildOrganicLayoutLayer(
   ctx: OrganicLayoutBuilderContext,
   map: MapDefinition,
   sharedUniforms: SharedShaderUniforms,
-  sidewalkTex: THREE.CanvasTexture,
-  sidewalkBump: THREE.CanvasTexture,
-  sidewalkRough: THREE.CanvasTexture,
-  alloyTex: THREE.CanvasTexture,
-  alloyBump: THREE.CanvasTexture,
-  alloyRough: THREE.CanvasTexture,
-  pipeTex: THREE.CanvasTexture,
-  pipeBump: THREE.CanvasTexture,
-  pipeRough: THREE.CanvasTexture
+  textures: MapTextureSet
 ): void {
+  const { map: sidewalkTex, bump: sidewalkBump, rough: sidewalkRough } = textures.sidewalk;
+  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
+  const { map: pipeTex, bump: pipeBump, rough: pipeRough } = textures.pipe;
   const layout = map.layout;
   if (!layout) return;
 

@@ -3,7 +3,6 @@ import {
   getBlockAABB,
   getBlockCorners2D,
   getBlockOBB,
-  getPolygonAABB,
   minDistToPolygonEdges,
   obbsStrictOverlap,
   pointInConvexPolygon,
@@ -12,13 +11,12 @@ import {
   type OBB2D,
 } from '../../geometry.js';
 import type {
-  CityBlock,
   CompoundGate,
   CoverType,
   MapColliderBlock,
+  Vec2,
 } from '../../mapSchema.js';
-import type { Vec2 } from '../../mathTypes.js';
-import { HALF_SIZE, pick, randRange, round2, type Rng } from '../primitives.js';
+import { HALF_SIZE, pick, round2, type Rng } from '../primitives.js';
 
 export interface PlacedEntry {
   block: MapColliderBlock;
@@ -148,10 +146,6 @@ export function toLocal(frame: LocalFrame, wx: number, wz: number): Vec2 {
     x: dx * frame.cos - dz * frame.sin,
     z: dx * frame.sin + dz * frame.cos,
   };
-}
-
-export function localBoundsOf(localPoly: readonly Vec2[]): LocalBounds {
-  return getPolygonAABB(localPoly);
 }
 
 export function obbFitsInsideSimplePolygon(
@@ -504,29 +498,6 @@ export function findLargestInscribedRect(
   return orientInscribedRect(fit.x, fit.z, frame.rotY, fit.width, fit.depth);
 }
 
-export function findCompoundCoreRect(
-  cb: CityBlock,
-  frame: LocalFrame,
-  lb: LocalBounds,
-  placed: readonly PlacedEntry[],
-  edgeMargin: number
-): InscribedRect | null {
-  const spanX = lb.maxX - lb.minX;
-  const spanZ = lb.maxZ - lb.minZ;
-  const fit = findBestInscribedBuilding(cb.polygon, false, edgeMargin, frame, lb, placed, cb.gates, {
-    gridSteps: 8,
-    maxW: Math.min(spanX, 175),
-    maxD: Math.min(spanZ, 132),
-    minDim: 24,
-    maxAspect: 4.0,
-    gateClearance: 5.5,
-    wallClearance: 2.8,
-    coverClearance: 1.8,
-  });
-  if (!fit) return null;
-  return orientInscribedRect(fit.x, fit.z, fit.rotationY, fit.width, fit.depth);
-}
-
 export function placeBuildingConnectorCover(
   blockId: string,
   localBuildings: readonly MapColliderBlock[],
@@ -609,183 +580,6 @@ export function placeBuildingConnectorCover(
         coverSeq++;
         placedCount++;
       }
-    }
-  }
-}
-
-export function placeSteppedCitadelAt(
-  placer: BlockPlacer,
-  subFrame: LocalFrame,
-  centerU: number,
-  centerV: number,
-  effU: number,
-  effV: number,
-  towerMinH: number,
-  towerMaxH: number,
-  rng: Rng,
-  localBuildings: MapColliderBlock[],
-  nextHqId: () => string
-): boolean {
-  const seam = 0.12;
-  const coreSide = Math.min(effU * 0.62, effV * 0.64, 54.0);
-  const towerU = round2(Math.max(18.0, Math.min(effU - 8.5, coreSide * randRange(rng, 0.94, 1.1))));
-  const towerV = round2(Math.max(16.0, Math.min(effV - 8.5, coreSide * randRange(rng, 0.9, 1.08))));
-  const podAV = round2(effV - towerV - seam);
-  const shU = round2(effU - towerU - seam);
-  if (podAV < 6.0 || shU < 6.0) return false;
-
-  const flipU = rng() < 0.5 ? 1 : -1;
-  const flipV = rng() < 0.5 ? 1 : -1;
-  const seamIds = new Set<string>();
-
-  const tU = centerU + flipU * (effU * 0.5 - towerU * 0.5);
-  const tV = centerV + flipV * (effV * 0.5 - towerV * 0.5);
-  const tower = placer.place(subFrame, tU, tV, towerU, towerV, 0, {
-    id: nextHqId(),
-    meshId: 'demo_hq',
-    visualHeight: randRange(rng, towerMinH, towerMaxH),
-    coverType: 'FULL_WALL',
-  });
-  if (!tower) return false;
-  localBuildings.push(tower);
-  seamIds.add(tower.id);
-
-  const podH = randRange(rng, 28.0, 44.0);
-  const podA = placer.place(
-    subFrame,
-    centerU,
-    centerV - flipV * (effV * 0.5 - podAV * 0.5),
-    effU,
-    podAV,
-    0,
-    { id: nextHqId(), meshId: 'demo_hq', visualHeight: podH, coverType: 'FULL_WALL' },
-    { seamPartnerIds: seamIds }
-  );
-  if (podA) {
-    localBuildings.push(podA);
-    seamIds.add(podA.id);
-  }
-
-  const sh = placer.place(
-    subFrame,
-    centerU - flipU * (effU * 0.5 - shU * 0.5),
-    tV,
-    shU,
-    towerV,
-    0,
-    {
-      id: nextHqId(),
-      meshId: 'demo_hq',
-      visualHeight: randRange(rng, 52.0, 88.0),
-      coverType: 'FULL_WALL',
-    },
-    { seamPartnerIds: seamIds }
-  );
-  if (sh) {
-    localBuildings.push(sh);
-    seamIds.add(sh.id);
-  }
-  return true;
-}
-
-/** Places a single row of wall-hugging utility cover along a service trench axis. */
-export function placeTrenchUtilityCover(
-  placer: BlockPlacer,
-  subFrame: LocalFrame,
-  opts: {
-    axis: 'U' | 'V';
-    positions: readonly number[];
-    trenchCenter: number;
-    trenchWidth: number;
-    sideSignStart?: number;
-    rng: Rng;
-    nextCovId: () => string;
-  }
-): void {
-  const { axis, positions, trenchCenter, trenchWidth, rng, nextCovId } = opts;
-  const startSign = opts.sideSignStart ?? 1;
-  for (let i = 0; i < positions.length; i++) {
-    const tmpl = pick(SERVICE_TRENCH_UTILITY_TEMPLATES, rng);
-    if (trenchWidth - tmpl.depth - 0.3 < 2.2) continue;
-    const wallSide = (i % 2 === 0 ? 1 : -1) * startSign;
-    const hugOffset = wallSide * (trenchWidth * 0.5 - tmpl.depth * 0.5 - 0.3);
-    const lu = axis === 'U' ? positions[i] : trenchCenter + hugOffset;
-    const lv = axis === 'U' ? trenchCenter + hugOffset : positions[i];
-    const rotOffset = axis === 'U' ? 0 : Math.PI * 0.5;
-    placer.place(
-      subFrame,
-      lu,
-      lv,
-      tmpl.width,
-      tmpl.depth,
-      rotOffset,
-      {
-        id: nextCovId(),
-        meshId: tmpl.meshId,
-        visualHeight: tmpl.visualHeight,
-        coverType: tmpl.coverType,
-      },
-      { wallClearance: 0.25, coverClearance: 1.8, coverToWallClearance: 0.25 }
-    );
-  }
-}
-
-/** Places a grid of shipping containers inside a rectangular yard region. */
-export function placeContainerRows(
-  placer: BlockPlacer,
-  subFrame: LocalFrame,
-  opts: {
-    minU: number;
-    maxU: number;
-    minV: number;
-    maxV: number;
-    laneW: number;
-    longGap: number;
-    skipChance: number;
-    rng: Rng;
-    nextCovId: () => string;
-    wallClearance?: number;
-    coverClearance?: number;
-    coverToWallClearance?: number;
-  }
-): void {
-  const {
-    minU,
-    maxU,
-    minV,
-    maxV,
-    laneW,
-    longGap,
-    skipChance,
-    rng,
-    nextCovId,
-    wallClearance = 1.6,
-    coverClearance = 1.2,
-    coverToWallClearance = 1.6,
-  } = opts;
-  const rowPitch = 2.4 + laneW;
-  for (let rv = minV + 1.4; rv <= maxV - 1.4; rv += rowPitch) {
-    let ru = minU + 3.2;
-    while (ru <= maxU - 3.2) {
-      const tmpl = pick(SHIPPING_CONTAINER_TEMPLATES, rng);
-      if (rng() > skipChance) {
-        placer.place(
-          subFrame,
-          ru,
-          rv,
-          tmpl.width,
-          tmpl.depth,
-          0,
-          {
-            id: nextCovId(),
-            meshId: tmpl.meshId,
-            visualHeight: tmpl.visualHeight,
-            coverType: tmpl.coverType,
-          },
-          { wallClearance, coverClearance, coverToWallClearance }
-        );
-      }
-      ru += tmpl.width + longGap;
     }
   }
 }

@@ -27,8 +27,7 @@ import { MapRenderer } from '../engine/MapRenderer.js';
 import type { SharedShaderUniforms } from '../engine/Shaders.js';
 import { VisibilitySystem } from '../engine/VisibilitySystem.js';
 import { PredictionEngine } from '../net/Prediction.js';
-import { BlueprintRenderer } from './BlueprintRenderer.js';
-import { EditorInputHandler } from './EditorInputHandler.js';
+import { BlueprintRenderer, type BlueprintRectPreview } from './BlueprintRenderer.js';
 import {
   ASSET_PRESETS,
   EDITOR_PREFABS,
@@ -69,11 +68,39 @@ export interface MapEditorContext {
 
 const MAX_HISTORY = 60;
 
+type DragAction =
+  | { kind: 'none' }
+  | { kind: 'pan_mmb'; lastX: number; lastY: number }
+  | {
+      kind: 'move';
+      startWorldX: number;
+      startWorldZ: number;
+      origSnapshot: string;
+      origMap: MapDefinition;
+      moved: boolean;
+    }
+  | {
+      kind: 'resize_corner';
+      cornerIdx: number;
+      origSnapshot: string;
+      moved: boolean;
+      anchorX: number;
+      anchorZ: number;
+    }
+  | { kind: 'resize_height'; startScreenY: number; origHeight: number; origSnapshot: string; moved: boolean }
+  | { kind: 'rect_paint'; mode: 'district' | 'pad'; startX: number; startZ: number; curX: number; curZ: number };
+
 export class MapEditor {
   private readonly ctx: MapEditorContext;
   private readonly ui: EditorUI;
   private readonly blueprint: BlueprintRenderer;
-  private readonly input: EditorInputHandler;
+
+  private readonly keys = new Set<string>();
+  private mouseX = window.innerWidth * 0.5;
+  private mouseY = window.innerHeight * 0.5;
+  private ptrWorldX = 0;
+  private ptrWorldZ = 0;
+  private drag: DragAction = { kind: 'none' };
 
   private map: MapDefinition;
   private undoStack: string[] = [];
@@ -181,110 +208,12 @@ export class MapEditor {
       },
     });
 
-    this.input = new EditorInputHandler({
-      isPlaytestActive: () => this.playtestActive,
-      togglePlaytestFullBright: () => {
-        this.playtestFullBright = !this.playtestFullBright;
-        this.applyLightingMode();
-      },
-      exitPlaytest: () => this.exitPlaytest(),
-      rotatePlaytestYaw: (deltaRad) => {
-        this.playtestCam?.rotateYaw(deltaRad);
-      },
-      getViewMode: () => this.viewMode,
-      setView: (mode) => this.setView(mode),
-      getLightingMode: () => this.lightingMode,
-      setLighting: (mode) => this.setLighting(mode),
-      undo: () => this.undo(),
-      redo: () => this.redo(),
-      duplicateSelection: () => this.duplicateSelection(),
-      saveToDisk: () => this.saveToDisk(),
-      rotateSelection: () => this.rotateSelection(),
-      deleteSelection: () => this.deleteSelection(),
-      clearToolAndSelection: () => {
-        this.activeTool = { kind: 'select' };
-        this.selection = null;
-        this.ui.renderPalette(this.activeTool);
-        this.rebuildGizmos();
-        this.ui.renderInspector(this.map, null);
-      },
-      resetToolToSelect: () => {
-        this.activeTool = { kind: 'select' };
-        this.ui.renderPalette(this.activeTool);
-      },
-      getActiveTool: () => this.activeTool,
-      getSelection: () => this.selection,
-      selectEntity: (sel) => {
-        this.selection = sel;
-        this.rebuildGizmos();
-        this.ui.renderInspector(this.map, this.selection);
-      },
-      getMap: () => this.map,
-      snap: (v) => this.snap(v),
-      screenToWorld: (cx, cy) => this.screenToWorld(cx, cy),
-      stampAt: (wx, wz) => this.stampAt(wx, wz),
-      pickHandleAt: (wx, wz, cx, cy) => this.pickHandleAt(wx, wz, cx, cy),
-      getSelectionCorners: (sel) => this.getSelectionCorners(sel),
-      pickEntityAt: (wx, wz) => this.pickEntityAt(wx, wz),
-      panBlueprint: (dxPx, dyPx) => {
-        this.camX -= dxPx / this.bpZoom;
-        this.camZ -= dyPx / this.bpZoom;
-        this.drawBlueprint();
-      },
-      rotateFreeCamYaw: (deltaRad) => {
-        this.camYaw += deltaRad;
-        this.applyCameraTransform();
-      },
-      zoomBlueprintAt: (clientX, clientY, deltaY) => {
-        const before = this.screenToGround2D(clientX, clientY);
-        const factor = deltaY < 0 ? 1.15 : 1 / 1.15;
-        this.bpZoom = Math.max(0.8, Math.min(30, this.bpZoom * factor));
-        const after = this.screenToGround2D(clientX, clientY);
-        this.camX += before.x - after.x;
-        this.camZ += before.z - after.z;
-        this.drawBlueprint();
-      },
-      zoomFreeCam: (deltaY) => {
-        this.camHeight = Math.max(8, Math.min(180, this.camHeight * (deltaY > 0 ? 1.12 : 0.89)));
-        this.applyCameraTransform();
-      },
-      updateCoordsUI: (worldX, worldZ) => {
-        this.ui.updateCoords(this.camX, this.camZ, worldX, worldZ);
-      },
-      drawBlueprintIfActive: () => {
-        if (this.viewMode === 'blueprint') this.drawBlueprint();
-      },
-      onGeometryDragPreview: () => {
-        this.rebuildGizmos();
-        if (this.viewMode === 'blueprint') this.drawBlueprint();
-      },
-      onHeightDragPreview: () => {
-        this.rebuildGizmos();
-      },
-      commitRectPaint: (mode, minX, maxX, minZ, maxZ) => {
-        this.commitRectPaint(mode, minX, maxX, minZ, maxZ);
-      },
-      commitTransformDrag: (origSnapshot) => {
-        this.undoStack.push(origSnapshot);
-        if (this.undoStack.length > MAX_HISTORY) this.undoStack.shift();
-        this.redoStack.length = 0;
-        this.rebuildMapScene();
-        this.runValidation();
-        this.rebuildGizmos();
-        this.ui.renderInspector(this.map, this.selection);
-      },
-      onWindowResize: () => {
-        this.blueprint.resize();
-        this.playtestCam?.resize(window.innerWidth / window.innerHeight);
-      },
-    });
-
     this.runValidation(ctx.initialValidation);
     this.ui.updateToolbar(this.viewMode, this.lightingMode, this.snapM);
     this.ui.renderInspector(this.map, this.selection);
     this.applyLightingMode();
     this.applyCameraTransform();
-    this.input.bind();
+    this.bindInputEvents();
     this.blueprint.resize();
 
     window.__editor = {
@@ -992,13 +921,13 @@ export class MapEditor {
       selection: this.selection,
       selectionCorners: this.selection ? this.getSelectionCorners(this.selection) : [],
       cornerHandles: this.cornerHandles,
-      rectPaintPreview: this.input.getRectPaintPreview(),
+      rectPaintPreview: this.getRectPaintPreview(),
     });
   }
 
   public update(dtMs: number, nowMs: number): void {
     const dtSec = dtMs / 1000;
-    const { keys, mouseX, mouseY, ptrWorldX, ptrWorldZ } = this.input;
+    const { keys, mouseX, mouseY, ptrWorldX, ptrWorldZ } = this;
 
     if (this.playtestActive && this.playtestPred && this.playtestCam && this.playtestEnts && this.playtestAim) {
       if (keys.has('KeyQ')) this.playtestCam.rotateYaw(2.1 * dtSec);
@@ -1099,5 +1028,375 @@ export class MapEditor {
     this.mapRenderer.updateExtractionZones([], nowMs * 0.001);
     this.mapRenderer.updateAtmosphere(dtSec, this.camX, this.camZ);
     this.mapRenderer.updateCutaway(dtSec, this.ctx.camera.position, this.ctx.sharedUniforms.uPlayerPos.value);
+  }
+
+  private getRectPaintPreview(): BlueprintRectPreview | null {
+    if (this.drag.kind !== 'rect_paint') return null;
+    return {
+      startX: this.drag.startX,
+      startZ: this.drag.startZ,
+      curX: this.drag.curX,
+      curZ: this.drag.curZ,
+    };
+  }
+
+  private isTypingInInput(target: EventTarget | null): boolean {
+    return (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLSelectElement ||
+      target instanceof HTMLTextAreaElement
+    );
+  }
+
+  private bindInputEvents(): void {
+    window.addEventListener('keydown', (e) => {
+      if (this.isTypingInInput(e.target)) return;
+
+      if (this.playtestActive) {
+        this.keys.add(e.code);
+        if (e.code === 'KeyV') {
+          this.playtestFullBright = !this.playtestFullBright;
+          this.applyLightingMode();
+        } else if (e.code === 'Escape') {
+          this.exitPlaytest();
+        }
+        return;
+      }
+
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        this.setView(this.viewMode === '3d' ? 'blueprint' : '3d');
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+        e.preventDefault();
+        if (e.shiftKey) this.redo();
+        else this.undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
+        e.preventDefault();
+        this.redo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyD') {
+        e.preventDefault();
+        this.duplicateSelection();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
+        e.preventDefault();
+        void this.saveToDisk();
+        return;
+      }
+
+      this.keys.add(e.code);
+      if (e.code === 'KeyV') {
+        this.setLighting(this.lightingMode === 'fullbright' ? 'noir' : 'fullbright');
+      } else if (e.code === 'KeyR') {
+        this.rotateSelection();
+      } else if (e.code === 'Delete' || e.code === 'Backspace') {
+        this.deleteSelection();
+      } else if (e.code === 'Escape') {
+        this.activeTool = { kind: 'select' };
+        this.selection = null;
+        this.ui.renderPalette(this.activeTool);
+        this.rebuildGizmos();
+        this.ui.renderInspector(this.map, null);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+    });
+
+    const onPointerDown = (e: MouseEvent): void => {
+      if (this.playtestActive) {
+        if (e.button === 1) {
+          e.preventDefault();
+          this.drag = { kind: 'pan_mmb', lastX: e.clientX, lastY: e.clientY };
+        }
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('#ed-root')) return;
+
+      if (e.button === 1 || (e.button === 2 && this.viewMode === 'blueprint')) {
+        e.preventDefault();
+        this.drag = { kind: 'pan_mmb', lastX: e.clientX, lastY: e.clientY };
+        return;
+      }
+      if (e.button === 2) {
+        this.activeTool = { kind: 'select' };
+        this.ui.renderPalette(this.activeTool);
+        return;
+      }
+      if (e.button !== 0) return;
+
+      const world = this.screenToWorld(e.clientX, e.clientY);
+      this.ptrWorldX = world.x;
+      this.ptrWorldZ = world.z;
+
+      if (this.activeTool.kind === 'district_rect' || this.activeTool.kind === 'pad_rect') {
+        const sx = this.snap(world.x);
+        const sz = this.snap(world.z);
+        this.drag = {
+          kind: 'rect_paint',
+          mode: this.activeTool.kind === 'district_rect' ? 'district' : 'pad',
+          startX: sx,
+          startZ: sz,
+          curX: sx,
+          curZ: sz,
+        };
+        return;
+      }
+
+      if (this.activeTool.kind !== 'select') {
+        this.stampAt(world.x, world.z);
+        return;
+      }
+
+      if (this.selection) {
+        const handleIdx = this.pickHandleAt(world.x, world.z, e.clientX, e.clientY);
+        if (handleIdx === -1 && this.selection.kind === 'block') {
+          const b = this.map.blocks[this.selection.index];
+          if (b) {
+            this.drag = {
+              kind: 'resize_height',
+              startScreenY: e.clientY,
+              origHeight: b.visualHeight,
+              origSnapshot: JSON.stringify(this.map),
+              moved: false,
+            };
+            return;
+          }
+        } else if (handleIdx !== null && handleIdx >= 0) {
+          const corners = this.getSelectionCorners(this.selection);
+          const opp = corners[(handleIdx + 2) % 4];
+          if (opp) {
+            this.drag = {
+              kind: 'resize_corner',
+              cornerIdx: handleIdx,
+              origSnapshot: JSON.stringify(this.map),
+              moved: false,
+              anchorX: opp.x,
+              anchorZ: opp.z,
+            };
+            return;
+          }
+        }
+      }
+
+      const picked = this.pickEntityAt(world.x, world.z);
+      this.selection = picked;
+      this.rebuildGizmos();
+      this.ui.renderInspector(this.map, this.selection);
+
+      if (picked) {
+        const origSnapshot = JSON.stringify(this.map);
+        this.drag = {
+          kind: 'move',
+          startWorldX: world.x,
+          startWorldZ: world.z,
+          origSnapshot,
+          origMap: JSON.parse(origSnapshot) as MapDefinition,
+          moved: false,
+        };
+      }
+    };
+
+    const onPointerMove = (e: MouseEvent): void => {
+      this.mouseX = e.clientX;
+      this.mouseY = e.clientY;
+      if (this.playtestActive) {
+        if (this.drag.kind === 'pan_mmb') {
+          this.playtestCam?.rotateYaw(-(e.clientX - this.drag.lastX) * 0.006);
+          this.drag.lastX = e.clientX;
+        }
+        return;
+      }
+
+      const world = this.screenToWorld(e.clientX, e.clientY);
+      this.ptrWorldX = world.x;
+      this.ptrWorldZ = world.z;
+      this.ui.updateCoords(this.camX, this.camZ, world.x, world.z);
+
+      if (this.drag.kind === 'pan_mmb') {
+        const dx = e.clientX - this.drag.lastX;
+        const dy = e.clientY - this.drag.lastY;
+        this.drag.lastX = e.clientX;
+        this.drag.lastY = e.clientY;
+        if (this.viewMode === 'blueprint') {
+          this.camX -= dx / this.bpZoom;
+          this.camZ -= dy / this.bpZoom;
+          this.drawBlueprint();
+        } else {
+          this.camYaw -= dx * 0.006;
+          this.applyCameraTransform();
+        }
+        return;
+      }
+
+      if (this.drag.kind === 'rect_paint') {
+        this.drag.curX = this.snap(world.x);
+        this.drag.curZ = this.snap(world.z);
+        if (this.viewMode === 'blueprint') this.drawBlueprint();
+        return;
+      }
+
+      const selection = this.selection;
+      const map = this.map;
+
+      if (this.drag.kind === 'move' && selection) {
+        const dx = this.snap(world.x - this.drag.startWorldX);
+        const dz = this.snap(world.z - this.drag.startWorldZ);
+        if (Math.abs(dx) > 1e-4 || Math.abs(dz) > 1e-4) {
+          this.drag.moved = true;
+          const orig = this.drag.origMap;
+          if (selection.kind === 'block') {
+            map.blocks[selection.index].x = orig.blocks[selection.index].x + dx;
+            map.blocks[selection.index].z = orig.blocks[selection.index].z + dz;
+          } else if (selection.kind === 'zone') {
+            map.zones[selection.index].x = orig.zones[selection.index].x + dx;
+            map.zones[selection.index].z = orig.zones[selection.index].z + dz;
+          } else if (selection.kind === 'loot') {
+            map.lootSpawns[selection.index].x = orig.lootSpawns[selection.index].x + dx;
+            map.lootSpawns[selection.index].z = orig.lootSpawns[selection.index].z + dz;
+          } else if (selection.kind === 'pad' && map.reservedMegaBuildings) {
+            const op = orig.reservedMegaBuildings![selection.index];
+            map.reservedMegaBuildings[selection.index].x = op.x + dx;
+            map.reservedMegaBuildings[selection.index].z = op.z + dz;
+          } else if (selection.kind === 'district' && map.districts) {
+            const od = orig.districts![selection.index];
+            map.districts[selection.index].bounds = {
+              minX: od.bounds.minX + dx,
+              maxX: od.bounds.maxX + dx,
+              minZ: od.bounds.minZ + dz,
+              maxZ: od.bounds.maxZ + dz,
+            };
+          }
+          this.rebuildGizmos();
+          if (this.viewMode === 'blueprint') this.drawBlueprint();
+        }
+        return;
+      }
+
+      if (this.drag.kind === 'resize_corner' && selection) {
+        this.drag.moved = true;
+        const sx = this.snap(world.x);
+        const sz = this.snap(world.z);
+        if (selection.kind === 'block') {
+          const b = map.blocks[selection.index];
+          const cx = (this.drag.anchorX + sx) * 0.5;
+          const cz = (this.drag.anchorZ + sz) * 0.5;
+          const dx = sx - this.drag.anchorX;
+          const dz = sz - this.drag.anchorZ;
+          const cos = Math.cos(b.rotationY);
+          const sin = Math.sin(b.rotationY);
+          const localW = Math.abs(dx * cos - dz * sin);
+          const localD = Math.abs(dx * sin + dz * cos);
+          b.x = cx;
+          b.z = cz;
+          b.width = Math.max(0.5, this.snap(localW));
+          b.depth = Math.max(0.5, this.snap(localD));
+        } else if (selection.kind === 'pad' && map.reservedMegaBuildings) {
+          const p = map.reservedMegaBuildings[selection.index];
+          p.x = (this.drag.anchorX + sx) * 0.5;
+          p.z = (this.drag.anchorZ + sz) * 0.5;
+          p.width = Math.max(4, Math.abs(sx - this.drag.anchorX));
+          p.depth = Math.max(4, Math.abs(sz - this.drag.anchorZ));
+        } else if (selection.kind === 'district' && map.districts) {
+          const dist = map.districts[selection.index];
+          dist.bounds = {
+            minX: Math.min(this.drag.anchorX, sx),
+            maxX: Math.max(this.drag.anchorX, sx),
+            minZ: Math.min(this.drag.anchorZ, sz),
+            maxZ: Math.max(this.drag.anchorZ, sz),
+          };
+        } else if (selection.kind === 'zone') {
+          const z = map.zones[selection.index];
+          z.radius = Math.max(1, this.snap(Math.hypot(sx - z.x, sz - z.z)));
+        }
+        this.rebuildGizmos();
+        if (this.viewMode === 'blueprint') this.drawBlueprint();
+        return;
+      }
+
+      if (this.drag.kind === 'resize_height' && selection?.kind === 'block') {
+        const dy = this.drag.startScreenY - e.clientY;
+        const deltaH = Math.round((dy * 0.08) / 0.25) * 0.25;
+        const b = map.blocks[selection.index];
+        if (b && Math.abs(deltaH) > 0) {
+          this.drag.moved = true;
+          b.visualHeight = Math.max(0.5, Number((this.drag.origHeight + deltaH).toFixed(2)));
+          this.rebuildGizmos();
+        }
+      }
+    };
+
+    const onPointerUp = (): void => {
+      if (this.drag.kind === 'rect_paint') {
+        const minX = Math.min(this.drag.startX, this.drag.curX);
+        const maxX = Math.max(this.drag.startX, this.drag.curX);
+        const minZ = Math.min(this.drag.startZ, this.drag.curZ);
+        const maxZ = Math.max(this.drag.startZ, this.drag.curZ);
+        if (maxX - minX >= 2 && maxZ - minZ >= 2) {
+          this.commitRectPaint(this.drag.mode, minX, maxX, minZ, maxZ);
+        }
+        this.drag = { kind: 'none' };
+        return;
+      }
+
+      if (
+        (this.drag.kind === 'move' ||
+          this.drag.kind === 'resize_corner' ||
+          this.drag.kind === 'resize_height') &&
+        this.drag.moved
+      ) {
+        this.undoStack.push(this.drag.origSnapshot);
+        if (this.undoStack.length > MAX_HISTORY) this.undoStack.shift();
+        this.redoStack.length = 0;
+        this.rebuildMapScene();
+        this.runValidation();
+        this.rebuildGizmos();
+        this.ui.renderInspector(this.map, this.selection);
+      }
+
+      this.drag = { kind: 'none' };
+    };
+
+    const onWheel = (e: WheelEvent): void => {
+      if (this.playtestActive) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('#ed-root')) return;
+      e.preventDefault();
+      if (this.viewMode === 'blueprint') {
+        const before = this.screenToGround2D(e.clientX, e.clientY);
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        this.bpZoom = Math.max(0.8, Math.min(30, this.bpZoom * factor));
+        const after = this.screenToGround2D(e.clientX, e.clientY);
+        this.camX += before.x - after.x;
+        this.camZ += before.z - after.z;
+        this.drawBlueprint();
+      } else {
+        this.camHeight = Math.max(8, Math.min(180, this.camHeight * (e.deltaY > 0 ? 1.12 : 0.89)));
+        this.applyCameraTransform();
+      }
+    };
+
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('mousemove', onPointerMove);
+    window.addEventListener('mouseup', onPointerUp);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.drag = { kind: 'none' };
+    });
+    window.addEventListener('resize', () => {
+      this.blueprint.resize();
+      this.playtestCam?.resize(window.innerWidth / window.innerHeight);
+    });
   }
 }

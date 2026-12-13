@@ -1,6 +1,7 @@
 import {
   getBlockAABB,
   getBlockOBB,
+  getPolygonAABB,
   insetConvexPolygon,
   isConvexPolygon,
 } from '../geometry.js';
@@ -12,8 +13,8 @@ import type {
   CorpTheme,
   MapArtery,
   MapColliderBlock,
+  Vec2,
 } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
 import { randRange, round2, type Rng } from './primitives.js';
 import { placeStructuredRoadFurniture } from './roadFurniture.js';
 import { populateCompoundBlock } from './population/compound.js';
@@ -23,7 +24,6 @@ import {
   dominantEdgeRotationY,
   findBestInscribedBuilding,
   findLargestInscribedRect,
-  localBoundsOf,
   placeBuildingConnectorCover,
   toLocal,
   type DensityTier,
@@ -235,7 +235,7 @@ export function populateCityBlocks(
 
     if (isCompound) {
       const localPoly = cb.polygon.map((p) => toLocal(frame, p.x, p.z));
-      const lb = localBoundsOf(localPoly);
+      const lb = getPolygonAABB(localPoly);
       if (lb.maxX - lb.minX < 10 || lb.maxZ - lb.minZ < 10) continue;
       populateCompoundBlock(cb, frame, lb, localRng, placed, commitBlock);
     } else {
@@ -244,7 +244,7 @@ export function populateCityBlocks(
       const innerPoly = insetConvexPolygon(cb.polygon, insetM);
       if (innerPoly.length < 3 || !isConvexPolygon(innerPoly)) continue;
       const localPoly = innerPoly.map((p) => toLocal(frame, p.x, p.z));
-      const lb = localBoundsOf(localPoly);
+      const lb = getPolygonAABB(localPoly);
       const minSpan = isSprawl ? 6.5 : 8.0;
       if (lb.maxX - lb.minX < minSpan || lb.maxZ - lb.minZ < minSpan) continue;
       populateStreetBlock(cb, density, innerPoly, frame, lb, localRng, placed, commitBlock);

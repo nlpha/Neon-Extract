@@ -1,7 +1,6 @@
-import type { CoverType, MapColliderBlock, MapOrientationDeg } from './mapSchema.js';
-import type { Vec2 } from './mathTypes.js';
+import type { CoverType, MapColliderBlock, MapOrientationDeg, Vec2 } from './mapSchema.js';
 
-export type { Vec2 } from './mathTypes.js';
+export type { Vec2 } from './mapSchema.js';
 
 export interface OBB2D {
   id?: string;

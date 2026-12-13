@@ -1,6 +1,6 @@
 import { getBlockOBB, obbsStrictOverlap, type OBB2D } from '../geometry.js';
 import type { MapColliderBlock, Skybridge } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
+import type { Vec2 } from '../mapSchema.js';
 import { randRange, round2, segmentRotationY, type Rng } from './primitives.js';
 
 interface TowerInfo {

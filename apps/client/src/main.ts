@@ -2,12 +2,10 @@ import './style.css';
 import * as THREE from 'three';
 import type { MapDefinition, MapValidationResult } from '@neon-extract/shared';
 import { GameSession } from './app/GameSession.js';
-import { LOFI_RENDER_SCALE, RenderPipeline } from './app/RenderPipeline.js';
+import { RenderPipeline } from './app/RenderPipeline.js';
 import { AssetLoader, CLIENT_ASSET_MANIFEST } from './engine/AssetLoader.js';
 import { createSharedShaderUniforms } from './engine/Shaders.js';
 import { createShowcaseSceneData } from './engine/ShowcaseMap.js';
-
-export { LOFI_RENDER_SCALE };
 
 async function loadInitialMap(
   isEditorMode: boolean,
@@ -56,10 +54,7 @@ async function loadInitialMap(
       return { mapDef: (await apiRes.json()) as MapDefinition };
     }
   } catch {
-    if (searchParams.get('showcase') === '1') {
-      return { mapDef: createShowcaseSceneData().map };
-    }
-    throw new Error('Failed to fetch /api/map from server');
+    // Handled by fallback below
   }
   if (searchParams.get('showcase') === '1') {
     return { mapDef: createShowcaseSceneData().map };

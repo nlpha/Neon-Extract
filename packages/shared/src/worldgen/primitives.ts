@@ -8,7 +8,7 @@ import {
   polygonCentroid,
 } from '../geometry.js';
 import { OUTER_LAYER_MAP_SIZE_M } from '../mapSchema.js';
-import type { Vec2 } from '../mathTypes.js';
+import type { Vec2 } from '../mapSchema.js';
 
 export const HALF_SIZE = OUTER_LAYER_MAP_SIZE_M * 0.5;
 export const NAV_CELL_SIZE = 2.0;
@@ -159,17 +159,6 @@ export function polygonInradius(poly: readonly Vec2[]): number {
     if (d < minD) minD = d;
   }
   return minD;
-}
-
-export function polygonMinEdgeLength(poly: readonly Vec2[]): number {
-  let minL = Infinity;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % poly.length];
-    const len = Math.hypot(b.x - a.x, b.z - a.z);
-    if (len < minL) minL = len;
-  }
-  return minL;
 }
 
 export function splitConvexPolygon(

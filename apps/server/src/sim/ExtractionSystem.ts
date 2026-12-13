@@ -5,34 +5,20 @@ import {
   dirToYaw,
   type ExtractionZoneState,
   type MapZone,
-  type SoundEventPacket,
 } from '@neon-extract/shared';
-import type { ExtractedPlayerPayload, PlayerSession, SimState } from './SimTypes.js';
+import type { PlayerSession, TickContext } from './SimTypes.js';
 
 export interface ExtractionStepResult {
   extractionStates: ExtractionZoneState[];
   nextBeaconSoundTimerMs: number;
 }
 
-export interface StepExtractionParams {
-  sim: SimState;
-  extractPads: MapZone[];
-  dtSec: number;
-  dtMs: number;
-  extractBeaconSoundTimerMs: number;
-  extractedPlayers: ExtractedPlayerPayload[];
-  globalSoundEvents: SoundEventPacket[];
-}
-
-export function stepExtractionPads({
-  sim,
-  extractPads,
-  dtSec,
-  dtMs,
-  extractBeaconSoundTimerMs,
-  extractedPlayers,
-  globalSoundEvents,
-}: StepExtractionParams): ExtractionStepResult {
+export function stepExtractionPads(
+  ctx: TickContext,
+  extractBeaconSoundTimerMs: number
+): ExtractionStepResult {
+  const { sim, dtSec, dtMs, extractedPlayers, soundEvents: globalSoundEvents } = ctx;
+  const { extractPads } = sim;
   const extractionStates: ExtractionZoneState[] = [];
   const onPadPlayerIds = new Set<string>();
   const activeBeaconPads: MapZone[] = [];

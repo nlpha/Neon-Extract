@@ -1,5 +1,5 @@
 import type { CityBlock, MapColliderBlock } from '../../mapSchema.js';
-import type { Vec2 } from '../../mathTypes.js';
+import type { Vec2 } from '../../mapSchema.js';
 import { pick, randRange, round2, type Rng } from '../primitives.js';
 import {
   BlockPlacer,

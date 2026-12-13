@@ -9,8 +9,6 @@ import { createMarketTx, getMarketStock } from './marketTx.js';
 import { DbRpcError, createProfileRepo, openDatabase } from './profileRepo.js';
 import { createRaidTx } from './raidTx.js';
 
-export { DbRpcError } from './profileRepo.js';
-
 const dbPath: string = (workerData as { dbPath?: string })?.dbPath || ':memory:';
 const db = openDatabase(dbPath);
 const repo = createProfileRepo(db);

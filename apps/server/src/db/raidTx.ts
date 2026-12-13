@@ -11,42 +11,13 @@ import {
   stripGridPlacement,
   type EquippedLoadout,
   type InventoryItemInstance,
-  type PlayerProfileDTO,
 } from '@neon-extract/shared';
 import { DbRpcError, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
 
-export interface RaidTxHandlers {
-  txPrepareDeploy(guestId: string): {
-    loadout: EquippedLoadout;
-    backpack: Array<InventoryItemInstance | null>;
-  };
-  txRefundDeploy(
-    guestId: string,
-    loadout: EquippedLoadout,
-    backpack: Array<InventoryItemInstance | null>
-  ): PlayerProfileDTO;
-  txCommitExtract(
-    guestId: string,
-    creditsEarned: number,
-    survivingLoadout: EquippedLoadout,
-    backpack: Array<InventoryItemInstance | null>,
-    neuralCache: InventoryItemInstance | null
-  ): {
-    creditsExtracted: number;
-    itemsExtractedCount: number;
-    overflowCount: number;
-    profile: PlayerProfileDTO;
-  };
-  txCommitDeath(
-    guestId: string,
-    neuralCache: InventoryItemInstance | null
-  ): PlayerProfileDTO;
-}
+export function createRaidTx(repo: ProfileRepo) {
+  const { tx, requireProfile, saveProfile } = repo;
 
-export function createRaidTx(repo: ProfileRepo): RaidTxHandlers {
-  const { db, requireProfile, saveProfile } = repo;
-
-  const txPrepareDeploy = db.transaction((guestId: string) => {
+  const txPrepareDeploy = tx((guestId: string) => {
     const p = requireProfile(guestId);
     if (p.stashOverflow.length > 0) {
       throw new DbRpcError(
@@ -79,7 +50,7 @@ export function createRaidTx(repo: ProfileRepo): RaidTxHandlers {
     return { loadout, backpack };
   });
 
-  const txRefundDeploy = db.transaction(
+  const txRefundDeploy = tx(
     (
       guestId: string,
       loadout: EquippedLoadout,
@@ -133,7 +104,7 @@ export function createRaidTx(repo: ProfileRepo): RaidTxHandlers {
     }
   );
 
-  const txCommitExtract = db.transaction(
+  const txCommitExtract = tx(
     (
       guestId: string,
       creditsEarned: number,
@@ -195,7 +166,7 @@ export function createRaidTx(repo: ProfileRepo): RaidTxHandlers {
     }
   );
 
-  const txCommitDeath = db.transaction(
+  const txCommitDeath = tx(
     (guestId: string, neuralCache: InventoryItemInstance | null) => {
       const p = requireProfile(guestId);
       if (neuralCache && !neuralCache.starterBound) {

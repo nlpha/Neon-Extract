@@ -75,7 +75,7 @@ export class MapRenderer {
     const unitOctagon = this.tracker.trackGeo(new THREE.CylinderGeometry(0.5, 0.5, 1, 8));
     const unitPlane = this.tracker.trackGeo(new THREE.PlaneGeometry(1, 1));
 
-    const streetCtx: StreetLayerBuilderContext = {
+    const ctx: StreetLayerBuilderContext = {
       group: this.group,
       tracker: this.tracker,
       assetLoader,
@@ -85,53 +85,14 @@ export class MapRenderer {
       extractVisuals: this.extractVisuals,
     };
 
-    buildGround(
-      streetCtx,
-      map,
-      sharedUniforms,
-      shadowProxyMat,
-      textures.asphalt.map,
-      textures.asphalt.bump,
-      textures.asphalt.rough,
-      textures.concrete.map,
-      textures.concrete.bump,
-      textures.concrete.rough
-    );
+    buildGround(ctx, map, sharedUniforms, shadowProxyMat, textures);
     if (map.layout) {
-      buildOrganicLayoutLayer(
-        { group: this.group, tracker: this.tracker, atmosphere: this.atmosphere },
-        map,
-        sharedUniforms,
-        textures.sidewalk.map,
-        textures.sidewalk.bump,
-        textures.sidewalk.rough,
-        textures.alloy.map,
-        textures.alloy.bump,
-        textures.alloy.rough,
-        textures.pipe.map,
-        textures.pipe.bump,
-        textures.pipe.rough
-      );
+      buildOrganicLayoutLayer(ctx, map, sharedUniforms, textures);
     } else {
-      buildSidewalkPlinths(
-        streetCtx,
-        map,
-        sharedUniforms,
-        textures.sidewalk.map,
-        textures.sidewalk.bump,
-        textures.sidewalk.rough,
-        textures.alloy.map,
-        textures.alloy.bump,
-        textures.alloy.rough
-      );
+      buildSidewalkPlinths(ctx, map, sharedUniforms, textures);
     }
     buildFullWallBuildings(
-      {
-        group: this.group,
-        tracker: this.tracker,
-        assetLoader,
-        cutaway: this.cutaway,
-      },
+      ctx,
       map,
       sharedUniforms,
       shadowProxyMat,
@@ -141,46 +102,14 @@ export class MapRenderer {
       unitPlane,
       textures
     );
-    buildCovers(
-      {
-        group: this.group,
-        tracker: this.tracker,
-        assetLoader,
-      },
-      map,
-      sharedUniforms,
-      unitBox,
-      unitCylinder,
-      textures
-    );
+    buildCovers(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);
     if (!map.layout) {
-      buildReservedPads(streetCtx, map, sharedUniforms);
-      buildStreetMarkings(streetCtx, map, sharedUniforms);
+      buildReservedPads(ctx, map, sharedUniforms);
+      buildStreetMarkings(ctx, map, sharedUniforms);
     }
-    buildZones(
-      streetCtx,
-      map,
-      sharedUniforms,
-      unitBox,
-      unitCylinder,
-      textures.alloy.map,
-      textures.alloy.bump,
-      textures.alloy.rough
-    );
+    buildZones(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);
     if (!map.layout) {
-      buildStreetFurnitureAndLights(
-        streetCtx,
-        map,
-        sharedUniforms,
-        unitBox,
-        unitCylinder,
-        textures.alloy.map,
-        textures.alloy.bump,
-        textures.alloy.rough,
-        textures.pipe.map,
-        textures.pipe.bump,
-        textures.pipe.rough
-      );
+      buildStreetFurnitureAndLights(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);
     }
     this.atmosphere.buildDustWisps(this.group, this.tracker);
     this.atmosphere.updatePooledLights(0, 0);

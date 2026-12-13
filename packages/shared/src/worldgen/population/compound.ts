@@ -5,16 +5,114 @@ import {
   COMPOUND_COVER_TEMPLATES,
   SHIPPING_CONTAINER_TEMPLATES,
   findBestInscribedBuilding,
-  findCompoundCoreRect,
   hasOverlap,
   isClearOfGates,
   obbFitsInsideSimplePolygon,
+  orientInscribedRect,
   placeBuildingConnectorCover,
-  placeSteppedCitadelAt,
+  type InscribedRect,
   type LocalBounds,
   type LocalFrame,
   type PlacedEntry,
 } from './placement.js';
+
+function findCompoundCoreRect(
+  cb: CityBlock,
+  frame: LocalFrame,
+  lb: LocalBounds,
+  placed: readonly PlacedEntry[],
+  edgeMargin: number
+): InscribedRect | null {
+  const spanX = lb.maxX - lb.minX;
+  const spanZ = lb.maxZ - lb.minZ;
+  const fit = findBestInscribedBuilding(cb.polygon, false, edgeMargin, frame, lb, placed, cb.gates, {
+    gridSteps: 8,
+    maxW: Math.min(spanX, 175),
+    maxD: Math.min(spanZ, 132),
+    minDim: 24,
+    maxAspect: 4.0,
+    gateClearance: 5.5,
+    wallClearance: 2.8,
+    coverClearance: 1.8,
+  });
+  if (!fit) return null;
+  return orientInscribedRect(fit.x, fit.z, fit.rotationY, fit.width, fit.depth);
+}
+
+function placeSteppedCitadelAt(
+  placer: BlockPlacer,
+  subFrame: LocalFrame,
+  centerU: number,
+  centerV: number,
+  effU: number,
+  effV: number,
+  towerMinH: number,
+  towerMaxH: number,
+  rng: Rng,
+  localBuildings: MapColliderBlock[],
+  nextHqId: () => string
+): boolean {
+  const seam = 0.12;
+  const coreSide = Math.min(effU * 0.62, effV * 0.64, 54.0);
+  const towerU = round2(Math.max(18.0, Math.min(effU - 8.5, coreSide * randRange(rng, 0.94, 1.1))));
+  const towerV = round2(Math.max(16.0, Math.min(effV - 8.5, coreSide * randRange(rng, 0.9, 1.08))));
+  const podAV = round2(effV - towerV - seam);
+  const shU = round2(effU - towerU - seam);
+  if (podAV < 6.0 || shU < 6.0) return false;
+
+  const flipU = rng() < 0.5 ? 1 : -1;
+  const flipV = rng() < 0.5 ? 1 : -1;
+  const seamIds = new Set<string>();
+
+  const tU = centerU + flipU * (effU * 0.5 - towerU * 0.5);
+  const tV = centerV + flipV * (effV * 0.5 - towerV * 0.5);
+  const tower = placer.place(subFrame, tU, tV, towerU, towerV, 0, {
+    id: nextHqId(),
+    meshId: 'demo_hq',
+    visualHeight: randRange(rng, towerMinH, towerMaxH),
+    coverType: 'FULL_WALL',
+  });
+  if (!tower) return false;
+  localBuildings.push(tower);
+  seamIds.add(tower.id);
+
+  const podH = randRange(rng, 28.0, 44.0);
+  const podA = placer.place(
+    subFrame,
+    centerU,
+    centerV - flipV * (effV * 0.5 - podAV * 0.5),
+    effU,
+    podAV,
+    0,
+    { id: nextHqId(), meshId: 'demo_hq', visualHeight: podH, coverType: 'FULL_WALL' },
+    { seamPartnerIds: seamIds }
+  );
+  if (podA) {
+    localBuildings.push(podA);
+    seamIds.add(podA.id);
+  }
+
+  const sh = placer.place(
+    subFrame,
+    centerU - flipU * (effU * 0.5 - shU * 0.5),
+    tV,
+    shU,
+    towerV,
+    0,
+    {
+      id: nextHqId(),
+      meshId: 'demo_hq',
+      visualHeight: randRange(rng, 52.0, 88.0),
+      coverType: 'FULL_WALL',
+    },
+    { seamPartnerIds: seamIds }
+  );
+  if (sh) {
+    localBuildings.push(sh);
+    seamIds.add(sh.id);
+  }
+  return true;
+}
 
 export function populateCompoundBlock(
   cb: CityBlock,

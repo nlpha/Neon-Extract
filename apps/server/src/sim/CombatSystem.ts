@@ -9,14 +9,12 @@ import {
   computeFalloffDamage,
   isAngleWithinFov,
   rayIntersectCircle,
-  type CombatEventPacket,
   type InventoryItemInstance,
-  type SoundEventPacket,
 } from '@neon-extract/shared';
 import type { AIDrone } from './AIDrone.js';
 import { cancelPlayerChannel, createDeathBox } from './LootSystem.js';
 import type { RewindEntityState } from './RewindHistory.js';
-import type { DiedPlayerPayload, PlayerSession, SimState } from './SimTypes.js';
+import type { DiedPlayerPayload, PlayerSession, SimState, TickContext } from './SimTypes.js';
 
 export function killPlayer(
   sim: SimState,
@@ -172,13 +170,12 @@ export function applyDamage(
 }
 
 export function resolveMeleeSlash(
-  sim: SimState,
+  ctx: TickContext,
   shooter: PlayerSession,
   damage: number,
-  rangeM: number,
-  globalCombatEvents: CombatEventPacket[],
-  diedPlayers: DiedPlayerPayload[]
+  rangeM: number
 ): void {
+  const { sim, combatEvents: globalCombatEvents, diedPlayers } = ctx;
   const fx = Math.cos(shooter.aimYaw);
   const fz = Math.sin(shooter.aimYaw);
   globalCombatEvents.push({
@@ -233,18 +230,16 @@ export function resolveMeleeSlash(
 }
 
 export function resolvePlayerShot(
-  sim: SimState,
+  ctx: TickContext,
   shooter: PlayerSession,
   renderedTick: number,
   weaponId: string,
   damage: number,
   effRangeM: number,
   spreadRad: number,
-  pellets: number,
-  globalCombatEvents: CombatEventPacket[],
-  globalSoundEvents: SoundEventPacket[],
-  diedPlayers: DiedPlayerPayload[]
+  pellets: number
 ): void {
+  const { sim, combatEvents: globalCombatEvents, soundEvents: globalSoundEvents, diedPlayers } = ctx;
   const tick = sim.getTick();
   const safeRenderedTick = Number.isFinite(renderedTick) ? renderedTick : tick;
   const maxAllowedRewindMs = Math.min(
@@ -334,16 +329,14 @@ export function resolvePlayerShot(
 }
 
 export function resolveDroneShot(
-  sim: SimState,
+  ctx: TickContext,
   drone: AIDrone,
   aimYaw: number,
   spreadRad: number,
   damage: number,
-  effRangeM: number,
-  globalCombatEvents: CombatEventPacket[],
-  globalSoundEvents: SoundEventPacket[],
-  diedPlayers: DiedPlayerPayload[]
+  effRangeM: number
 ): void {
+  const { sim, combatEvents: globalCombatEvents, soundEvents: globalSoundEvents, diedPlayers } = ctx;
   const yaw = aimYaw + (Math.random() - 0.5) * 2 * spreadRad;
   const dx = Math.cos(yaw);
   const dz = Math.sin(yaw);
