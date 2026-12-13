@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  CORP_ACCENT_HEX,
   CORP_THEMES,
   MAP_ORIENTATIONS,
   generateOuterLayerMap,
@@ -23,9 +24,9 @@ function esc(s: string): string {
 }
 
 const CORP_ACCENT: Record<CorpTheme, { fill: string; stroke: string; label: string }> = {
-  KUROGANE: { fill: '#083344', stroke: '#22d3ee', label: 'KUROGANE' },
-  VANGUARD: { fill: '#431407', stroke: '#f97316', label: 'VANGUARD' },
-  AEGIS: { fill: '#422006', stroke: '#eab308', label: 'AEGIS' },
+  KUROGANE: { fill: '#083344', stroke: CORP_ACCENT_HEX.KUROGANE, label: 'KUROGANE' },
+  VANGUARD: { fill: '#431407', stroke: CORP_ACCENT_HEX.VANGUARD, label: 'VANGUARD' },
+  AEGIS: { fill: '#422006', stroke: CORP_ACCENT_HEX.AEGIS, label: 'AEGIS' },
 };
 
 const BOUNDARY_STYLE: Record<BoundaryKind, { label: string; color: string }> = {

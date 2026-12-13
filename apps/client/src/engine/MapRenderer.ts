@@ -6,61 +6,11 @@ import {
   type MapDefinition,
 } from '@neon-extract/shared';
 import type { AssetLoader } from './AssetLoader.js';
-import {
-  createBallastBagBumpMap,
-  createBallastBagRoughnessMap,
-  createBallastBagTexture,
-  createConcreteWallBumpMap,
-  createConcreteWallRoughnessMap,
-  createConcreteWallTexture,
-  createCorrugatedMetalBumpMap,
-  createCorrugatedMetalRoughnessMap,
-  createCorrugatedMetalTexture,
-  createDarkSteelCladdingBumpMap,
-  createDarkSteelCladdingRoughnessMap,
-  createDarkSteelCladdingTexture,
-  createDryAsphaltBumpMap,
-  createDryAsphaltRoughnessMap,
-  createDryAsphaltTexture,
-  createGeneratorBumpMap,
-  createGeneratorRoughnessMap,
-  createGeneratorTexture,
-  createIndustrialPipeBumpMap,
-  createIndustrialPipeRoughnessMap,
-  createIndustrialPipeTexture,
-  createLowCoverBumpMap,
-  createLowCoverRoughnessMap,
-  createLowCoverTexture,
-  createPrecastBoneConcreteBumpMap,
-  createPrecastBoneConcreteRoughnessMap,
-  createPrecastBoneConcreteTexture,
-  createRoadblockBumpMap,
-  createRoadblockRoughnessMap,
-  createRoadblockTexture,
-  createRoofDeckBumpMap,
-  createRoofDeckRoughnessMap,
-  createRoofDeckTexture,
-  createSidewalkConcreteBumpMap,
-  createSidewalkConcreteRoughnessMap,
-  createSidewalkConcreteTexture,
-  createVehicleArmorBumpMap,
-  createVehicleArmorRoughnessMap,
-  createVehicleArmorTexture,
-  createWallStencil09Texture,
-  createWallStencilBldgA04Texture,
-  createWallStencilRd04Texture,
-  createWallStencilUtilityBayTexture,
-  createWeatheredAlloyBumpMap,
-  createWeatheredAlloyRoughnessMap,
-  createWeatheredAlloyTexture,
-  createWeatheredRustAlloyBumpMap,
-  createWeatheredRustAlloyRoughnessMap,
-  createWeatheredRustAlloyTexture,
-} from './ProceduralTextures.js';
 import type { SharedShaderUniforms } from './Shaders.js';
 import { AtmosphereController } from './map/AtmosphereController.js';
 import { buildFullWallBuildings } from './map/BuildingMeshBuilder.js';
 import { buildCovers } from './map/CoverPropBuilder.js';
+import { createMapTextureSet } from './map/MapTextureSet.js';
 import type { ExtractVisual, MapResourceTracker } from './map/MeshGeometryUtils.js';
 import { OcclusionCutawaySystem } from './map/OcclusionCutawaySystem.js';
 import { buildOrganicLayoutLayer } from './map/OrganicLayoutBuilder.js';
@@ -114,57 +64,7 @@ export class MapRenderer {
       }
     }
 
-    const asphaltTex = this.tracker.trackTex(createDryAsphaltTexture());
-    const asphaltBump = this.tracker.trackTex(createDryAsphaltBumpMap());
-    const asphaltRough = this.tracker.trackTex(createDryAsphaltRoughnessMap());
-    const sidewalkTex = this.tracker.trackTex(createSidewalkConcreteTexture());
-    const sidewalkBump = this.tracker.trackTex(createSidewalkConcreteBumpMap());
-    const sidewalkRough = this.tracker.trackTex(createSidewalkConcreteRoughnessMap());
-    const concreteTex = this.tracker.trackTex(createConcreteWallTexture());
-    const concreteBump = this.tracker.trackTex(createConcreteWallBumpMap());
-    const concreteRough = this.tracker.trackTex(createConcreteWallRoughnessMap());
-    const darkSteelTex = this.tracker.trackTex(createDarkSteelCladdingTexture());
-    const darkSteelBump = this.tracker.trackTex(createDarkSteelCladdingBumpMap());
-    const darkSteelRough = this.tracker.trackTex(createDarkSteelCladdingRoughnessMap());
-    const boneTex = this.tracker.trackTex(createPrecastBoneConcreteTexture());
-    const boneBump = this.tracker.trackTex(createPrecastBoneConcreteBumpMap());
-    const boneRough = this.tracker.trackTex(createPrecastBoneConcreteRoughnessMap());
-    const rustTex = this.tracker.trackTex(createWeatheredRustAlloyTexture());
-    const rustBump = this.tracker.trackTex(createWeatheredRustAlloyBumpMap());
-    const rustRough = this.tracker.trackTex(createWeatheredRustAlloyRoughnessMap());
-    const alloyTex = this.tracker.trackTex(createWeatheredAlloyTexture());
-    const alloyBump = this.tracker.trackTex(createWeatheredAlloyBumpMap());
-    const alloyRough = this.tracker.trackTex(createWeatheredAlloyRoughnessMap());
-    const pipeTex = this.tracker.trackTex(createIndustrialPipeTexture());
-    const pipeBump = this.tracker.trackTex(createIndustrialPipeBumpMap());
-    const pipeRough = this.tracker.trackTex(createIndustrialPipeRoughnessMap());
-    const lowCoverTex = this.tracker.trackTex(createLowCoverTexture());
-    const lowCoverBump = this.tracker.trackTex(createLowCoverBumpMap());
-    const lowCoverRough = this.tracker.trackTex(createLowCoverRoughnessMap());
-    const crateTex = this.tracker.trackTex(createCorrugatedMetalTexture());
-    const crateBump = this.tracker.trackTex(createCorrugatedMetalBumpMap());
-    const crateRough = this.tracker.trackTex(createCorrugatedMetalRoughnessMap());
-    const genTex = this.tracker.trackTex(createGeneratorTexture());
-    const genBump = this.tracker.trackTex(createGeneratorBumpMap());
-    const genRough = this.tracker.trackTex(createGeneratorRoughnessMap());
-    const ballastTex = this.tracker.trackTex(createBallastBagTexture());
-    const ballastBump = this.tracker.trackTex(createBallastBagBumpMap());
-    const ballastRough = this.tracker.trackTex(createBallastBagRoughnessMap());
-    const roadblockTex = this.tracker.trackTex(createRoadblockTexture());
-    const roadblockBump = this.tracker.trackTex(createRoadblockBumpMap());
-    const roadblockRough = this.tracker.trackTex(createRoadblockRoughnessMap());
-    const vehicleTex = this.tracker.trackTex(createVehicleArmorTexture());
-    const vehicleBump = this.tracker.trackTex(createVehicleArmorBumpMap());
-    const vehicleRough = this.tracker.trackTex(createVehicleArmorRoughnessMap());
-    const roofTex = this.tracker.trackTex(createRoofDeckTexture());
-    const roofBump = this.tracker.trackTex(createRoofDeckBumpMap());
-    const roofRough = this.tracker.trackTex(createRoofDeckRoughnessMap());
-    const wallDecalTextures = [
-      this.tracker.trackTex(createWallStencil09Texture()),
-      this.tracker.trackTex(createWallStencilBldgA04Texture()),
-      this.tracker.trackTex(createWallStencilRd04Texture()),
-      this.tracker.trackTex(createWallStencilUtilityBayTexture()),
-    ];
+    const textures = createMapTextureSet(this.tracker);
 
     const shadowProxyMat = this.tracker.trackMat(
       new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
@@ -190,39 +90,39 @@ export class MapRenderer {
       map,
       sharedUniforms,
       shadowProxyMat,
-      asphaltTex,
-      asphaltBump,
-      asphaltRough,
-      concreteTex,
-      concreteBump,
-      concreteRough
+      textures.asphalt.map,
+      textures.asphalt.bump,
+      textures.asphalt.rough,
+      textures.concrete.map,
+      textures.concrete.bump,
+      textures.concrete.rough
     );
     if (map.layout) {
       buildOrganicLayoutLayer(
         { group: this.group, tracker: this.tracker, atmosphere: this.atmosphere },
         map,
         sharedUniforms,
-        sidewalkTex,
-        sidewalkBump,
-        sidewalkRough,
-        alloyTex,
-        alloyBump,
-        alloyRough,
-        pipeTex,
-        pipeBump,
-        pipeRough
+        textures.sidewalk.map,
+        textures.sidewalk.bump,
+        textures.sidewalk.rough,
+        textures.alloy.map,
+        textures.alloy.bump,
+        textures.alloy.rough,
+        textures.pipe.map,
+        textures.pipe.bump,
+        textures.pipe.rough
       );
     } else {
       buildSidewalkPlinths(
         streetCtx,
         map,
         sharedUniforms,
-        sidewalkTex,
-        sidewalkBump,
-        sidewalkRough,
-        alloyTex,
-        alloyBump,
-        alloyRough
+        textures.sidewalk.map,
+        textures.sidewalk.bump,
+        textures.sidewalk.rough,
+        textures.alloy.map,
+        textures.alloy.bump,
+        textures.alloy.rough
       );
     }
     buildFullWallBuildings(
@@ -239,31 +139,7 @@ export class MapRenderer {
       unitCylinder,
       unitOctagon,
       unitPlane,
-      concreteTex,
-      concreteBump,
-      concreteRough,
-      darkSteelTex,
-      darkSteelBump,
-      darkSteelRough,
-      boneTex,
-      boneBump,
-      boneRough,
-      rustTex,
-      rustBump,
-      rustRough,
-      alloyTex,
-      alloyBump,
-      alloyRough,
-      pipeTex,
-      pipeBump,
-      pipeRough,
-      genTex,
-      genBump,
-      genRough,
-      roofTex,
-      roofBump,
-      roofRough,
-      wallDecalTextures
+      textures
     );
     buildCovers(
       {
@@ -275,36 +151,7 @@ export class MapRenderer {
       sharedUniforms,
       unitBox,
       unitCylinder,
-      lowCoverTex,
-      lowCoverBump,
-      lowCoverRough,
-      crateTex,
-      crateBump,
-      crateRough,
-      genTex,
-      genBump,
-      genRough,
-      ballastTex,
-      ballastBump,
-      ballastRough,
-      roadblockTex,
-      roadblockBump,
-      roadblockRough,
-      vehicleTex,
-      vehicleBump,
-      vehicleRough,
-      boneTex,
-      boneBump,
-      boneRough,
-      rustTex,
-      rustBump,
-      rustRough,
-      alloyTex,
-      alloyBump,
-      alloyRough,
-      pipeTex,
-      pipeBump,
-      pipeRough
+      textures
     );
     if (!map.layout) {
       buildReservedPads(streetCtx, map, sharedUniforms);
@@ -316,9 +163,9 @@ export class MapRenderer {
       sharedUniforms,
       unitBox,
       unitCylinder,
-      alloyTex,
-      alloyBump,
-      alloyRough
+      textures.alloy.map,
+      textures.alloy.bump,
+      textures.alloy.rough
     );
     if (!map.layout) {
       buildStreetFurnitureAndLights(
@@ -327,12 +174,12 @@ export class MapRenderer {
         sharedUniforms,
         unitBox,
         unitCylinder,
-        alloyTex,
-        alloyBump,
-        alloyRough,
-        pipeTex,
-        pipeBump,
-        pipeRough
+        textures.alloy.map,
+        textures.alloy.bump,
+        textures.alloy.rough,
+        textures.pipe.map,
+        textures.pipe.bump,
+        textures.pipe.rough
       );
     }
     this.atmosphere.buildDustWisps(this.group, this.tracker);

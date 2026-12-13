@@ -484,9 +484,5 @@ export function handlePlayerAction(
       });
       break;
     }
-
-    case 'SWAP_SLOTS': {
-      break;
-    }
   }
 }

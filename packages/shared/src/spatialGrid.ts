@@ -1,12 +1,15 @@
-import { pointInBox, rayIntersectBox, type AABB2D, type BulletRayHit } from './geometry.js';
+import {
+  checkEntityLOS,
+  clampInt,
+  pointInBox,
+  rayIntersectBox,
+  type AABB2D,
+  type BulletRayHit,
+} from './geometry.js';
 
 export interface SpatialGridBounds {
   width: number;
   depth: number;
-}
-
-function clampInt(v: number, min: number, max: number): number {
-  return v < min ? min : v > max ? max : v;
 }
 
 /**
@@ -116,17 +119,21 @@ export class SpatialRaycastGrid {
     return { tStart: tmin, tEnd: tmax };
   }
 
-  public castBulletRay(
+  /**
+   * Walks grid cells along a ray using Amanatides & Woo DDA.
+   * `visit` returns `true` to abort traversal immediately; `getMaxT` caps traversal distance.
+   */
+  private traverseRay(
     ox: number,
     oz: number,
     dx: number,
     dz: number,
-    maxDist: number
-  ): BulletRayHit | null {
-    if (this.items.length === 0 || maxDist < 0) return null;
-
+    maxDist: number,
+    visit: (aabb: AABB2D) => boolean,
+    getMaxT: () => number
+  ): void {
     const clipped = this.clipRayToBounds(ox, oz, dx, dz, maxDist);
-    if (!clipped) return null;
+    if (!clipped) return;
 
     const { tStart, tEnd } = clipped;
     const sx = ox + dx * tStart;
@@ -156,8 +163,6 @@ export class SpatialRaycastGrid {
           : Infinity;
 
     const stamp = this.nextStamp();
-    let bestDist = maxDist;
-    let bestHit: BulletRayHit | null = null;
 
     while (col >= 0 && col < this.cols && row >= 0 && row < this.rows) {
       const bucket = this.cells[row * this.cols + col];
@@ -166,22 +171,11 @@ export class SpatialRaycastGrid {
         if (this.visitStamp[idx] === stamp) continue;
         this.visitStamp[idx] = stamp;
 
-        const aabb = this.items[idx];
-        const dist = rayIntersectBox(ox, oz, dx, dz, bestDist, aabb);
-        if (dist !== null && dist < bestDist) {
-          bestDist = dist;
-          bestHit = {
-            dist,
-            x: ox + dx * dist,
-            z: oz + dz * dist,
-            blockId: aabb.id,
-            coverType: aabb.coverType,
-          };
-        }
+        if (visit(this.items[idx])) return;
       }
 
       const tNext = Math.min(tMaxX, tMaxZ);
-      if (tNext > bestDist + 1e-6 || tNext > tEnd + 1e-6) {
+      if (tNext > getMaxT() + 1e-6 || tNext > tEnd + 1e-6) {
         break;
       }
 
@@ -193,6 +187,42 @@ export class SpatialRaycastGrid {
         tMaxZ += tDeltaZ;
       }
     }
+  }
+
+  public castBulletRay(
+    ox: number,
+    oz: number,
+    dx: number,
+    dz: number,
+    maxDist: number
+  ): BulletRayHit | null {
+    if (this.items.length === 0 || maxDist < 0) return null;
+
+    let bestDist = maxDist;
+    let bestHit: BulletRayHit | null = null;
+
+    this.traverseRay(
+      ox,
+      oz,
+      dx,
+      dz,
+      maxDist,
+      (aabb) => {
+        const dist = rayIntersectBox(ox, oz, dx, dz, bestDist, aabb);
+        if (dist !== null && dist < bestDist) {
+          bestDist = dist;
+          bestHit = {
+            dist,
+            x: ox + dx * dist,
+            z: oz + dz * dist,
+            blockId: aabb.id,
+            coverType: aabb.coverType,
+          };
+        }
+        return false;
+      },
+      () => bestDist
+    );
 
     return bestHit;
   }
@@ -212,77 +242,34 @@ export class SpatialRaycastGrid {
       const row = clampInt(Math.floor((z1 + this.halfD) / this.cellSize), 0, this.rows - 1);
       const bucket = this.cells[row * this.cols + col];
       for (let i = 0; i < bucket.length; i++) {
-        const aabb = this.items[bucket[i]];
-        if (pointInBox(x1, z1, aabb)) {
-          return false;
-        }
+        if (pointInBox(x1, z1, this.items[bucket[i]])) return false;
       }
       return true;
     }
 
     const dx = rdx / dist;
     const dz = rdz / dist;
-    const clipped = this.clipRayToBounds(x1, z1, dx, dz, dist);
-    if (!clipped) return true;
-
-    const { tStart, tEnd } = clipped;
-    const sx = x1 + dx * tStart;
-    const sz = z1 + dz * tStart;
-
-    let col = clampInt(Math.floor((sx + this.halfW) / this.cellSize), 0, this.cols - 1);
-    let row = clampInt(Math.floor((sz + this.halfD) / this.cellSize), 0, this.rows - 1);
-
-    const stepX = dx > 1e-12 ? 1 : dx < -1e-12 ? -1 : 0;
-    const stepZ = dz > 1e-12 ? 1 : dz < -1e-12 ? -1 : 0;
-
-    const tDeltaX = stepX !== 0 ? Math.abs(this.cellSize / dx) : Infinity;
-    const tDeltaZ = stepZ !== 0 ? Math.abs(this.cellSize / dz) : Infinity;
-
-    let tMaxX =
-      stepX > 0
-        ? tStart + (-this.halfW + (col + 1) * this.cellSize - sx) / dx
-        : stepX < 0
-          ? tStart + (-this.halfW + col * this.cellSize - sx) / dx
-          : Infinity;
-
-    let tMaxZ =
-      stepZ > 0
-        ? tStart + (-this.halfD + (row + 1) * this.cellSize - sz) / dz
-        : stepZ < 0
-          ? tStart + (-this.halfD + row * this.cellSize - sz) / dz
-          : Infinity;
-
-    const stamp = this.nextStamp();
     const stopDist = dist - 1e-4;
+    let blocked = false;
 
-    while (col >= 0 && col < this.cols && row >= 0 && row < this.rows) {
-      const bucket = this.cells[row * this.cols + col];
-      for (let i = 0; i < bucket.length; i++) {
-        const idx = bucket[i];
-        if (this.visitStamp[idx] === stamp) continue;
-        this.visitStamp[idx] = stamp;
-
-        const hit = rayIntersectBox(x1, z1, dx, dz, dist, this.items[idx]);
+    this.traverseRay(
+      x1,
+      z1,
+      dx,
+      dz,
+      dist,
+      (aabb) => {
+        const hit = rayIntersectBox(x1, z1, dx, dz, dist, aabb);
         if (hit !== null && hit < stopDist) {
-          return false;
+          blocked = true;
+          return true;
         }
-      }
+        return false;
+      },
+      () => dist
+    );
 
-      const tNext = Math.min(tMaxX, tMaxZ);
-      if (tNext > tEnd + 1e-6) {
-        break;
-      }
-
-      if (tMaxX <= tMaxZ) {
-        col += stepX;
-        tMaxX += tDeltaX;
-      } else {
-        row += stepZ;
-        tMaxZ += tDeltaZ;
-      }
-    }
-
-    return true;
+    return !blocked;
   }
 
   public hasEntityLOS(
@@ -292,17 +279,8 @@ export class SpatialRaycastGrid {
     tz: number,
     entityRadius: number
   ): boolean {
-    if (this.hasLineOfSight(ox, oz, tx, tz)) return true;
-    if (entityRadius <= 0) return false;
-    const dx = tx - ox;
-    const dz = tz - oz;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 1e-4) return true;
-    const px = (-dz / dist) * entityRadius;
-    const pz = (dx / dist) * entityRadius;
-    return (
-      this.hasLineOfSight(ox, oz, tx + px, tz + pz) ||
-      this.hasLineOfSight(ox, oz, tx - px, tz - pz)
+    return checkEntityLOS(ox, oz, tx, tz, entityRadius, (x1, z1, x2, z2) =>
+      this.hasLineOfSight(x1, z1, x2, z2)
     );
   }
 

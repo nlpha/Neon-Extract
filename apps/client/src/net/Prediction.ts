@@ -3,6 +3,7 @@ import {
   BASE_PLAYER_SPEED_MPS,
   PLAYER_RADIUS_M,
   SIM_TICK_MS,
+  buildRapierMapColliders,
   clampMoveInput,
   type MapDefinition,
   type ServerSnapshotPacket,
@@ -33,29 +34,7 @@ export class PredictionEngine {
   private constructor(map: MapDefinition) {
     this.world = new RAPIER.World({ x: 0, y: 0 });
     this.charController = this.world.createCharacterController(0.02);
-
-    for (const block of map.blocks) {
-      if (block.coverType === 'DECOR_ONLY') continue;
-      const halfW = block.width * 0.5;
-      const halfD = block.depth * 0.5;
-      const b = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed().setTranslation(block.x, block.z).setRotation(-block.rotationY)
-      );
-      this.world.createCollider(RAPIER.ColliderDesc.cuboid(halfW, halfD), b);
-    }
-
-    const hw = map.bounds.width * 0.5;
-    const hd = map.bounds.depth * 0.5;
-    const thick = 2.0;
-    for (const [bx, bz, hx, hz] of [
-      [0, -hd - thick, hw + thick * 2, thick],
-      [0, hd + thick, hw + thick * 2, thick],
-      [-hw - thick, 0, thick, hd + thick * 2],
-      [hw + thick, 0, thick, hd + thick * 2],
-    ]) {
-      const b = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(bx, bz));
-      this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hz), b);
-    }
+    buildRapierMapColliders(RAPIER, this.world, map);
 
     this.playerBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0)

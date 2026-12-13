@@ -7,6 +7,18 @@ export const OUTER_LAYER_MAP_SIZE_M = 800;
 export type CorpTheme = 'KUROGANE' | 'VANGUARD' | 'AEGIS';
 export const CORP_THEMES: readonly CorpTheme[] = ['KUROGANE', 'VANGUARD', 'AEGIS'];
 
+export const CORP_ACCENT_HEX: Record<CorpTheme, string> = {
+  KUROGANE: '#22d3ee',
+  VANGUARD: '#f97316',
+  AEGIS: '#eab308',
+};
+
+export const CORP_ACCENT_INT: Record<CorpTheme, number> = {
+  KUROGANE: 0x22d3ee,
+  VANGUARD: 0xf97316,
+  AEGIS: 0xeab308,
+};
+
 export type MapOrientationDeg = 0 | 90 | 180 | 270;
 export const MAP_ORIENTATIONS: readonly MapOrientationDeg[] = [0, 90, 180, 270];
 
@@ -48,18 +60,7 @@ export type ObjectiveAnchorKind = 'COMPOUND_CORE' | 'UTILITY_HUB' | 'CHECKPOINT'
 /** Locked to axis-aligned rotations for legacy FULL_WALL blocks. */
 export type AxisRotationY = 0 | 1.5707963267948966; // 0 or Math.PI / 2
 
-/** 8-direction octant rotations (k * Math.PI / 4, k = 0..7) for legacy cover/editor tools. */
-export type OctantRotationY =
-  | 0
-  | 0.7853981633974483
-  | 1.5707963267948966
-  | 2.356194490192345
-  | 3.141592653589793
-  | 3.9269908169872414
-  | 4.71238898038469
-  | 5.497787143782138;
-
-export const OCTANT_ROTATIONS: readonly OctantRotationY[] = [
+export const OCTANT_ROTATIONS = [
   0,
   0.7853981633974483,
   1.5707963267948966,
@@ -68,7 +69,9 @@ export const OCTANT_ROTATIONS: readonly OctantRotationY[] = [
   3.9269908169872414,
   4.71238898038469,
   5.497787143782138,
-];
+] as const;
+
+export type OctantRotationY = (typeof OCTANT_ROTATIONS)[number];
 
 const TWO_PI = Math.PI * 2;
 

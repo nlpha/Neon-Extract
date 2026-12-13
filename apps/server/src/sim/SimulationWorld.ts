@@ -3,12 +3,15 @@ import {
   BACKPACK_GRID_COLS,
   BACKPACK_GRID_ROWS,
   BASE_PLAYER_HP,
+  COMBAT_LOG_LINGER_SEC,
+  DRONE_RADIUS_M,
   PLAYER_RADIUS_M,
   SECTOR_CYCLE_SEC,
   SHIELD_REGEN_DELAY_SEC,
   SIM_TICK_MS,
   SPAWN_PROTECT_SEC,
   VAULT_RESTOCK_AT_SEC,
+  buildRapierMapColliders,
   normalizeGridBackpack,
   type ClientActionPacket,
   type ClientInputPacket,
@@ -157,29 +160,7 @@ export class SimulationWorld {
   }
 
   private buildStaticColliders(): void {
-    for (const block of this.map.blocks) {
-      if (block.coverType === 'DECOR_ONLY') continue;
-      const halfW = block.width * 0.5;
-      const halfD = block.depth * 0.5;
-      const body = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed().setTranslation(block.x, block.z).setRotation(-block.rotationY)
-      );
-      this.world.createCollider(RAPIER.ColliderDesc.cuboid(halfW, halfD), body);
-    }
-
-    const hw = this.map.bounds.width * 0.5;
-    const hd = this.map.bounds.depth * 0.5;
-    const thick = 2.0;
-    const borders: Array<[number, number, number, number]> = [
-      [0, -hd - thick, hw + thick * 2, thick],
-      [0, hd + thick, hw + thick * 2, thick],
-      [-hw - thick, 0, thick, hd + thick * 2],
-      [hw + thick, 0, thick, hd + thick * 2],
-    ];
-    for (const [bx, bz, hx, hz] of borders) {
-      const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(bx, bz));
-      this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hz), body);
-    }
+    buildRapierMapColliders(RAPIER, this.world, this.map);
   }
 
   private spawnInitialDrones(): void {
@@ -219,7 +200,7 @@ export class SimulationWorld {
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, z)
     );
-    const collider = this.world.createCollider(RAPIER.ColliderDesc.ball(0.42), body);
+    const collider = this.world.createCollider(RAPIER.ColliderDesc.ball(DRONE_RADIUS_M), body);
 
     const drone = new AIDrone(id, x, z, this.patrolWaypoints, body, collider);
     this.drones.set(id, drone);
@@ -283,8 +264,6 @@ export class SimulationWorld {
       timeSinceDamageMs: SHIELD_REGEN_DELAY_SEC * 1000,
       spawnProtectMs: SPAWN_PROTECT_SEC * 1000,
       spawnedAtServerTime: this.serverTime,
-      airlockCampMs: 0,
-      airlockTurretCooldownMs: 0,
       loadout: structuredClone(loadout),
       backpack: normalizedBackpack,
       neuralCache: null,
@@ -335,7 +314,7 @@ export class SimulationWorld {
   public startCombatLogLinger(playerId: string): void {
     const p = this.players.get(playerId);
     if (!p || !p.alive) return;
-    p.combatLogLingerMs = 10_000;
+    p.combatLogLingerMs = COMBAT_LOG_LINGER_SEC * 1000;
     p.inputQueue.length = 0;
   }
 
@@ -522,10 +501,8 @@ export class SimulationWorld {
       }
     }
 
-    // 2. Process players
     stepPlayers({
       sim: this.simState,
-      spawnZones: this.spawnZones,
       dtSec,
       dtMs,
       moveWithController: (body, collider, dx, dz) =>

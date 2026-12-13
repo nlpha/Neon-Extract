@@ -22,10 +22,6 @@ const DIRS: ReadonlyArray<readonly [number, number, number]> = [
 
 export class NavGrid {
   public readonly map: MapDefinition;
-  public readonly fullWallAABBs: AABB2D[];
-  public readonly losAABBs: AABB2D[];
-  public readonly allSolidAABBs: AABB2D[];
-  public readonly fullWallGrid: SpatialRaycastGrid;
   public readonly losGrid: SpatialRaycastGrid;
   public readonly solidGrid: SpatialRaycastGrid;
   public readonly walkableGrid: RasterizedGrid;
@@ -42,25 +38,20 @@ export class NavGrid {
 
   constructor(map: MapDefinition) {
     this.map = map;
-    this.fullWallAABBs = [];
-    this.losAABBs = [];
-    this.allSolidAABBs = [];
+    const losAABBs: AABB2D[] = [];
+    const allSolidAABBs: AABB2D[] = [];
 
     for (const block of map.blocks) {
       if (block.coverType === 'DECOR_ONLY' || block.coverType === 'LOW_OBSTACLE') continue;
       const aabb = getBlockAABB(block);
-      this.allSolidAABBs.push(aabb);
-      if (block.coverType === 'FULL_WALL') {
-        this.fullWallAABBs.push(aabb);
-        this.losAABBs.push(aabb);
-      } else if (block.coverType === 'MID_COVER') {
-        this.losAABBs.push(aabb);
+      allSolidAABBs.push(aabb);
+      if (block.coverType === 'FULL_WALL' || block.coverType === 'MID_COVER') {
+        losAABBs.push(aabb);
       }
     }
 
-    this.fullWallGrid = new SpatialRaycastGrid(this.fullWallAABBs, map.bounds, 8);
-    this.losGrid = new SpatialRaycastGrid(this.losAABBs, map.bounds, 8);
-    this.solidGrid = new SpatialRaycastGrid(this.allSolidAABBs, map.bounds, 8);
+    this.losGrid = new SpatialRaycastGrid(losAABBs, map.bounds, 8);
+    this.solidGrid = new SpatialRaycastGrid(allSolidAABBs, map.bounds, 8);
 
     this.walkableGrid = rasterizeNavGrid(map, 0.55, true);
     const total = this.walkableGrid.cols * this.walkableGrid.rows;

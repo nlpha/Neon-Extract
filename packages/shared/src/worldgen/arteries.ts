@@ -12,6 +12,7 @@ import type { Vec2 } from '../mathTypes.js';
 import {
   HALF_SIZE,
   clamp,
+  clipLineToBox,
   intersectSegments,
   randRange,
   round2,
@@ -48,35 +49,6 @@ interface HighwayMouth {
   edge: CardinalSide;
   from: Vec2;
   to: Vec2;
-}
-
-function clipRayToBox(
-  origin: Vec2,
-  dx: number,
-  dz: number,
-  minX: number,
-  maxX: number,
-  minZ: number,
-  maxZ: number
-): [Vec2, Vec2] | null {
-  let tMin = -1e9;
-  let tMax = 1e9;
-  const clipAxis = (p: number, d: number, lo: number, hi: number): boolean => {
-    if (Math.abs(d) < 1e-8) return p >= lo && p <= hi;
-    let t1 = (lo - p) / d;
-    let t2 = (hi - p) / d;
-    if (t1 > t2) [t1, t2] = [t2, t1];
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    return tMin <= tMax;
-  };
-  if (!clipAxis(origin.x, dx, minX, maxX)) return null;
-  if (!clipAxis(origin.z, dz, minZ, maxZ)) return null;
-  if (tMax - tMin < 200) return null;
-  return [
-    { x: round2(origin.x + dx * tMin), z: round2(origin.z + dz * tMin) },
-    { x: round2(origin.x + dx * tMax), z: round2(origin.z + dz * tMax) },
-  ];
 }
 
 /**
@@ -247,9 +219,10 @@ export function generateArteries(
             x: nx * sideSign * offset,
             z: nz * sideSign * offset,
           };
-          const clipped = clipRayToBox(shiftedOrigin, ux, uz, -railSpan, railSpan, northZ, southZ);
+          const clipped = clipLineToBox(shiftedOrigin, ux, uz, -railSpan, railSpan, northZ, southZ, 200);
           if (clipped) {
-            [railA, railB] = clipped;
+            railA = clipped.a;
+            railB = clipped.b;
           }
         } else {
           // CROSS_GRID or T_JUNCTION: W -> E parallel rail on the side with ample clearance

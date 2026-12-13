@@ -2,6 +2,8 @@ import {
   SERVER_CULL_FOV_DEG,
   SERVER_CULL_RANGE_M,
   SERVER_PROXIMITY_BUBBLE_M,
+  computeMoveSpeedMultiplier,
+  getPlayerFovBonusDeg,
   getScaledWeaponStats,
   isAngleWithinFov,
   type CombatEventPacket,
@@ -16,6 +18,13 @@ import type { PlayerSession, SimState } from './SimTypes.js';
 const CULL_RANGE_SQ = SERVER_CULL_RANGE_M * SERVER_CULL_RANGE_M;
 const PROX_BUBBLE_SQ = SERVER_PROXIMITY_BUBBLE_M * SERVER_PROXIMITY_BUBBLE_M;
 
+function buildPlayerStatuses(p: PlayerSession): StatusEffect[] {
+  const statuses: StatusEffect[] = [];
+  if (p.spawnProtectMs > 0) statuses.push('SPAWN_PROTECT');
+  if (p.sandevistanMs > 0) statuses.push('SANDEVISTAN');
+  return statuses;
+}
+
 export function isEntityWithinPaddedCull(
   sim: SimState,
   p: PlayerSession,
@@ -28,8 +37,7 @@ export function isEntityWithinPaddedCull(
   if (distSq > CULL_RANGE_SQ) return false;
 
   if (distSq > PROX_BUBBLE_SQ) {
-    const hasWide = p.loadout.implants.optics?.itemId === 'wide_angle_lens';
-    const cullFovDeg = SERVER_CULL_FOV_DEG + (hasWide ? 25 : 0);
+    const cullFovDeg = SERVER_CULL_FOV_DEG + getPlayerFovBonusDeg(p.loadout);
     const halfCullFov = ((cullFovDeg * Math.PI) / 180) / 2;
     if (!isAngleWithinFov(p.x, p.z, p.aimYaw, halfCullFov, ex, ez)) {
       return false;
@@ -52,9 +60,7 @@ export function buildPlayerSnapshot(
   for (const other of sim.players.values()) {
     if (!other.alive || other.id === p.id) continue;
     if (!isEntityWithinPaddedCull(sim, p, other.x, other.z)) continue;
-    const statuses: StatusEffect[] = [];
-    if (other.spawnProtectMs > 0) statuses.push('SPAWN_PROTECT');
-    if (other.sandevistanMs > 0) statuses.push('SANDEVISTAN');
+    const statuses = buildPlayerStatuses(other);
     visibleEntities.push({
       id: other.id,
       kind: 'PLAYER',
@@ -149,16 +155,16 @@ export function buildPlayerSnapshot(
   const intelPings = p.pendingIntelPings.filter((ip) => ip.expiresAtServerTime > serverTime);
   p.pendingIntelPings = intelPings;
 
-  const selfStatuses: StatusEffect[] = [];
-  if (p.spawnProtectMs > 0) selfStatuses.push('SPAWN_PROTECT');
-  if (p.sandevistanMs > 0) selfStatuses.push('SANDEVISTAN');
+  const selfStatuses = buildPlayerStatuses(p);
 
   const activeRuntime = p.weaponRuntimes[p.activeWeaponSlot];
   const weaponStats = activeRuntime.itemId
     ? getScaledWeaponStats(activeRuntime.itemId, activeRuntime.tier)
     : null;
-  const baseMult = weaponStats ? weaponStats.def.moveSpeedMult : 1.05;
-  const moveSpeedMultiplier = baseMult * (p.sandevistanMs > 0 ? 1.35 : 1.0);
+  const moveSpeedMultiplier = computeMoveSpeedMultiplier(
+    weaponStats?.def.moveSpeedMult,
+    p.sandevistanMs > 0
+  );
 
   const channelProgress =
     p.channelType === 'NONE' || p.channelTotalMs <= 0

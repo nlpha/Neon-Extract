@@ -42,8 +42,6 @@ export interface PlayerSession {
   timeSinceDamageMs: number;
   spawnProtectMs: number;
   spawnedAtServerTime: number;
-  airlockCampMs: number;
-  airlockTurretCooldownMs: number;
 
   loadout: EquippedLoadout;
   backpack: InventoryItemInstance[];

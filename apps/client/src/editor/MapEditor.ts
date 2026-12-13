@@ -542,6 +542,7 @@ export class MapEditor {
     }
     if (this.playtestAim) {
       this.ctx.scene.remove(this.playtestAim.group);
+      this.playtestAim.dispose();
       this.playtestAim = null;
     }
     if (this.playtestCam) {

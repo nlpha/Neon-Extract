@@ -1,34 +1,34 @@
 import {
-  circleIntersectsOBB,
   distancePointToSegment,
   getBlockAABB,
   getBlockCorners2D,
   getBlockOBB,
   obbsStrictOverlap,
   pointInPolygon,
-  type AABB2D,
   type OBB2D,
 } from '../geometry.js';
-import {
-  OUTER_LAYER_MAP_SIZE_M,
-  type BoulevardCorridor,
-  type CityBlock,
-  type CityUtilitySite,
-  type CivicPlaza,
-  type CompoundGate,
-  type MapArtery,
-  type MapColliderBlock,
+import type {
+  BoulevardCorridor,
+  CityBlock,
+  CityUtilitySite,
+  CivicPlaza,
+  CompoundGate,
+  MapArtery,
+  MapColliderBlock,
 } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
-import { intersectSegments, randRange, round2, segmentRotationY, type Rng } from './primitives.js';
+import {
+  HALF_SIZE,
+  intersectSegments,
+  pick,
+  randRange,
+  round2,
+  segmentRotationY,
+  type Rng,
+} from './primitives.js';
+import { isClearOfGates as isObbClearOfGates, type PlacedEntry } from './population/placement.js';
 
-const HALF_MAP = OUTER_LAYER_MAP_SIZE_M * 0.5;
-
-export interface PlacedEntry {
-  block: MapColliderBlock;
-  aabb: AABB2D;
-  obb: OBB2D;
-}
+export type { PlacedEntry };
 
 interface CoverSpec {
   meshId: string;
@@ -50,10 +50,6 @@ const CURB_COMPANION_SPECS: readonly CoverSpec[] = [
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 2.6, depth: 1.7, visualHeight: 1.95 },
 ];
 
-function pick<T>(arr: readonly T[], rng: Rng): T {
-  return arr[Math.floor(rng() * arr.length) % arr.length];
-}
-
 function obbWithinMapBounds(
   x: number,
   z: number,
@@ -65,10 +61,10 @@ function obbWithinMapBounds(
   const corners = getBlockCorners2D({ x, z, width, depth, rotationY });
   for (const c of corners) {
     if (
-      c.x < -HALF_MAP + margin ||
-      c.x > HALF_MAP - margin ||
-      c.z < -HALF_MAP + margin ||
-      c.z > HALF_MAP - margin
+      c.x < -HALF_SIZE + margin ||
+      c.x > HALF_SIZE - margin ||
+      c.z < -HALF_SIZE + margin ||
+      c.z > HALF_SIZE - margin
     ) {
       return false;
     }
@@ -81,12 +77,7 @@ function isClearOfGates(
   gates: readonly CompoundGate[],
   minClearance: number
 ): boolean {
-  if (gates.length === 0) return true;
-  const obb = getBlockOBB(cand);
-  for (const g of gates) {
-    if (circleIntersectsOBB(g.x, g.z, minClearance, obb)) return false;
-  }
-  return true;
+  return isObbClearOfGates(cand.x, cand.z, cand.width, cand.depth, cand.rotationY, gates, minClearance);
 }
 
 function isInsideReservedParcel(

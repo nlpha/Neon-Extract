@@ -477,27 +477,33 @@ export function distancePointToSegment(
   return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
 }
 
+export function clampInt(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
 /**
- * Slab ray-AABB intersection in 2D (XZ plane).
- * Returns entry distance t in [0, maxDist] or null if no intersection.
+ * Allocation-free 2D slab ray-box intersection. Returns entry t in [0, maxDist] or null.
  */
-export function rayIntersectAABB(
+function rayIntersectSlab(
   ox: number,
   oz: number,
   dx: number,
   dz: number,
   maxDist: number,
-  aabb: AABB2D
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number
 ): number | null {
   let tmin = 0;
   let tmax = maxDist;
 
   if (Math.abs(dx) < 1e-8) {
-    if (ox < aabb.minX || ox > aabb.maxX) return null;
+    if (ox < minX || ox > maxX) return null;
   } else {
     const invD = 1 / dx;
-    let t1 = (aabb.minX - ox) * invD;
-    let t2 = (aabb.maxX - ox) * invD;
+    let t1 = (minX - ox) * invD;
+    let t2 = (maxX - ox) * invD;
     if (t1 > t2) {
       const tmp = t1;
       t1 = t2;
@@ -509,11 +515,11 @@ export function rayIntersectAABB(
   }
 
   if (Math.abs(dz) < 1e-8) {
-    if (oz < aabb.minZ || oz > aabb.maxZ) return null;
+    if (oz < minZ || oz > maxZ) return null;
   } else {
     const invD = 1 / dz;
-    let t1 = (aabb.minZ - oz) * invD;
-    let t2 = (aabb.maxZ - oz) * invD;
+    let t1 = (minZ - oz) * invD;
+    let t2 = (maxZ - oz) * invD;
     if (t1 > t2) {
       const tmp = t1;
       t1 = t2;
@@ -527,11 +533,17 @@ export function rayIntersectAABB(
   return tmin >= 0 && tmin <= maxDist ? tmin : null;
 }
 
-/**
- * 2D Ray-OBB intersection in XZ plane.
- * Transforms ray origin & direction into OBB local space by -rotationY,
- * then delegates to local-space slab intersection.
- */
+export function rayIntersectAABB(
+  ox: number,
+  oz: number,
+  dx: number,
+  dz: number,
+  maxDist: number,
+  aabb: AABB2D
+): number | null {
+  return rayIntersectSlab(ox, oz, dx, dz, maxDist, aabb.minX, aabb.maxX, aabb.minZ, aabb.maxZ);
+}
+
 export function rayIntersectOBB(
   ox: number,
   oz: number,
@@ -546,43 +558,17 @@ export function rayIntersectOBB(
   const localOz = rx * obb.sin + rz * obb.cos;
   const localDx = dx * obb.cos - dz * obb.sin;
   const localDz = dx * obb.sin + dz * obb.cos;
-
-  let tmin = 0;
-  let tmax = maxDist;
-
-  if (Math.abs(localDx) < 1e-8) {
-    if (localOx < -obb.halfW || localOx > obb.halfW) return null;
-  } else {
-    const invD = 1 / localDx;
-    let t1 = (-obb.halfW - localOx) * invD;
-    let t2 = (obb.halfW - localOx) * invD;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    tmin = Math.max(tmin, t1);
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return null;
-  }
-
-  if (Math.abs(localDz) < 1e-8) {
-    if (localOz < -obb.halfD || localOz > obb.halfD) return null;
-  } else {
-    const invD = 1 / localDz;
-    let t1 = (-obb.halfD - localOz) * invD;
-    let t2 = (obb.halfD - localOz) * invD;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    tmin = Math.max(tmin, t1);
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return null;
-  }
-
-  return tmin >= 0 && tmin <= maxDist ? tmin : null;
+  return rayIntersectSlab(
+    localOx,
+    localOz,
+    localDx,
+    localDz,
+    maxDist,
+    -obb.halfW,
+    obb.halfW,
+    -obb.halfD,
+    obb.halfD
+  );
 }
 
 export function pointInOBB(px: number, pz: number, obb: OBB2D, margin = 0): boolean {
@@ -685,10 +671,25 @@ export function hasLineOfSight(
   return true;
 }
 
-/**
- * Checks wall LOS against an entity's center and two perpendicular body edges
- * so entities hugging corners never flicker in and out of visibility.
- */
+export function checkEntityLOS(
+  ox: number,
+  oz: number,
+  tx: number,
+  tz: number,
+  entityRadius: number,
+  hasLOS: (x1: number, z1: number, x2: number, z2: number) => boolean
+): boolean {
+  if (hasLOS(ox, oz, tx, tz)) return true;
+  if (entityRadius <= 0) return false;
+  const dx = tx - ox;
+  const dz = tz - oz;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return true;
+  const px = (-dz / dist) * entityRadius;
+  const pz = (dx / dist) * entityRadius;
+  return hasLOS(ox, oz, tx + px, tz + pz) || hasLOS(ox, oz, tx - px, tz - pz);
+}
+
 export function hasEntityLOS(
   ox: number,
   oz: number,
@@ -697,17 +698,8 @@ export function hasEntityLOS(
   entityRadius: number,
   wallAABBs: AABB2D[]
 ): boolean {
-  if (hasLineOfSight(ox, oz, tx, tz, wallAABBs)) return true;
-  if (entityRadius <= 0) return false;
-  const dx = tx - ox;
-  const dz = tz - oz;
-  const dist = Math.hypot(dx, dz);
-  if (dist < 1e-4) return true;
-  const px = (-dz / dist) * entityRadius;
-  const pz = (dx / dist) * entityRadius;
-  return (
-    hasLineOfSight(ox, oz, tx + px, tz + pz, wallAABBs) ||
-    hasLineOfSight(ox, oz, tx - px, tz - pz, wallAABBs)
+  return checkEntityLOS(ox, oz, tx, tz, entityRadius, (x1, z1, x2, z2) =>
+    hasLineOfSight(x1, z1, x2, z2, wallAABBs)
   );
 }
 

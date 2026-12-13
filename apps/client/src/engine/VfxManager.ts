@@ -153,29 +153,55 @@ function isBallisticWeapon(weaponId?: string): boolean {
   return weaponId !== 'mono_blade' && !isEnergyWeapon(weaponId);
 }
 
+class RingPool<T extends { active: boolean }> {
+  public readonly items: T[] = [];
+  private cursor = 0;
+
+  public push(item: T): void {
+    this.items.push(item);
+  }
+
+  public acquire(): T {
+    const len = this.items.length;
+    for (let i = 0; i < len; i++) {
+      const idx = (this.cursor + i) % len;
+      if (!this.items[idx].active) {
+        this.cursor = (idx + 1) % len;
+        return this.items[idx];
+      }
+    }
+    const slot = this.items[this.cursor];
+    this.cursor = (this.cursor + 1) % len;
+    return slot;
+  }
+
+  public clear(hide: (item: T) => void): void {
+    for (const item of this.items) {
+      item.active = false;
+      hide(item);
+    }
+  }
+}
+
 export class VfxManager {
   public readonly group = new THREE.Group();
 
   private solidGrid: SpatialRaycastGrid | null = null;
   private blockById = new Map<string, AABB2D>();
 
-  private readonly tracers: PooledTracer[] = [];
-  private tracerCursor = 0;
+  private readonly tracerPool = new RingPool<PooledTracer>();
+  private readonly flashPool = new RingPool<PooledMuzzleFlash>();
+  private readonly sparkPool = new RingPool<PooledSpark>();
+  private readonly smokePool = new RingPool<PooledSmoke>();
+  private readonly casingPool = new RingPool<PooledCasing>();
+  private readonly burstPool = new RingPool<PooledBurst>();
 
-  private readonly flashes: PooledMuzzleFlash[] = [];
-  private flashCursor = 0;
-
-  private readonly sparks: PooledSpark[] = [];
-  private sparkCursor = 0;
-
-  private readonly smokes: PooledSmoke[] = [];
-  private smokeCursor = 0;
-
-  private readonly casings: PooledCasing[] = [];
-  private casingCursor = 0;
-
-  private readonly bursts: PooledBurst[] = [];
-  private burstCursor = 0;
+  private get tracers(): PooledTracer[] { return this.tracerPool.items; }
+  private get flashes(): PooledMuzzleFlash[] { return this.flashPool.items; }
+  private get sparks(): PooledSpark[] { return this.sparkPool.items; }
+  private get smokes(): PooledSmoke[] { return this.smokePool.items; }
+  private get casings(): PooledCasing[] { return this.casingPool.items; }
+  private get bursts(): PooledBurst[] { return this.burstPool.items; }
 
   private pings = new Map<string, ActivePing>();
   private ghostTimerSec = 0;
@@ -382,82 +408,43 @@ export class VfxManager {
     }
   }
 
-  private acquireTracer(): PooledTracer {
-    for (let i = 0; i < this.tracers.length; i++) {
-      const idx = (this.tracerCursor + i) % this.tracers.length;
-      if (!this.tracers[idx].active) {
-        this.tracerCursor = (idx + 1) % this.tracers.length;
-        return this.tracers[idx];
-      }
-    }
-    const slot = this.tracers[this.tracerCursor];
-    this.tracerCursor = (this.tracerCursor + 1) % this.tracers.length;
-    return slot;
-  }
+  private acquireTracer(): PooledTracer { return this.tracerPool.acquire(); }
+  private acquireFlash(): PooledMuzzleFlash { return this.flashPool.acquire(); }
+  private acquireSpark(): PooledSpark { return this.sparkPool.acquire(); }
+  private acquireSmoke(): PooledSmoke { return this.smokePool.acquire(); }
+  private acquireCasing(): PooledCasing { return this.casingPool.acquire(); }
 
-  private acquireFlash(): PooledMuzzleFlash {
-    for (let i = 0; i < this.flashes.length; i++) {
-      const idx = (this.flashCursor + i) % this.flashes.length;
-      if (!this.flashes[idx].active) {
-        this.flashCursor = (idx + 1) % this.flashes.length;
-        return this.flashes[idx];
-      }
-    }
-    const slot = this.flashes[this.flashCursor];
-    this.flashCursor = (this.flashCursor + 1) % this.flashes.length;
-    return slot;
-  }
-
-  private acquireSpark(): PooledSpark {
-    for (let i = 0; i < this.sparks.length; i++) {
-      const idx = (this.sparkCursor + i) % this.sparks.length;
-      if (!this.sparks[idx].active) {
-        this.sparkCursor = (idx + 1) % this.sparks.length;
-        return this.sparks[idx];
-      }
-    }
-    const slot = this.sparks[this.sparkCursor];
-    this.sparkCursor = (this.sparkCursor + 1) % this.sparks.length;
-    return slot;
-  }
-
-  private acquireSmoke(): PooledSmoke {
-    for (let i = 0; i < this.smokes.length; i++) {
-      const idx = (this.smokeCursor + i) % this.smokes.length;
-      if (!this.smokes[idx].active) {
-        this.smokeCursor = (idx + 1) % this.smokes.length;
-        return this.smokes[idx];
-      }
-    }
-    const slot = this.smokes[this.smokeCursor];
-    this.smokeCursor = (this.smokeCursor + 1) % this.smokes.length;
-    return slot;
-  }
-
-  private acquireCasing(): PooledCasing {
-    for (let i = 0; i < this.casings.length; i++) {
-      const idx = (this.casingCursor + i) % this.casings.length;
-      if (!this.casings[idx].active) {
-        this.casingCursor = (idx + 1) % this.casings.length;
-        return this.casings[idx];
-      }
-    }
-    const slot = this.casings[this.casingCursor];
-    this.casingCursor = (this.casingCursor + 1) % this.casings.length;
-    return slot;
-  }
-
-  private acquireBurst(): PooledBurst {
-    for (let i = 0; i < this.bursts.length; i++) {
-      const idx = (this.burstCursor + i) % this.bursts.length;
-      if (!this.bursts[idx].active) {
-        this.burstCursor = (idx + 1) % this.bursts.length;
-        return this.bursts[idx];
-      }
-    }
-    const slot = this.bursts[this.burstCursor];
-    this.burstCursor = (this.burstCursor + 1) % this.bursts.length;
-    return slot;
+  private spawnBurst(opts: {
+    geometry: THREE.BufferGeometry;
+    colorHex: number;
+    wireframe?: boolean;
+    opacity: number;
+    x: number;
+    y: number;
+    z: number;
+    rotX?: number;
+    rotY?: number;
+    scale: number;
+    scaleY: boolean;
+    lifeSec: number;
+    expandRate: number;
+  }): void {
+    const b = this.burstPool.acquire();
+    b.active = true;
+    b.mesh.geometry = opts.geometry;
+    b.mat.color.setHex(opts.colorHex);
+    b.mat.wireframe = opts.wireframe ?? false;
+    b.mat.opacity = opts.opacity;
+    b.mesh.position.set(opts.x, opts.y, opts.z);
+    b.mesh.rotation.set(opts.rotX ?? 0, opts.rotY ?? 0, 0);
+    b.mesh.scale.set(opts.scale, opts.scaleY ? opts.scale : 1, opts.scale);
+    b.mesh.visible = true;
+    b.lifeSec = opts.lifeSec;
+    b.maxLifeSec = opts.lifeSec;
+    b.startScale = opts.scale;
+    b.expandRate = opts.expandRate;
+    b.baseOpacity = opts.opacity;
+    b.scaleY = opts.scaleY;
   }
 
   public spawnCombatEvents(
@@ -621,42 +608,35 @@ export class VfxManager {
         this.spawnHpImpact(ev.fromX, ev.fromZ, ev.kind === 'DAMAGE_TAKEN');
       }
     } else if (ev.kind === 'OS_VFX') {
-      const b = this.acquireBurst();
-      b.active = true;
-      b.mesh.geometry = OS_RING_GEO;
-      b.mat.color.setHex(0x38bdf8);
-      b.mat.wireframe = false;
-      b.mat.opacity = 0.85;
-      b.mesh.position.set(ev.fromX, 0.18, ev.fromZ);
-      b.mesh.rotation.set(0, 0, 0);
-      b.mesh.scale.set(1, 1, 1);
-      b.mesh.visible = true;
-      b.lifeSec = 0.45;
-      b.maxLifeSec = 0.45;
-      b.startScale = 1;
-      b.expandRate = 18.0;
-      b.baseOpacity = 0.85;
-      b.scaleY = false;
+      this.spawnBurst({
+        geometry: OS_RING_GEO,
+        colorHex: 0x38bdf8,
+        opacity: 0.85,
+        x: ev.fromX,
+        y: 0.18,
+        z: ev.fromZ,
+        scale: 1,
+        scaleY: false,
+        lifeSec: 0.45,
+        expandRate: 18.0,
+      });
     }
   }
 
   private spawnMeleeSlash(x: number, z: number, yaw: number): void {
-    const b = this.acquireBurst();
-    b.active = true;
-    b.mesh.geometry = MELEE_SLASH_GEO;
-    b.mat.color.setHex(0xbef8ff);
-    b.mat.wireframe = false;
-    b.mat.opacity = 0.92;
-    b.mesh.position.set(x, AIM_PLANE_Y, z);
-    b.mesh.rotation.set(0, -yaw, 0);
-    b.mesh.scale.set(1.0, 1, 1.0);
-    b.mesh.visible = true;
-    b.lifeSec = 0.12;
-    b.maxLifeSec = 0.12;
-    b.startScale = 1.0;
-    b.expandRate = 2.8;
-    b.baseOpacity = 0.92;
-    b.scaleY = false;
+    this.spawnBurst({
+      geometry: MELEE_SLASH_GEO,
+      colorHex: 0xbef8ff,
+      opacity: 0.92,
+      x,
+      y: AIM_PLANE_Y,
+      z,
+      rotY: -yaw,
+      scale: 1.0,
+      scaleY: false,
+      lifeSec: 0.12,
+      expandRate: 2.8,
+    });
   }
 
   private spawnMuzzleFlash(x: number, z: number, yaw: number, weaponId?: string): void {
@@ -860,41 +840,32 @@ export class VfxManager {
   }
 
   private spawnShieldCrack(x: number, z: number): void {
-    // 1. Fractured cyan hexagonal shield ring
-    const ring = this.acquireBurst();
-    ring.active = true;
-    ring.mesh.geometry = SHIELD_HEX_GEO;
-    ring.mat.color.setHex(0x38bdf8);
-    ring.mat.wireframe = false;
-    ring.mat.opacity = 0.95;
-    ring.mesh.position.set(x, AIM_PLANE_Y + 0.03, z);
-    ring.mesh.rotation.set(0, Math.random() * Math.PI, 0);
-    ring.mesh.scale.set(0.85, 1, 0.85);
-    ring.mesh.visible = true;
-    ring.lifeSec = 0.19;
-    ring.maxLifeSec = 0.19;
-    ring.startScale = 0.85;
-    ring.expandRate = 6.2;
-    ring.baseOpacity = 0.95;
-    ring.scaleY = false;
-
-    // 2. Bright cyan-white inner core flash
-    const core = this.acquireBurst();
-    core.active = true;
-    core.mesh.geometry = HIT_CORE_GEO;
-    core.mat.color.setHex(0xc8f7ff);
-    core.mat.wireframe = false;
-    core.mat.opacity = 0.95;
-    core.mesh.position.set(x, AIM_PLANE_Y + 0.02, z);
-    core.mesh.rotation.set(0, Math.random() * Math.PI, 0);
-    core.mesh.scale.set(0.9, 0.9, 0.9);
-    core.mesh.visible = true;
-    core.lifeSec = 0.09;
-    core.maxLifeSec = 0.09;
-    core.startScale = 0.9;
-    core.expandRate = 3.5;
-    core.baseOpacity = 0.95;
-    core.scaleY = true;
+    this.spawnBurst({
+      geometry: SHIELD_HEX_GEO,
+      colorHex: 0x38bdf8,
+      opacity: 0.95,
+      x,
+      y: AIM_PLANE_Y + 0.03,
+      z,
+      rotY: Math.random() * Math.PI,
+      scale: 0.85,
+      scaleY: false,
+      lifeSec: 0.19,
+      expandRate: 6.2,
+    });
+    this.spawnBurst({
+      geometry: HIT_CORE_GEO,
+      colorHex: 0xc8f7ff,
+      opacity: 0.95,
+      x,
+      y: AIM_PLANE_Y + 0.02,
+      z,
+      rotY: Math.random() * Math.PI,
+      scale: 0.9,
+      scaleY: true,
+      lifeSec: 0.09,
+      expandRate: 3.5,
+    });
 
     // 3. Radial electric arc shards
     const shardCount = 7;
@@ -925,23 +896,20 @@ export class VfxManager {
   }
 
   private spawnHpImpact(x: number, z: number, isLocalDamage: boolean): void {
-    // 1. Tight crimson-amber kinetic burst core
-    const core = this.acquireBurst();
-    core.active = true;
-    core.mesh.geometry = HIT_CORE_GEO;
-    core.mat.color.setHex(isLocalDamage ? 0xff2e4c : 0xff5a36);
-    core.mat.wireframe = false;
-    core.mat.opacity = 0.95;
-    core.mesh.position.set(x, AIM_PLANE_Y + 0.02, z);
-    core.mesh.rotation.set(Math.random() * 2, Math.random() * 2, 0);
-    core.mesh.scale.set(1.0, 1.0, 1.0);
-    core.mesh.visible = true;
-    core.lifeSec = 0.14;
-    core.maxLifeSec = 0.14;
-    core.startScale = 1.0;
-    core.expandRate = 4.4;
-    core.baseOpacity = 0.95;
-    core.scaleY = true;
+    this.spawnBurst({
+      geometry: HIT_CORE_GEO,
+      colorHex: isLocalDamage ? 0xff2e4c : 0xff5a36,
+      opacity: 0.95,
+      x,
+      y: AIM_PLANE_Y + 0.02,
+      z,
+      rotX: Math.random() * 2,
+      rotY: Math.random() * 2,
+      scale: 1.0,
+      scaleY: true,
+      lifeSec: 0.14,
+      expandRate: 4.4,
+    });
 
     // 2. Sharp crimson/orange kinetic shards
     const shardCount = 6;
@@ -1006,49 +974,29 @@ export class VfxManager {
     if (this.ghostTimerSec > 0) return;
     this.ghostTimerSec = 0.08;
 
-    const b = this.acquireBurst();
-    b.active = true;
-    b.mesh.geometry = SANDE_GHOST_GEO;
-    b.mat.color.setHex(0x38bdf8);
-    b.mat.wireframe = true;
-    b.mat.opacity = 0.4;
-    b.mesh.position.set(x, 0.65, z);
-    b.mesh.rotation.set(0, -yaw, 0);
-    b.mesh.scale.set(1, 1, 1);
-    b.mesh.visible = true;
-    b.lifeSec = 0.28;
-    b.maxLifeSec = 0.28;
-    b.startScale = 1;
-    b.expandRate = 0;
-    b.baseOpacity = 0.4;
-    b.scaleY = false;
+    this.spawnBurst({
+      geometry: SANDE_GHOST_GEO,
+      colorHex: 0x38bdf8,
+      wireframe: true,
+      opacity: 0.4,
+      x,
+      y: 0.65,
+      z,
+      rotY: -yaw,
+      scale: 1,
+      scaleY: false,
+      lifeSec: 0.28,
+      expandRate: 0,
+    });
   }
 
   public clear(): void {
-    for (const t of this.tracers) {
-      t.active = false;
-      t.mesh.visible = false;
-    }
-    for (const f of this.flashes) {
-      f.active = false;
-      f.group.visible = false;
-    }
-    for (const sp of this.sparks) {
-      sp.active = false;
-      sp.mesh.visible = false;
-    }
-    for (const s of this.smokes) {
-      s.active = false;
-      s.mesh.visible = false;
-    }
-    for (const c of this.casings) {
-      c.active = false;
-      c.mesh.visible = false;
-    }
-    for (const b of this.bursts) {
-      b.active = false;
-      b.mesh.visible = false;
-    }
+    this.tracerPool.clear((t) => { t.mesh.visible = false; });
+    this.flashPool.clear((f) => { f.group.visible = false; });
+    this.sparkPool.clear((sp) => { sp.mesh.visible = false; });
+    this.smokePool.clear((s) => { s.mesh.visible = false; });
+    this.casingPool.clear((c) => { c.mesh.visible = false; });
+    this.burstPool.clear((b) => { b.mesh.visible = false; });
     for (const p of this.pings.values()) {
       this.group.remove(p.mesh);
       p.mat.dispose();

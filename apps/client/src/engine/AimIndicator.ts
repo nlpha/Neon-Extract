@@ -166,4 +166,17 @@ export class AimIndicator {
     mesh.rotation.y = -Math.atan2(dz, dx);
     mesh.scale.set(Math.max(len, 1e-4), 1, 1);
   }
+
+  public dispose(): void {
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          for (const m of obj.material) m.dispose();
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+  }
 }

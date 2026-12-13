@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getBlockAABB,
-  getBlockOBB,
-  obbsStrictOverlap,
   type AABB2D,
   type MapColliderBlock,
   type MapDefinition,
@@ -14,10 +12,12 @@ import {
   createNoirDecalMaterial,
   type SharedShaderUniforms,
 } from '../Shaders.js';
+import type { MapTextureSet } from './MapTextureSet.js';
 import {
   applyCylinderWorldUVs,
   applyWorldBoxProjectedUVs,
   BUILDING_SHADE_PALETTE,
+  clusterBuildingWings,
   extractGLBMetrics,
   getPoolMetersPerTile,
   hashBlockId,
@@ -919,32 +919,19 @@ export function buildFullWallBuildings(
   unitCylinder: THREE.CylinderGeometry,
   unitOctagon: THREE.CylinderGeometry,
   unitPlane: THREE.PlaneGeometry,
-  concreteTex: THREE.CanvasTexture,
-  concreteBump: THREE.CanvasTexture,
-  concreteRough: THREE.CanvasTexture,
-  darkSteelTex: THREE.CanvasTexture,
-  darkSteelBump: THREE.CanvasTexture,
-  darkSteelRough: THREE.CanvasTexture,
-  boneTex: THREE.CanvasTexture,
-  boneBump: THREE.CanvasTexture,
-  boneRough: THREE.CanvasTexture,
-  rustTex: THREE.CanvasTexture,
-  rustBump: THREE.CanvasTexture,
-  rustRough: THREE.CanvasTexture,
-  alloyTex: THREE.CanvasTexture,
-  alloyBump: THREE.CanvasTexture,
-  alloyRough: THREE.CanvasTexture,
-  pipeTex: THREE.CanvasTexture,
-  pipeBump: THREE.CanvasTexture,
-  pipeRough: THREE.CanvasTexture,
-  genTex: THREE.CanvasTexture,
-  genBump: THREE.CanvasTexture,
-  genRough: THREE.CanvasTexture,
-  roofTex: THREE.CanvasTexture,
-  roofBump: THREE.CanvasTexture,
-  roofRough: THREE.CanvasTexture,
-  wallDecalTextures: THREE.CanvasTexture[]
+  textures: MapTextureSet
 ): void {
+  const {
+    concrete: { map: concreteTex, bump: concreteBump, rough: concreteRough },
+    darkSteel: { map: darkSteelTex, bump: darkSteelBump, rough: darkSteelRough },
+    bone: { map: boneTex, bump: boneBump, rough: boneRough },
+    rust: { map: rustTex, bump: rustBump, rough: rustRough },
+    alloy: { map: alloyTex, bump: alloyBump, rough: alloyRough },
+    pipe: { map: pipeTex, bump: pipeBump, rough: pipeRough },
+    gen: { map: genTex, bump: genBump, rough: genRough },
+    roof: { map: roofTex, bump: roofBump, rough: roofRough },
+    wallDecals: wallDecalTextures,
+  } = textures;
   const fullWalls = map.blocks.filter((b) => b.coverType === 'FULL_WALL');
   if (fullWalls.length === 0) return;
 
@@ -1192,51 +1179,11 @@ export function buildFullWallBuildings(
   // Group 0.12m-seam-joined building wings (stepped podium+tower, fused L-shaped composite blocks)
   // so touching wings of one Hong Kong complex share a unified concrete tint in both live maps and showcase.
   const nWalls = fullWalls.length;
-  const shadeParent = new Int32Array(nWalls);
-  for (let i = 0; i < nWalls; i++) shadeParent[i] = i;
-  const findShadeRoot = (x: number): number => {
-    while (shadeParent[x] !== x) {
-      shadeParent[x] = shadeParent[shadeParent[x]];
-      x = shadeParent[x];
-    }
-    return x;
-  };
-  {
-    const paddedWalls = fullWalls.map((b) => {
-      const aabb = getBlockAABB(b);
-      const obb = getBlockOBB(b);
-      return {
-        meshId: b.meshId,
-        aabb,
-        paddedObb: { ...obb, halfW: obb.halfW + 0.22, halfD: obb.halfD + 0.22 },
-      };
-    });
-    for (let i = 0; i < nWalls; i++) {
-      const wi = paddedWalls[i];
-      if (wi.meshId !== 'demo_building' && wi.meshId !== 'demo_hq') continue;
-      for (let j = i + 1; j < nWalls; j++) {
-        const wj = paddedWalls[j];
-        if (wj.meshId !== wi.meshId) continue;
-        if (
-          wi.aabb.maxX + 0.45 < wj.aabb.minX ||
-          wi.aabb.minX - 0.45 > wj.aabb.maxX ||
-          wi.aabb.maxZ + 0.45 < wj.aabb.minZ ||
-          wi.aabb.minZ - 0.45 > wj.aabb.maxZ
-        ) {
-          continue;
-        }
-        if (obbsStrictOverlap(wi.paddedObb, wj.paddedObb, 1e-3)) {
-          const ri = findShadeRoot(i);
-          const rj = findShadeRoot(j);
-          if (ri !== rj) shadeParent[rj] = ri;
-        }
-      }
-    }
-  }
+  const shadeRoots = clusterBuildingWings(fullWalls);
 
   for (let i = 0; i < nWalls; i++) {
     const b = fullWalls[i];
-    const shadeRootBlock = fullWalls[findShadeRoot(i)];
+    const shadeRootBlock = fullWalls[shadeRoots[i]];
     const shadeIdx = hashBlockId(shadeRootBlock.id) % BUILDING_SHADE_PALETTE.length;
     const shadeHex = BUILDING_SHADE_PALETTE[shadeIdx];
     const parts = composeBuildingParts(ctx.assetLoader, b, shadeHex, isShowcase);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { distancePointToSegment, type CorpTheme, type MapDefinition } from '@neon-extract/shared';
+import { CORP_ACCENT_INT, distancePointToSegment, type MapDefinition } from '@neon-extract/shared';
 import { createCyberpunkWorldMaterial, type SharedShaderUniforms } from '../Shaders.js';
 import type { AtmosphereController } from './AtmosphereController.js';
 import {
@@ -17,11 +17,7 @@ export interface OrganicLayoutBuilderContext {
   atmosphere: AtmosphereController;
 }
 
-const CORP_TINT: Record<CorpTheme, number> = {
-  KUROGANE: 0x38bdf8,
-  VANGUARD: 0xf97316,
-  AEGIS: 0xeab308,
-};
+const CORP_TINT = CORP_ACCENT_INT;
 
 function createFlatPolygonGeo(
   points: ReadonlyArray<{ x: number; z: number }>,

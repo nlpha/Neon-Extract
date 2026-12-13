@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { MapColliderBlock, MapDefinition } from '@neon-extract/shared';
 import type { AssetLoader } from '../AssetLoader.js';
 import { createCyberpunkWorldMaterial, type SharedShaderUniforms } from '../Shaders.js';
+import type { MapTextureSet } from './MapTextureSet.js';
 import {
   applyCylinderWorldUVs,
   applyWorldBoxProjectedUVs,
@@ -25,37 +26,20 @@ export function buildCovers(
   sharedUniforms: SharedShaderUniforms,
   unitBox: THREE.BoxGeometry,
   unitCylinder: THREE.CylinderGeometry,
-  lowCoverTex: THREE.CanvasTexture,
-  lowCoverBump: THREE.CanvasTexture,
-  lowCoverRough: THREE.CanvasTexture,
-  crateTex: THREE.CanvasTexture,
-  crateBump: THREE.CanvasTexture,
-  crateRough: THREE.CanvasTexture,
-  genTex: THREE.CanvasTexture,
-  genBump: THREE.CanvasTexture,
-  genRough: THREE.CanvasTexture,
-  ballastTex: THREE.CanvasTexture,
-  ballastBump: THREE.CanvasTexture,
-  ballastRough: THREE.CanvasTexture,
-  roadblockTex: THREE.CanvasTexture,
-  roadblockBump: THREE.CanvasTexture,
-  roadblockRough: THREE.CanvasTexture,
-  vehicleTex: THREE.CanvasTexture,
-  vehicleBump: THREE.CanvasTexture,
-  vehicleRough: THREE.CanvasTexture,
-  boneTex: THREE.CanvasTexture,
-  boneBump: THREE.CanvasTexture,
-  boneRough: THREE.CanvasTexture,
-  rustTex: THREE.CanvasTexture,
-  rustBump: THREE.CanvasTexture,
-  rustRough: THREE.CanvasTexture,
-  alloyTex: THREE.CanvasTexture,
-  alloyBump: THREE.CanvasTexture,
-  alloyRough: THREE.CanvasTexture,
-  pipeTex: THREE.CanvasTexture,
-  pipeBump: THREE.CanvasTexture,
-  pipeRough: THREE.CanvasTexture
+  textures: MapTextureSet
 ): void {
+  const {
+    lowCover: { map: lowCoverTex, bump: lowCoverBump, rough: lowCoverRough },
+    crate: { map: crateTex, bump: crateBump, rough: crateRough },
+    gen: { map: genTex, bump: genBump, rough: genRough },
+    ballast: { map: ballastTex, bump: ballastBump, rough: ballastRough },
+    roadblock: { map: roadblockTex, bump: roadblockBump, rough: roadblockRough },
+    vehicle: { map: vehicleTex, bump: vehicleBump, rough: vehicleRough },
+    bone: { map: boneTex, bump: boneBump, rough: boneRough },
+    rust: { map: rustTex, bump: rustBump, rough: rustRough },
+    alloy: { map: alloyTex, bump: alloyBump, rough: alloyRough },
+    pipe: { map: pipeTex, bump: pipeBump, rough: pipeRough },
+  } = textures;
   const covers = map.blocks.filter(
     (b) =>
       b.coverType === 'LOW_COVER' ||

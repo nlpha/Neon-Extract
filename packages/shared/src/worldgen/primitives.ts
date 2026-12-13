@@ -10,7 +10,7 @@ import {
 import { OUTER_LAYER_MAP_SIZE_M } from '../mapSchema.js';
 import type { Vec2 } from '../mathTypes.js';
 
-export const HALF_SIZE = OUTER_LAYER_MAP_SIZE_M * 0.5; // 270m
+export const HALF_SIZE = OUTER_LAYER_MAP_SIZE_M * 0.5;
 export const NAV_CELL_SIZE = 2.0;
 
 export type Rng = () => number;
@@ -87,6 +87,40 @@ export function randRange(rng: Rng, min: number, max: number): number {
 
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+export function pick<T>(arr: readonly T[], rng: Rng): T {
+  return arr[Math.floor(rng() * arr.length) % arr.length];
+}
+
+export function clipLineToBox(
+  origin: Vec2,
+  dx: number,
+  dz: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  minLength = 20
+): { a: Vec2; b: Vec2 } | null {
+  let tMin = -1e9;
+  let tMax = 1e9;
+  const clipAxis = (p: number, d: number, lo: number, hi: number): boolean => {
+    if (Math.abs(d) < 1e-8) return p >= lo && p <= hi;
+    let t1 = (lo - p) / d;
+    let t2 = (hi - p) / d;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    return tMin <= tMax;
+  };
+  if (!clipAxis(origin.x, dx, minX, maxX)) return null;
+  if (!clipAxis(origin.z, dz, minZ, maxZ)) return null;
+  if (tMax - tMin < minLength) return null;
+  return {
+    a: { x: round2(origin.x + dx * tMin), z: round2(origin.z + dz * tMin) },
+    b: { x: round2(origin.x + dx * tMax), z: round2(origin.z + dz * tMax) },
+  };
 }
 
 export function segmentRotationY(dx: number, dz: number): number {
@@ -370,79 +404,65 @@ export function subdivideCityGrid(
     }
   };
 
-  if (cfg.sliceVFirst) {
-    const strips = baseCutsV.length > 0 ? slicePolyAlongAxis(sector, vx, vz, baseCutsV, cfg.streetGap) : [sector];
-    if (cutsOut && baseCutsV.length > 0) {
-      for (const c of baseCutsV) {
-        const seg = clipLineToConvexPolygon(sector, { x: vx * c, z: vz * c }, vx, vz);
+  const primary = cfg.sliceVFirst
+    ? { ax: vx, az: vz, cuts: baseCutsV }
+    : { ax: ux, az: uz, cuts: cutsU };
+  const secondary = cfg.sliceVFirst
+    ? { ax: ux, az: uz, cuts: cutsU, count: countU, span: spanU, min: minU, max: maxU }
+    : { ax: vx, az: vz, cuts: baseCutsV, count: countV, span: spanV, min: minV, max: maxV };
+
+  const strips =
+    primary.cuts.length > 0
+      ? slicePolyAlongAxis(sector, primary.ax, primary.az, primary.cuts, cfg.streetGap)
+      : [sector];
+  if (cutsOut && primary.cuts.length > 0) {
+    for (const c of primary.cuts) {
+      const seg = clipLineToConvexPolygon(
+        sector,
+        { x: primary.ax * c, z: primary.az * c },
+        primary.ax,
+        primary.az
+      );
+      if (seg) {
+        cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
+      }
+    }
+  }
+
+  for (const strip of strips) {
+    if (cfg.keepStripUnbroken?.(strip)) {
+      emitValidCell(strip);
+      continue;
+    }
+
+    let secCuts = secondary.cuts;
+    if (tChance > 0 && secondary.count >= 2 && rng() < tChance) {
+      const step = secondary.span / secondary.count;
+      const shift = (rng() < 0.5 ? 1 : -1) * step * 0.22;
+      secCuts = secondary.cuts
+        .map((c) => c + shift)
+        .filter((c) => c > secondary.min + 18 && c < secondary.max - 18);
+    }
+
+    if (cutsOut && secCuts.length > 0) {
+      for (const c of secCuts) {
+        const seg = clipLineToConvexPolygon(
+          strip,
+          { x: secondary.ax * c, z: secondary.az * c },
+          secondary.ax,
+          secondary.az
+        );
         if (seg) {
           cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
         }
       }
     }
 
-    for (const strip of strips) {
-      if (cfg.keepStripUnbroken?.(strip)) {
-        emitValidCell(strip);
-        continue;
-      }
-
-      let stripCutsU = cutsU;
-      if (tChance > 0 && countU >= 2 && rng() < tChance) {
-        const stepU = spanU / countU;
-        const shift = (rng() < 0.5 ? 1 : -1) * stepU * 0.22;
-        stripCutsU = cutsU.map((c) => c + shift).filter((c) => c > minU + 18 && c < maxU - 18);
-      }
-
-      if (cutsOut && stripCutsU.length > 0) {
-        for (const c of stripCutsU) {
-          const seg = clipLineToConvexPolygon(strip, { x: ux * c, z: uz * c }, ux, uz);
-          if (seg) {
-            cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
-          }
-        }
-      }
-
-      const cells = stripCutsU.length > 0 ? slicePolyAlongAxis(strip, ux, uz, stripCutsU, cfg.streetGap) : [strip];
-      for (const cell of cells) emitValidCell(cell);
-    }
-  } else {
-    const strips = cutsU.length > 0 ? slicePolyAlongAxis(sector, ux, uz, cutsU, cfg.streetGap) : [sector];
-    if (cutsOut && cutsU.length > 0) {
-      for (const c of cutsU) {
-        const seg = clipLineToConvexPolygon(sector, { x: ux * c, z: uz * c }, ux, uz);
-        if (seg) {
-          cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
-        }
-      }
-    }
-
-    for (const strip of strips) {
-      if (cfg.keepStripUnbroken?.(strip)) {
-        emitValidCell(strip);
-        continue;
-      }
-
-      // Optional clean half-step T-junction offset in dense sprawl districts (still strictly 90 deg!)
-      let cutsV = baseCutsV;
-      if (tChance > 0 && countV >= 2 && rng() < tChance) {
-        const stepV = spanV / countV;
-        const shift = (rng() < 0.5 ? 1 : -1) * stepV * 0.22;
-        cutsV = baseCutsV.map((c) => c + shift).filter((c) => c > minV + 18 && c < maxV - 18);
-      }
-
-      if (cutsOut && cutsV.length > 0) {
-        for (const c of cutsV) {
-          const seg = clipLineToConvexPolygon(strip, { x: vx * c, z: vz * c }, vx, vz);
-          if (seg) {
-            cutsOut.push({ a: seg[0], b: seg[1], width: round2(cfg.streetGap) });
-          }
-        }
-      }
-
-      const cells = cutsV.length > 0 ? slicePolyAlongAxis(strip, vx, vz, cutsV, cfg.streetGap) : [strip];
-      for (const cell of cells) emitValidCell(cell);
-    }
+    const cells =
+      secCuts.length > 0
+        ? slicePolyAlongAxis(strip, secondary.ax, secondary.az, secCuts, cfg.streetGap)
+        : [strip];
+    for (const cell of cells) emitValidCell(cell);
   }
 
   // Fallback: if grid cuts clipped everything too small on a tight wedge sector, keep original sector

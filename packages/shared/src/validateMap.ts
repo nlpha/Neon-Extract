@@ -1,5 +1,6 @@
 import {
   circleIntersectsOBB,
+  clampInt,
   getBlockAABB,
   getBlockOBB,
   getPolygonAABB,
@@ -14,6 +15,7 @@ import {
   type OBB2D,
 } from './geometry.js';
 import {
+  CORP_THEMES,
   OUTER_LAYER_MAP_SIZE_M,
   SKELETON_STYLES,
   isAxisAlignedRotation,
@@ -48,10 +50,6 @@ export function gridToWorld(col: number, row: number, grid: RasterizedGrid): { x
   };
 }
 
-function clampInt(v: number, min: number, max: number): number {
-  return v < min ? min : v > max ? max : v;
-}
-
 export function rasterizeNavGrid(
   map: MapDefinition,
   clearanceRadius: number,
@@ -66,8 +64,6 @@ export function rasterizeNavGrid(
 
   const minValidCol = Math.ceil((clearanceRadius - cellSize * 0.5) / cellSize);
   const maxValidCol = Math.floor((map.bounds.width - clearanceRadius - cellSize * 0.5) / cellSize);
-  const minValidRow = Math.ceil((clearanceRadius - cellSize * 0.5) / cellSize);
-  const maxValidRow = Math.floor((map.bounds.depth - clearanceRadius - cellSize * 0.5) / cellSize);
 
   for (let row = 0; row < rows; row++) {
     const cz = -halfD + (row + 0.5) * cellSize;
@@ -87,14 +83,6 @@ export function rasterizeNavGrid(
       const cx = -halfW + (col + 0.5) * cellSize;
       if (cx + clearanceRadius > halfW) blocked[rowOffset + col] = 1;
     }
-  }
-  for (let row = 0; row < clampInt(minValidRow, 0, rows); row++) {
-    const cz = -halfD + (row + 0.5) * cellSize;
-    if (cz - clearanceRadius < -halfD) blocked.fill(1, row * cols, (row + 1) * cols);
-  }
-  for (let row = clampInt(maxValidRow, 0, rows); row < rows; row++) {
-    const cz = -halfD + (row + 0.5) * cellSize;
-    if (cz + clearanceRadius > halfD) blocked.fill(1, row * cols, (row + 1) * cols);
   }
 
   const invCell = 1 / cellSize;
@@ -151,7 +139,7 @@ function aabbStrictOverlap(a: AABB2D, b: AABB2D): boolean {
 }
 
 const VALID_ENTRY_SIDES = new Set<string>(['N', 'S', 'E', 'W']);
-const VALID_CORP_THEMES = new Set<string>(['KUROGANE', 'VANGUARD', 'AEGIS']);
+const VALID_CORP_THEMES = new Set<string>(CORP_THEMES);
 const VALID_ARCHETYPES = new Set<string>(['STREET', 'COMPOUND']);
 const VALID_ARTERY_KINDS = new Set<string>(['HIGHWAY', 'FREIGHT_RAIL']);
 const VALID_CROSSING_KINDS = new Set<string>(['INTERSECTION', 'GRADE_CROSSING']);

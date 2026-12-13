@@ -4,13 +4,13 @@ import {
   OUTER_LAYER_MAP_SIZE_M,
   generateOuterLayerMap,
   getBlockAABB,
-  getBlockOBB,
-  obbsStrictOverlap,
+  getBlockCorners2D,
   type AABB2D,
   type MapColliderBlock,
   type MapDefinition,
 } from '@neon-extract/shared';
 import type { CameraController } from '../engine/CameraController.js';
+import { clusterBuildingWings } from '../engine/map/MeshGeometryUtils.js';
 
 export type MapSyncStatus = 'SYNCED' | 'STALE_SERVER' | 'LOCAL_SANDBOX' | 'SHOWCASE_STATIC';
 
@@ -92,50 +92,10 @@ export function analyzeMapScale(
       Math.min(b.width, b.depth) >= 4.0
   );
 
-  const n = bldgs.length;
-  const parent = new Int32Array(n);
-  for (let i = 0; i < n; i++) parent[i] = i;
-  const findRoot = (x: number): number => {
-    while (parent[x] !== x) {
-      parent[x] = parent[parent[x]];
-      x = parent[x];
-    }
-    return x;
-  };
-
-  const metas = bldgs.map((b) => {
-    const aabb = getBlockAABB(b);
-    const obb = getBlockOBB(b);
-    return {
-      aabb,
-      paddedObb: { ...obb, halfW: obb.halfW + 0.22, halfD: obb.halfD + 0.22 },
-    };
-  });
-
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      if (bldgs[i].meshId !== bldgs[j].meshId) continue;
-      const ai = metas[i].aabb;
-      const aj = metas[j].aabb;
-      if (
-        ai.maxX + 0.45 < aj.minX ||
-        ai.minX - 0.45 > aj.maxX ||
-        ai.maxZ + 0.45 < aj.minZ ||
-        ai.minZ - 0.45 > aj.maxZ
-      ) {
-        continue;
-      }
-      if (obbsStrictOverlap(metas[i].paddedObb, metas[j].paddedObb, 1e-3)) {
-        const ri = findRoot(i);
-        const rj = findRoot(j);
-        if (ri !== rj) parent[rj] = ri;
-      }
-    }
-  }
-
+  const roots = clusterBuildingWings(bldgs);
   const grouped = new Map<number, MapColliderBlock[]>();
-  for (let i = 0; i < n; i++) {
-    const r = findRoot(i);
+  for (let i = 0; i < bldgs.length; i++) {
+    const r = roots[i];
     let list = grouped.get(r);
     if (!list) {
       list = [];
@@ -171,19 +131,9 @@ export function analyzeMapScale(
       if (wAabb.minZ < minZ) minZ = wAabb.minZ;
       if (wAabb.maxZ > maxZ) maxZ = wAabb.maxZ;
 
-      const wCos = Math.cos(w.rotationY);
-      const wSin = Math.sin(w.rotationY);
-      const hw = w.width * 0.5;
-      const hd = w.depth * 0.5;
-      const corners: Array<[number, number]> = [
-        [w.x - hw * wCos - hd * wSin, w.z + hw * wSin - hd * wCos],
-        [w.x + hw * wCos - hd * wSin, w.z - hw * wSin - hd * wCos],
-        [w.x + hw * wCos + hd * wSin, w.z - hw * wSin + hd * wCos],
-        [w.x - hw * wCos + hd * wSin, w.z + hw * wSin + hd * wCos],
-      ];
-      for (const [wx, wz] of corners) {
-        const u = wx * cos - wz * sin;
-        const v = wx * sin + wz * cos;
+      for (const c of getBlockCorners2D(w)) {
+        const u = c.x * cos - c.z * sin;
+        const v = c.x * sin + c.z * cos;
         if (u < minU) minU = u;
         if (u > maxU) maxU = u;
         if (v < minV) minV = v;
@@ -246,16 +196,6 @@ export function analyzeMapScale(
     } else {
       try {
         const railArt = map.layout.arteries.find((a) => a.kind === 'FREIGHT_RAIL');
-        const hasRailCross = map.layout.crossings.some((c) => c.kind === 'GRADE_CROSSING')
-          ? map.layout.arteries.length >= 2 &&
-            (() => {
-              const hwy = map.layout!.arteries.find((a) => a.kind === 'HIGHWAY');
-              if (!hwy || !railArt) return undefined;
-              // Probe both modes only if default seed roll might have had overrides
-              return undefined;
-            })()
-          : undefined;
-
         const checkDefault = generateOuterLayerMap({
           seed: map.layout.seed,
           corpTheme: map.layout.corpTheme,
@@ -263,7 +203,6 @@ export function analyzeMapScale(
           skeletonStyle: map.layout.skeletonStyle,
           hasBulkhead: map.layout.bulkheadEdge !== null,
           hasRail: Boolean(railArt),
-          ...(hasRailCross !== undefined ? { railCrossesHighway: hasRailCross } : {}),
         });
         const matchDefault = checkDefault.blocks.length === map.blocks.length;
         const matchCross =

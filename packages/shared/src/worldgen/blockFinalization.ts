@@ -3,6 +3,7 @@ import {
   getPolygonAABB,
   insetConvexPolygon,
   isConvexPolygon,
+  pointInPolygon,
   polygonArea,
   polygonCentroid,
 } from '../geometry.js';
@@ -148,19 +149,6 @@ export interface FinalizeBlocksResult {
   cityBlocks: CityBlock[];
   plazas: CivicPlaza[];
   localRoads: LocalRoadSegment[];
-}
-
-function pointInPolygon2D(px: number, pz: number, poly: readonly Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i].x;
-    const zi = poly[i].z;
-    const xj = poly[j].x;
-    const zj = poly[j].z;
-    const intersect = zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-12) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
 }
 
 /**
@@ -477,7 +465,7 @@ export function finalizeCityBlocks(
   // - Drop any cut swallowed by a merged compound or plaza
   // - Drop phantom grid cuts where neighboring wedge blocks were discarded as too small
   const distPointToPolyEdges = (px: number, pz: number, poly: readonly Vec2[]): number => {
-    if (pointInPolygon2D(px, pz, poly)) return 0;
+    if (pointInPolygon(px, pz, poly)) return 0;
     let best = Infinity;
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i];
@@ -497,9 +485,9 @@ export function finalizeCityBlocks(
     if (len < 6.0) continue;
     const mx = (seg.a.x + seg.b.x) * 0.5;
     const mz = (seg.a.z + seg.b.z) * 0.5;
-    const insideCompound = finalizedCompoundPolys.some((poly) => pointInPolygon2D(mx, mz, poly));
+    const insideCompound = finalizedCompoundPolys.some((poly) => pointInPolygon(mx, mz, poly));
     if (insideCompound) continue;
-    const insidePlaza = plazas.some((pl) => pointInPolygon2D(mx, mz, pl.polygon));
+    const insidePlaza = plazas.some((pl) => pointInPolygon(mx, mz, pl.polygon));
     if (insidePlaza) continue;
 
     // For fine grid cuts (LOCAL_STREET / PEDESTRIAN_ALLEY), require surviving blocks on BOTH sides

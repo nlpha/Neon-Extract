@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import type { AABB2D, MapDefinition } from '@neon-extract/shared';
+import {
+  getBlockAABB,
+  getBlockOBB,
+  obbsStrictOverlap,
+  type AABB2D,
+  type MapColliderBlock,
+  type MapDefinition,
+} from '@neon-extract/shared';
 import type { AssetLoader } from '../AssetLoader.js';
 
 export interface MapResourceTracker {
@@ -425,4 +432,57 @@ export function isClearOfReservedPads(
     }
   }
   return true;
+}
+
+/**
+ * Union-find clustering of seam-adjacent demo building/HQ wings into fused complexes.
+ * Returns an Int32Array mapping each block index to its canonical root index.
+ */
+export function clusterBuildingWings(blocks: readonly MapColliderBlock[]): Int32Array {
+  const n = blocks.length;
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+
+  const findRoot = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+
+  const metas = blocks.map((b) => {
+    const aabb = getBlockAABB(b);
+    const obb = getBlockOBB(b);
+    return {
+      meshId: b.meshId,
+      aabb,
+      paddedObb: { ...obb, halfW: obb.halfW + 0.22, halfD: obb.halfD + 0.22 },
+    };
+  });
+
+  for (let i = 0; i < n; i++) {
+    const wi = metas[i];
+    if (wi.meshId !== 'demo_building' && wi.meshId !== 'demo_hq') continue;
+    for (let j = i + 1; j < n; j++) {
+      const wj = metas[j];
+      if (wj.meshId !== wi.meshId) continue;
+      if (
+        wi.aabb.maxX + 0.45 < wj.aabb.minX ||
+        wi.aabb.minX - 0.45 > wj.aabb.maxX ||
+        wi.aabb.maxZ + 0.45 < wj.aabb.minZ ||
+        wi.aabb.minZ - 0.45 > wj.aabb.maxZ
+      ) {
+        continue;
+      }
+      if (obbsStrictOverlap(wi.paddedObb, wj.paddedObb, 1e-3)) {
+        const ri = findRoot(i);
+        const rj = findRoot(j);
+        if (ri !== rj) parent[rj] = ri;
+      }
+    }
+  }
+
+  for (let i = 0; i < n; i++) parent[i] = findRoot(i);
+  return parent;
 }

@@ -8,3 +8,4 @@ export * from './geometry.js';
 export * from './spatialGrid.js';
 export * from './validateMap.js';
 export * from './WorldGenerator.js';
+export * from './physicsHelpers.js';

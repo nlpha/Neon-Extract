@@ -42,19 +42,7 @@ export interface GameSessionOptions {
   enableDevTools?: boolean;
 }
 
-function disposeAimIndicator(ind: AimIndicator): void {
-  const mats = new Set<THREE.Material>();
-  const geos = new Set<THREE.BufferGeometry>();
-  ind.group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      geos.add(obj.geometry);
-      if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
-      else if (obj.material) mats.add(obj.material);
-    }
-  });
-  geos.forEach((g) => g.dispose());
-  mats.forEach((m) => m.dispose());
-}
+type SessionMode = 'LOBBY' | 'RAID' | 'SHOWCASE' | 'LOCAL_WALK';
 
 export class GameSession {
   private readonly appEl: HTMLElement;
@@ -80,9 +68,7 @@ export class GameSession {
 
   private readonly showcaseOverlay: ShowcaseOverlay;
 
-  private activeRaid = false;
-  private showcaseMode = false;
-  private localWalkMode = false;
+  private mode: SessionMode = 'LOBBY';
   private isLocalSandboxMap = false;
   private cachedWalkNav: {
     mapId: string;
@@ -158,7 +144,7 @@ export class GameSession {
       this.appEl,
       this.api,
       async (callsign) => {
-        if (this.localWalkMode) {
+        if (this.mode === 'LOCAL_WALK') {
           await this.exitLocalWalkMode(false);
         }
         this.devTools?.resetDevZoom();
@@ -167,7 +153,7 @@ export class GameSession {
         this.needInitialSnapReset = true;
         await this.net.connectWithTicket(raidTicket, wsUrl);
         this.lobby.hide();
-        this.activeRaid = true;
+        this.mode = 'RAID';
         this.hud.showRaidHud();
       },
       () => {
@@ -182,16 +168,14 @@ export class GameSession {
           this.pipeline.camCtrl,
           opts.mapDef,
           async (regenOpts) => {
-            if (this.showcaseMode) {
+            if (this.mode === 'SHOWCASE') {
               await this.exitShowcaseMode();
             }
-            if (this.activeRaid) {
-              // Exit active raid cleanly into Local Walk Sandbox so REROLL/GO never silently no-ops
-              this.activeRaid = false;
+            if (this.mode === 'RAID') {
               this.resetRaidSession();
               this.net.close();
               this.hud.hideRaidHud();
-              this.localWalkMode = true;
+              this.mode = 'LOCAL_WALK';
             }
 
             const curLayout = this.baseMap.layout;
@@ -214,7 +198,7 @@ export class GameSession {
               });
 
             let nextMap: MapDefinition | null = null;
-            let usedLocal = Boolean(regenOpts.forceLocal || this.localWalkMode);
+            let usedLocal = Boolean(regenOpts.forceLocal || this.mode === 'LOCAL_WALK');
 
             if (!regenOpts.forceLocal) {
               try {
@@ -266,7 +250,7 @@ export class GameSession {
             this.isLocalSandboxMap = usedLocal;
             this.extractPads = nextMap.zones.filter((z) => z.type === 'EXTRACTION_PAD');
             await this.swapSceneMap(nextMap, usedLocal);
-            if (this.localWalkMode) {
+            if (this.mode === 'LOCAL_WALK') {
               const spawn = nextMap.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
               const safe = this.snapToWalkable(nextMap, spawn?.x ?? 0, spawn?.z ?? 0);
               this.prediction.resetPosition(safe.x, safe.z);
@@ -274,19 +258,19 @@ export class GameSession {
           },
           {
             onToggleLocalWalk: async () => {
-              if (this.localWalkMode) {
+              if (this.mode === 'LOCAL_WALK') {
                 await this.exitLocalWalkMode(true);
               } else {
                 await this.enterLocalWalkMode();
               }
             },
             onTeleportPlayer: async (wx, wz) => {
-              if (!this.localWalkMode && !this.showcaseMode) {
+              if (this.mode !== 'LOCAL_WALK' && this.mode !== 'SHOWCASE') {
                 await this.enterLocalWalkMode({ x: wx, z: wz });
                 return;
               }
               const activeMap =
-                this.showcaseMode && this.showcaseData ? this.showcaseData.map : this.baseMap;
+                this.mode === 'SHOWCASE' && this.showcaseData ? this.showcaseData.map : this.baseMap;
               const safe = this.snapToWalkable(activeMap, wx, wz);
               this.prediction.resetPosition(safe.x, safe.z);
             },
@@ -294,7 +278,7 @@ export class GameSession {
               this.toggleShowcaseFov();
               return this.showcaseFullBright;
             },
-            isLocalWalkActive: () => this.localWalkMode,
+            isLocalWalkActive: () => this.mode === 'LOCAL_WALK',
             isFullBrightActive: () => this.showcaseFullBright,
           }
         )
@@ -305,12 +289,12 @@ export class GameSession {
       hud: this.hud,
       net: this.net,
       devTools: this.devTools,
-      isActiveRaid: () => this.activeRaid,
-      isShowcaseMode: () => this.showcaseMode || this.localWalkMode,
+      isActiveRaid: () => this.mode === 'RAID',
+      isShowcaseMode: () => this.mode === 'SHOWCASE' || this.mode === 'LOCAL_WALK',
       getPlayerPosition: () => this.prediction.getInterpolatedPosition(),
       onToggleShowcaseFov: () => this.toggleShowcaseFov(),
       onExitShowcase: () => {
-        if (this.localWalkMode) {
+        if (this.mode === 'LOCAL_WALK') {
           void this.exitLocalWalkMode(true);
         } else {
           void this.exitShowcaseMode();
@@ -381,17 +365,15 @@ export class GameSession {
   }
 
   private async enterLocalWalkMode(spawnAt?: { x: number; z: number }): Promise<void> {
-    if (this.showcaseMode) {
+    if (this.mode === 'SHOWCASE') {
       await this.exitShowcaseMode();
     }
-    if (this.activeRaid) {
-      this.activeRaid = false;
+    if (this.mode === 'RAID') {
       this.resetRaidSession();
       this.net.close();
     }
     this.hud.hideRaidHud();
 
-    // Always ensure Local Walk Sandbox runs the latest client-compiled worldgen if server map was stale
     const layout = this.baseMap.layout;
     if (layout && !this.isLocalSandboxMap) {
       const fresh = generateOuterLayerMap({
@@ -420,15 +402,15 @@ export class GameSession {
     const safe = this.snapToWalkable(this.baseMap, targetX, targetZ);
     this.prediction.resetPosition(safe.x, safe.z);
 
-    this.localWalkMode = true;
+    this.mode = 'LOCAL_WALK';
     this.showcaseFullBright = true;
     this.lobby.hide();
   }
 
   private async exitLocalWalkMode(showLobby: boolean): Promise<void> {
-    if (!this.localWalkMode) return;
+    if (this.mode !== 'LOCAL_WALK') return;
     this.devTools?.disableFreeCam();
-    this.localWalkMode = false;
+    this.mode = 'LOBBY';
     this.input.reset();
     if (showLobby) {
       this.lobby.show();
@@ -448,7 +430,7 @@ export class GameSession {
   private async swapSceneMap(nextMap: MapDefinition, isLocalSandbox = this.isLocalSandboxMap): Promise<void> {
     this.pipeline.scene.remove(this.mapRenderer.group, this.aimIndicator.group);
     this.mapRenderer.dispose();
-    disposeAimIndicator(this.aimIndicator);
+    this.aimIndicator.dispose();
     this.visibility.maskTexture.dispose();
     this.prediction.dispose();
     this.entityRenderer.clearRemoteEntities();
@@ -467,23 +449,23 @@ export class GameSession {
   }
 
   private async enterShowcaseMode(): Promise<void> {
-    if (this.showcaseMode || this.activeRaid) return;
+    if (this.mode === 'SHOWCASE' || this.mode === 'RAID') return;
     this.showcaseData = createShowcaseSceneData();
     await this.swapSceneMap(this.showcaseData.map);
     const spawn = this.showcaseData.map.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
     this.prediction.resetPosition(spawn?.x ?? 0, spawn?.z ?? -385);
     this.pipeline.camCtrl.yaw = 0;
 
-    this.showcaseMode = true;
+    this.mode = 'SHOWCASE';
     this.showcaseFullBright = true;
     this.lobby.hide();
     this.showcaseOverlay.show(this.showcaseData, this.showcaseFullBright);
   }
 
   private async exitShowcaseMode(): Promise<void> {
-    if (!this.showcaseMode) return;
+    if (this.mode !== 'SHOWCASE') return;
     this.devTools?.disableFreeCam();
-    this.showcaseMode = false;
+    this.mode = 'LOBBY';
     this.showcaseData = null;
     this.showcaseOverlay.hide();
     this.input.reset();
@@ -510,8 +492,8 @@ export class GameSession {
     };
 
     this.net.onDisconnect = () => {
-      if (!this.activeRaid) return;
-      this.activeRaid = false;
+      if (this.mode !== 'RAID') return;
+      this.mode = 'LOBBY';
       this.resetRaidSession();
       this.hud.showPostRaid(
         'CONNECTION LOST',
@@ -591,7 +573,7 @@ export class GameSession {
         return;
       }
 
-      this.activeRaid = false;
+      this.mode = 'LOBBY';
       this.resetRaidSession();
       this.net.close();
       if (ev.event === 'EXTRACT_SUCCESS') {
@@ -702,19 +684,7 @@ export class GameSession {
         : null;
 
     this.mapRenderer.updateExtractionZones(snap.extractionZones, now * 0.001);
-    this.mapRenderer.updateAtmosphere(dtSec, focusX, focusZ);
-    if (freeCam) {
-      this.mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, this.sharedUniforms.uPlayerPos.value);
-    } else {
-      this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
-      this.mapRenderer.updateCutaway(
-        dtSec,
-        camCtrl.camera.position,
-        this.sharedUniforms.uPlayerPos.value,
-        this.cursorVec
-      );
-      this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
-    }
+    this.updateScenePostEffects(dtSec, focusX, focusZ, freeCam, updatedPos, renderCursor);
 
     let targetExtract = this.extractPads[0] ?? null;
     if (this.extractPads.length > 1) {
@@ -809,22 +779,34 @@ export class GameSession {
       now * 0.001
     );
     this.mapRenderer.updateExtractionZones([], now * 0.001);
+    this.updateScenePostEffects(dtSec, focusX, focusZ, freeCam, updatedPos, renderCursor);
+
+    if (this.mode === 'SHOWCASE') {
+      this.showcaseOverlay.projectLabels(camCtrl);
+    }
+  }
+
+  private updateScenePostEffects(
+    dtSec: number,
+    focusX: number,
+    focusZ: number,
+    freeCam: boolean,
+    playerPos: { x: number; z: number },
+    cursor: { x: number; z: number }
+  ): void {
+    const { camCtrl } = this.pipeline;
     this.mapRenderer.updateAtmosphere(dtSec, focusX, focusZ);
     if (freeCam) {
       this.mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, this.sharedUniforms.uPlayerPos.value);
     } else {
-      this.cursorVec.set(renderCursor.x, AIM_PLANE_Y, renderCursor.z);
+      this.cursorVec.set(cursor.x, AIM_PLANE_Y, cursor.z);
       this.mapRenderer.updateCutaway(
         dtSec,
         camCtrl.camera.position,
         this.sharedUniforms.uPlayerPos.value,
         this.cursorVec
       );
-      this.aimIndicator.update(updatedPos.x, updatedPos.z, this.lastAimYaw, renderCursor.x, renderCursor.z);
-    }
-
-    if (this.showcaseMode) {
-      this.showcaseOverlay.projectLabels(camCtrl);
+      this.aimIndicator.update(playerPos.x, playerPos.z, this.lastAimYaw, cursor.x, cursor.z);
     }
   }
 
@@ -871,11 +853,11 @@ export class GameSession {
       this.fpsAvg = this.fpsAvg * 0.92 + (1 / dtSec) * 0.08;
     }
 
-    if (this.activeRaid && this.latestSnap) {
+    if (this.mode === 'RAID' && this.latestSnap) {
       this.updateRaidFrame(dtMs, dtSec, now, this.latestSnap);
-    } else if (this.showcaseMode && this.showcaseData) {
+    } else if (this.mode === 'SHOWCASE' && this.showcaseData) {
       this.updateShowcaseFrame(dtMs, dtSec, now, this.showcaseData);
-    } else if (this.localWalkMode) {
+    } else if (this.mode === 'LOCAL_WALK') {
       this.updateShowcaseFrame(dtMs, dtSec, now, {
         map: this.baseMap,
         sampleEntities: [],
@@ -886,15 +868,14 @@ export class GameSession {
     }
 
     if (this.devTools) {
+      const hasActivePlayer =
+        (this.mode === 'RAID' && this.latestSnap !== null) ||
+        (this.mode === 'SHOWCASE' && this.showcaseData !== null) ||
+        this.mode === 'LOCAL_WALK';
       this.devTools.updateHud(now, {
         fps: this.fpsAvg,
-        tick: this.activeRaid && this.latestSnap ? this.latestSnap.tick : null,
-        playerPos:
-          (this.activeRaid && this.latestSnap) ||
-          (this.showcaseMode && this.showcaseData) ||
-          this.localWalkMode
-            ? this.prediction.getInterpolatedPosition()
-            : null,
+        tick: this.mode === 'RAID' && this.latestSnap ? this.latestSnap.tick : null,
+        playerPos: hasActivePlayer ? this.prediction.getInterpolatedPosition() : null,
         cameraPos: this.pipeline.camCtrl.getAnchor(),
         cameraHeight: this.pipeline.camCtrl.camera.position.y,
       });

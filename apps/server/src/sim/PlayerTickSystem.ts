@@ -1,20 +1,20 @@
 import type RAPIER from '@dimforge/rapier2d-compat';
 import {
-  DEFAULT_FOV_DEG,
   NEURAL_OS_CHIPS,
   SHIELD_REGEN_DELAY_SEC,
   SHIELD_REGEN_PER_SEC,
   BASE_PLAYER_SPEED_MPS,
   clampMoveInput,
+  computeMoveSpeedMultiplier,
+  getPlayerFovDegFromLoadout,
   getScaledWeaponStats,
   isAngleWithinFov,
   normalizeAngle,
   type CombatEventPacket,
   type EquippedLoadout,
-  type MapZone,
   type SoundEventPacket,
 } from '@neon-extract/shared';
-import { applyDamage, resolveMeleeSlash, resolvePlayerShot } from './CombatSystem.js';
+import { resolveMeleeSlash, resolvePlayerShot } from './CombatSystem.js';
 import { cancelPlayerChannel, completePlayerChannel } from './LootSystem.js';
 import type { DiedPlayerPayload, PlayerSession, SimState } from './SimTypes.js';
 
@@ -26,16 +26,11 @@ export function getActiveOsId(loadout: EquippedLoadout): 'stock_os' | 'sandevist
 }
 
 export function getPlayerFovDeg(p: PlayerSession): number {
-  let fov = DEFAULT_FOV_DEG;
-  if (p.loadout.implants.optics?.itemId === 'wide_angle_lens') {
-    fov += 25;
-  }
-  return fov;
+  return getPlayerFovDegFromLoadout(p.loadout);
 }
 
 export interface StepPlayersParams {
   sim: SimState;
-  spawnZones: MapZone[];
   dtSec: number;
   dtMs: number;
   moveWithController: (
@@ -52,7 +47,6 @@ export interface StepPlayersParams {
 
 export function stepPlayers({
   sim,
-  spawnZones: _spawnZones,
   dtSec,
   dtMs,
   moveWithController,
@@ -213,14 +207,12 @@ export function stepPlayers({
       }
     }
 
-    // Movement
     const activeRuntime = p.weaponRuntimes[p.activeWeaponSlot];
     const weaponStats = activeRuntime.itemId
       ? getScaledWeaponStats(activeRuntime.itemId, activeRuntime.tier)
       : null;
     const sandeActive = p.sandevistanMs > 0;
-    const baseMult = weaponStats ? weaponStats.def.moveSpeedMult : 1.05;
-    const moveMult = baseMult * (sandeActive ? 1.35 : 1.0);
+    const moveMult = computeMoveSpeedMultiplier(weaponStats?.def.moveSpeedMult, sandeActive);
     const speed = BASE_PLAYER_SPEED_MPS * moveMult;
 
     const stepDx =

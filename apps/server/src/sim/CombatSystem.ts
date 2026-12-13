@@ -109,11 +109,7 @@ export function applyDamage(
     });
 
     if (victimPlayer.hp <= 0) {
-      const killerName = attackerPlayer
-        ? attackerPlayer.callsign
-        : attackerId === 'airlock_turret'
-          ? 'Perimeter Anti-Camp Turret'
-          : 'Corp Security Drone';
+      const killerName = attackerPlayer ? attackerPlayer.callsign : 'Corp Security Drone';
       killPlayer(sim, victimPlayer, killerName, diedPlayers);
     }
     return;
