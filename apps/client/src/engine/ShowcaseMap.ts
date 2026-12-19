@@ -3,12 +3,16 @@ import {
   createRng,
   generateSkybridges,
   populateCityBlocks,
+  type AlleyBlockVariant,
   type CityBlock,
+  type CompoundLayoutVariant,
   type CorpTheme,
   type EntitySnapshot,
   type MapColliderBlock,
   type MapDefinition,
+  type TowerBlockVariant,
   type Vec2,
+  type WarehouseYardVariant,
 } from '@neon-extract/shared';
 
 export interface ShowcaseLabel {
@@ -62,18 +66,18 @@ function makeRectPoly(minX: number, minZ: number, maxX: number, maxZ: number): V
 
 function buildShowcaseSceneData(): ShowcaseSceneData {
   // All galleries sit inside [-380, +380] × [-380, +380] (800×800m, matching real Outer Layer bounds)
-  // so `populateCityBlocks` HALF_MAP (400m) checks accept every street block and SUPER_MEGA compound.
+  // so `populateCityBlocks` HALF_MAP (400m) checks accept every street block and GIANT compound.
   const sections: ShowcaseSection[] = [
     { id: 'entities', shortLabel: '1. ENTITIES', title: 'Entities, Zones & Human Scale (1.56m vs 65m HK Tower)', x: -205, z: -275, altitude: 48 },
     { id: 'cover', shortLabel: '2. PROPS', title: 'Cover Props, Vehicles & Rail', x: -205, z: -318, altitude: 58 },
     { id: 'boundaries', shortLabel: '3. WALLS', title: 'Perimeter & All 3 Corp Walls', x: -205, z: -358, altitude: 72 },
     { id: 'roads', shortLabel: '4. ROADS', title: '4-Tier Road Hierarchy, Rail Crossing & Evac (Roads Only)', x: -215, z: -222, altitude: 105 },
     { id: 'utilities', shortLabel: '5. UTILITIES', title: 'All 8 City Utilities (R=28m) & 3 Pipes', x: 185, z: -278, altitude: 175 },
-    { id: 'canyon', shortLabel: '6A. CANYON', title: 'CANYON_CORE: All 4 MONOLITH_SLAB Variants', x: 0, z: -142, altitude: 220 },
-    { id: 'sprawl', shortLabel: '6B. SPRAWL', title: 'SPRAWL_MAZE: All 3 SERVICE_TRENCH Variants', x: 0, z: -61, altitude: 185 },
-    { id: 'cargo', shortLabel: '6C. CARGO', title: 'CARGO_FRINGE: All 3 INDUSTRIAL_YARD Variants', x: 0, z: 22, altitude: 205 },
-    { id: 'mega', shortLabel: '7A. MEGA', title: 'MEGA Compounds (KUROGANE / VANGUARD / AEGIS)', x: 0, z: 144, altitude: 290 },
-    { id: 'super', shortLabel: '7B. SUPER', title: 'SUPER_MEGA Compounds (ARCOLOGY / BLACKSITE)', x: 0, z: 299, altitude: 290 },
+    { id: 'downtown', shortLabel: '6A. DOWNTOWN', title: 'DOWNTOWN: All 4 TOWER_BLOCK Variants', x: 0, z: -142, altitude: 220 },
+    { id: 'residential', shortLabel: '6B. RESIDENTIAL', title: 'RESIDENTIAL: All 3 ALLEY_BLOCK Variants', x: 0, z: -61, altitude: 185 },
+    { id: 'industrial', shortLabel: '6C. INDUSTRIAL', title: 'INDUSTRIAL: All 3 WAREHOUSE_YARD Variants', x: 0, z: 22, altitude: 205 },
+    { id: 'large', shortLabel: '7A. LARGE', title: 'LARGE Compounds (KUROGANE / VANGUARD / AEGIS)', x: 0, z: 144, altitude: 290 },
+    { id: 'giant', shortLabel: '7B. GIANT', title: 'GIANT Compounds (TWIN_TOWER_PLAZA / HQ_GRID)', x: 0, z: 299, altitude: 290 },
   ];
 
   const blocks: MapColliderBlock[] = [
@@ -129,16 +133,16 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
     // =========================================================================
     // GALLERY 5 (z = -318 & z = -238, x = +65..+305): Real-Scale Utility Colliders (R=28m)
     // =========================================================================
-    // PIPE_MANIFOLD_HUB at (65, -238)
+    // PIPE_STATION at (65, -238)
     { id: 'sc_u_man_p1', meshId: 'manifold_support_pier', x: 54, z: -249, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
     { id: 'sc_u_man_p2', meshId: 'manifold_support_pier', x: 76, z: -249, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
     { id: 'sc_u_man_p3', meshId: 'manifold_support_pier', x: 76, z: -227, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
     { id: 'sc_u_man_p4', meshId: 'manifold_support_pier', x: 54, z: -227, width: 3.2, depth: 3.2, visualHeight: 7.5, rotationY: 0, coverType: 'FULL_WALL' },
-    // SUBSTATION_YARD at (145, -238)
+    // POWER_YARD at (145, -238)
     { id: 'sc_u_sub_1', meshId: 'substation_transformer', x: 145, z: -247.5, width: 9.0, depth: 2.8, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
     { id: 'sc_u_sub_2', meshId: 'substation_transformer', x: 145, z: -238.0, width: 9.0, depth: 2.8, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
     { id: 'sc_u_sub_3', meshId: 'substation_transformer', x: 145, z: -228.5, width: 9.0, depth: 2.8, visualHeight: 2.2, rotationY: 0, coverType: 'MID_COVER' },
-    // CARGO_GANTRY_YARD at (225, -238)
+    // CRANE_YARD at (225, -238)
     { id: 'sc_u_gan_w', meshId: 'gantry_container_stack', x: 215, z: -238, width: 3.0, depth: 11.0, visualHeight: 2.6, rotationY: 0, coverType: 'MID_COVER' },
     { id: 'sc_u_gan_e', meshId: 'gantry_container_stack', x: 235, z: -238, width: 3.0, depth: 11.0, visualHeight: 2.6, rotationY: 0, coverType: 'MID_COVER' },
   ];
@@ -148,49 +152,49 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
   // ===========================================================================
   const genRng = createRng('neon-extract:showcase-v2-all-variants:fixed');
 
-  // 6A. CANYON_CORE — MONOLITH_SLAB (all 4 variants, 100×72m each, z = -178..-106)
-  const canyonSpecs: Array<{ id: string; variant: string; minX: number; maxX: number }> = [
-    { id: 'sc_gen_mon_podium', variant: 'STEPPED_PODIUM', minX: -234, maxX: -134 },
-    { id: 'sc_gen_mon_ziggurat', variant: 'ZIGGURAT', minX: -114, maxX: -14 },
-    { id: 'sc_gen_mon_twin_plinth', variant: 'TWIN_TOWER_PLINTH', minX: 14, maxX: 114 },
-    { id: 'sc_gen_mon_twin_slabs', variant: 'TWIN_SLABS', minX: 134, maxX: 234 },
+  // 6A. DOWNTOWN — TOWER_BLOCK (all 4 showcase variants, 100×72m each, z = -178..-106)
+  const downtownSpecs: Array<{ id: string; variant: TowerBlockVariant; minX: number; maxX: number }> = [
+    { id: 'sc_gen_twr_stepped', variant: 'STEPPED_TOWER', minX: -234, maxX: -134 },
+    { id: 'sc_gen_twr_center', variant: 'CENTER_TOWER', minX: -114, maxX: -14 },
+    { id: 'sc_gen_twr_twin', variant: 'TWIN_TOWERS', minX: 14, maxX: 114 },
+    { id: 'sc_gen_twr_parallel', variant: 'PARALLEL_TOWERS', minX: 134, maxX: 234 },
   ];
-  const canyonBlocks: CityBlock[] = canyonSpecs.map((s) => ({
+  const downtownBlocks: CityBlock[] = downtownSpecs.map((s) => ({
     id: s.id,
     archetype: 'STREET',
-    neighborhood: 'CANYON_CORE',
+    neighborhood: 'DOWNTOWN',
     blockLayoutVariant: s.variant,
     polygon: makeRectPoly(s.minX, -178, s.maxX, -106),
     centroid: { x: (s.minX + s.maxX) * 0.5, z: -142 },
     area: 7200,
   }));
 
-  // 6B. SPRAWL_MAZE — SERVICE_TRENCH (all 3 variants, 84×62m each, z = -92..-30)
-  const sprawlSpecs: Array<{ id: string; variant: string; minX: number; maxX: number }> = [
-    { id: 'sc_gen_trn_linear', variant: 'LINEAR_TRENCH', minX: -148, maxX: -64 },
-    { id: 'sc_gen_trn_cross', variant: 'CROSS_TRENCH', minX: -42, maxX: 42 },
-    { id: 'sc_gen_trn_zbaffle', variant: 'Z_BAFFLE', minX: 64, maxX: 148 },
+  // 6B. RESIDENTIAL — ALLEY_BLOCK (all 3 variants, 84×62m each, z = -92..-30)
+  const residentialSpecs: Array<{ id: string; variant: AlleyBlockVariant; minX: number; maxX: number }> = [
+    { id: 'sc_gen_aly_straight', variant: 'STRAIGHT_ALLEY', minX: -148, maxX: -64 },
+    { id: 'sc_gen_aly_cross', variant: 'CROSS_ALLEY', minX: -42, maxX: 42 },
+    { id: 'sc_gen_aly_z', variant: 'Z_ALLEY', minX: 64, maxX: 148 },
   ];
-  const sprawlBlocks: CityBlock[] = sprawlSpecs.map((s) => ({
+  const residentialBlocks: CityBlock[] = residentialSpecs.map((s) => ({
     id: s.id,
     archetype: 'STREET',
-    neighborhood: 'SPRAWL_MAZE',
+    neighborhood: 'RESIDENTIAL',
     blockLayoutVariant: s.variant,
     polygon: makeRectPoly(s.minX, -92, s.maxX, -30),
     centroid: { x: (s.minX + s.maxX) * 0.5, z: -61 },
     area: 5208,
   }));
 
-  // 6C. CARGO_FRINGE — INDUSTRIAL_YARD (all 3 variants, 100×76m each, z = -16..+60)
-  const cargoSpecs: Array<{ id: string; variant: string; minX: number; maxX: number }> = [
-    { id: 'sc_gen_yrd_side', variant: 'SIDE_WAREHOUSE', minX: -170, maxX: -70 },
-    { id: 'sc_gen_yrd_corridor', variant: 'CORRIDOR_YARD', minX: -50, maxX: 50 },
-    { id: 'sc_gen_yrd_corner', variant: 'CORNER_STAGE', minX: 70, maxX: 170 },
+  // 6C. INDUSTRIAL — WAREHOUSE_YARD (all 3 variants, 100×76m each, z = -16..+60)
+  const industrialSpecs: Array<{ id: string; variant: WarehouseYardVariant; minX: number; maxX: number }> = [
+    { id: 'sc_gen_wrh_single', variant: 'SINGLE_WAREHOUSE', minX: -170, maxX: -70 },
+    { id: 'sc_gen_wrh_dual', variant: 'DUAL_WAREHOUSE', minX: -50, maxX: 50 },
+    { id: 'sc_gen_wrh_corner', variant: 'CORNER_WAREHOUSE', minX: 70, maxX: 170 },
   ];
-  const cargoBlocks: CityBlock[] = cargoSpecs.map((s) => ({
+  const industrialBlocks: CityBlock[] = industrialSpecs.map((s) => ({
     id: s.id,
     archetype: 'STREET',
-    neighborhood: 'CARGO_FRINGE',
+    neighborhood: 'INDUSTRIAL',
     blockLayoutVariant: s.variant,
     polygon: makeRectPoly(s.minX, -16, s.maxX, 60),
     centroid: { x: (s.minX + s.maxX) * 0.5, z: 22 },
@@ -198,14 +202,14 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
   }));
 
   // ===========================================================================
-  // GALLERY 7: ALL 3 CORP THEMES + ALL MEGA & SUPER_MEGA COMPOUND VARIANTS
+  // GALLERY 7: ALL 3 CORP THEMES + ALL LARGE & GIANT COMPOUND VARIANTS
   // Strictly inside [-380, +380] so `populateCityBlocks` HALF_MAP (400m) populates every tower!
   // ===========================================================================
   const makeCompound = (
     id: string,
     corpTheme: CorpTheme,
-    compoundTier: 'MEGA' | 'SUPER_MEGA',
-    variant: string,
+    compoundTier: 'LARGE' | 'GIANT',
+    variant: CompoundLayoutVariant,
     minX: number,
     minZ: number,
     maxX: number,
@@ -235,25 +239,25 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
     };
   };
 
-  // 7A. MEGA Compounds (176×136m = 23,936 m² each, z = +76..+212): KUROGANE, VANGUARD, AEGIS
-  const megaBlocks: CityBlock[] = [
-    makeCompound('sc_gen_mega_kurogane', 'KUROGANE', 'MEGA', 'FORTRESS_CITADEL', -284, 76, -108, 212),
-    makeCompound('sc_gen_mega_vanguard', 'VANGUARD', 'MEGA', 'REACTOR_FOUNDRY', -88, 76, 88, 212),
-    makeCompound('sc_gen_mega_aegis', 'AEGIS', 'MEGA', 'DATA_VAULT_CAMPUS', 108, 76, 284, 212),
+  // 7A. LARGE Compounds (176×136m = 23,936 m² each, z = +76..+212): KUROGANE, VANGUARD, AEGIS
+  const largeBlocks: CityBlock[] = [
+    makeCompound('sc_gen_large_kurogane', 'KUROGANE', 'LARGE', 'MAIN_TOWER', -284, 76, -108, 212),
+    makeCompound('sc_gen_large_vanguard', 'VANGUARD', 'LARGE', 'FACTORY_YARD', -88, 76, 88, 212),
+    makeCompound('sc_gen_large_aegis', 'AEGIS', 'LARGE', 'OFFICE_GRID', 108, 76, 284, 212),
   ];
 
-  // 7B. SUPER_MEGA Compounds (240×150m = 36,000 m² each, z = +224..+374): ARCOLOGY & BLACKSITE
-  const superBlocks: CityBlock[] = [
-    makeCompound('sc_gen_super_arcology', 'KUROGANE', 'SUPER_MEGA', 'MEGACORP_ARCOLOGY', -256, 224, -16, 374),
-    makeCompound('sc_gen_super_blacksite', 'VANGUARD', 'SUPER_MEGA', 'BLACKSITE_GRID', 16, 224, 256, 374),
+  // 7B. GIANT Compounds (240×150m = 36,000 m² each, z = +224..+374): TWIN_TOWER_PLAZA & HQ_GRID
+  const giantBlocks: CityBlock[] = [
+    makeCompound('sc_gen_giant_plaza', 'KUROGANE', 'GIANT', 'TWIN_TOWER_PLAZA', -256, 224, -16, 374),
+    makeCompound('sc_gen_giant_grid', 'VANGUARD', 'GIANT', 'HQ_GRID', 16, 224, 256, 374),
   ];
 
   const allGeneratedBlocks: CityBlock[] = [
-    ...canyonBlocks,
-    ...sprawlBlocks,
-    ...cargoBlocks,
-    ...megaBlocks,
-    ...superBlocks,
+    ...downtownBlocks,
+    ...residentialBlocks,
+    ...industrialBlocks,
+    ...largeBlocks,
+    ...giantBlocks,
   ];
 
   const blocksBeforeGen = blocks.length;
@@ -281,14 +285,14 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
       area: 7840,
     },
     // Gallery 4 Road Hierarchy sidewalks ONLY (no buildings)
-    { id: 'sc_rd_blk_nw', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-295, -238, -257.5, -229.5), centroid: { x: -276.25, z: -233.75 }, area: 318 },
-    { id: 'sc_rd_blk_sw', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-295, -214.5, -257.5, -198), centroid: { x: -276.25, z: -206.25 }, area: 618 },
-    { id: 'sc_rd_blk_nm', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-246.5, -246, -205.5, -229.5), centroid: { x: -226, z: -237.75 }, area: 676 },
-    { id: 'sc_rd_blk_sm', archetype: 'STREET', neighborhood: 'CANYON_CORE', polygon: makeRectPoly(-246.5, -214.5, -205.5, -198), centroid: { x: -226, z: -206.25 }, area: 676 },
-    { id: 'sc_rd_blk_ne', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-198.5, -246, -169, -229.5), centroid: { x: -183.75, z: -237.75 }, area: 486 },
-    { id: 'sc_rd_blk_se', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-198.5, -214.5, -169, -198), centroid: { x: -183.75, z: -206.25 }, area: 486 },
-    { id: 'sc_rd_blk_an', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-166, -240, -124, -225), centroid: { x: -145, z: -232.5 }, area: 630 },
-    { id: 'sc_rd_blk_as', archetype: 'STREET', neighborhood: 'SPRAWL_MAZE', polygon: makeRectPoly(-166, -219, -124, -202), centroid: { x: -145, z: -210.5 }, area: 714 },
+    { id: 'sc_rd_blk_nw', archetype: 'STREET', neighborhood: 'DOWNTOWN', polygon: makeRectPoly(-295, -238, -257.5, -229.5), centroid: { x: -276.25, z: -233.75 }, area: 318 },
+    { id: 'sc_rd_blk_sw', archetype: 'STREET', neighborhood: 'DOWNTOWN', polygon: makeRectPoly(-295, -214.5, -257.5, -198), centroid: { x: -276.25, z: -206.25 }, area: 618 },
+    { id: 'sc_rd_blk_nm', archetype: 'STREET', neighborhood: 'DOWNTOWN', polygon: makeRectPoly(-246.5, -246, -205.5, -229.5), centroid: { x: -226, z: -237.75 }, area: 676 },
+    { id: 'sc_rd_blk_sm', archetype: 'STREET', neighborhood: 'DOWNTOWN', polygon: makeRectPoly(-246.5, -214.5, -205.5, -198), centroid: { x: -226, z: -206.25 }, area: 676 },
+    { id: 'sc_rd_blk_ne', archetype: 'STREET', neighborhood: 'RESIDENTIAL', polygon: makeRectPoly(-198.5, -246, -169, -229.5), centroid: { x: -183.75, z: -237.75 }, area: 486 },
+    { id: 'sc_rd_blk_se', archetype: 'STREET', neighborhood: 'RESIDENTIAL', polygon: makeRectPoly(-198.5, -214.5, -169, -198), centroid: { x: -183.75, z: -206.25 }, area: 486 },
+    { id: 'sc_rd_blk_an', archetype: 'STREET', neighborhood: 'RESIDENTIAL', polygon: makeRectPoly(-166, -240, -124, -225), centroid: { x: -145, z: -232.5 }, area: 630 },
+    { id: 'sc_rd_blk_as', archetype: 'STREET', neighborhood: 'RESIDENTIAL', polygon: makeRectPoly(-166, -219, -124, -202), centroid: { x: -145, z: -210.5 }, area: 714 },
   ];
 
   const map: MapDefinition = {
@@ -300,13 +304,13 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
       seed: 'showcase_all',
       corpTheme: 'KUROGANE',
       orientationDeg: 0,
-      skeletonStyle: 'CROSS_GRID',
+      skeletonStyle: 'CROSS_ROAD',
       bulkheadEdge: 'N',
       boundaries: {
-        N: 'BULKHEAD',
-        S: 'QUARANTINE_WALL',
-        E: 'COLLAPSE_BLOCKADE',
-        W: 'JACKKNIFED_CONVOY',
+        N: 'CITY_WALL',
+        S: 'SECURITY_WALL',
+        E: 'RUBBLE_WALL',
+        W: 'TRUCK_WRECK_WALL',
       },
       arteries: [
         {
@@ -351,19 +355,19 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
         { id: 'sc_rd_plaza', x: -102, z: -222, radius: 14, polygon: makeRectPoly(-118, -240, -86, -204) },
       ],
       cityUtilities: [
-        { id: 'sc_u_vent', kind: 'VENTILATION_SHAFT', x: 65, z: -318, radius: 28, pitRadius: 15.5, depthY: -22, bladeCount: 6 },
-        { id: 'sc_u_turb', kind: 'TURBINE_WELL', x: 145, z: -318, radius: 28, pitRadius: 15.5, depthY: -16, bladeCount: 10 },
-        { id: 'sc_u_incin', kind: 'INCINERATOR_PIT', x: 225, z: -318, radius: 28, pitRadius: 15.0, depthY: -14 },
-        { id: 'sc_u_sink', kind: 'SINKHOLE_CHASM', x: 305, z: -318, radius: 28, pitRadius: 15.5, depthY: -14 },
-        { id: 'sc_u_man', kind: 'PIPE_MANIFOLD_HUB', x: 65, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
-        { id: 'sc_u_sub', kind: 'SUBSTATION_YARD', x: 145, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
-        { id: 'sc_u_gan', kind: 'CARGO_GANTRY_YARD', x: 225, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
-        { id: 'sc_u_basin', kind: 'COOLING_BASIN', x: 305, z: -238, radius: 28, pitRadius: 0, depthY: -1.5 },
+        { id: 'sc_u_vent', kind: 'FAN_PIT', x: 65, z: -318, radius: 28, pitRadius: 15.5, depthY: -22, bladeCount: 6 },
+        { id: 'sc_u_turb', kind: 'TURBINE_PIT', x: 145, z: -318, radius: 28, pitRadius: 15.5, depthY: -16, bladeCount: 10 },
+        { id: 'sc_u_incin', kind: 'FURNACE_PIT', x: 225, z: -318, radius: 28, pitRadius: 15.0, depthY: -14 },
+        { id: 'sc_u_sink', kind: 'SINKHOLE_PIT', x: 305, z: -318, radius: 28, pitRadius: 15.5, depthY: -14 },
+        { id: 'sc_u_man', kind: 'PIPE_STATION', x: 65, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
+        { id: 'sc_u_sub', kind: 'POWER_YARD', x: 145, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
+        { id: 'sc_u_gan', kind: 'CRANE_YARD', x: 225, z: -238, radius: 28, pitRadius: 0, depthY: 0 },
+        { id: 'sc_u_basin', kind: 'WATER_BASIN', x: 305, z: -238, radius: 28, pitRadius: 0, depthY: -1.5 },
       ],
       overheadPipes: [
-        { id: 'sc_pipe_steam', kind: 'STEAM_CONDUIT', elevationY: 6.5, width: 3.4, points: [{ x: 65, z: -318 }, { x: 145, z: -318 }] },
-        { id: 'sc_pipe_coolant', kind: 'COOLANT_MAIN', elevationY: 7.8, width: 3.8, points: [{ x: 65, z: -238 }, { x: 145, z: -238 }] },
-        { id: 'sc_pipe_power', kind: 'POWER_TRUSS', elevationY: 9.0, width: 4.2, points: [{ x: 145, z: -238 }, { x: 225, z: -238 }] },
+        { id: 'sc_pipe_steam', kind: 'STEAM_PIPE', elevationY: 6.5, width: 3.4, points: [{ x: 65, z: -318 }, { x: 145, z: -318 }] },
+        { id: 'sc_pipe_coolant', kind: 'COOLANT_PIPE', elevationY: 7.8, width: 3.8, points: [{ x: 65, z: -238 }, { x: 145, z: -238 }] },
+        { id: 'sc_pipe_power', kind: 'POWER_BRIDGE', elevationY: 9.0, width: 4.2, points: [{ x: 145, z: -238 }, { x: 225, z: -238 }] },
       ],
       skybridges,
       objectiveAnchors: [
@@ -464,62 +468,62 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
 
     // Gallery 5: All 8 City Utilities
     { text: 'GALLERY 5 // ALL 8 CITY UTILITIES (REAL R=28m, PIT=15.5m) & 3 PIPES', x: 185, y: 14.0, z: -355, isSection: true },
-    { text: 'VENTILATION_SHAFT (R=28m, Pit=15.5m)', x: 65, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
-    { text: 'STEAM_CONDUIT (y=6.5m)', x: 105, y: 8.2, z: -318, assetId: 'utility_set_pieces' },
-    { text: 'TURBINE_WELL (R=28m, 10 blades)', x: 145, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
-    { text: 'INCINERATOR_PIT (R=28m, -14m)', x: 225, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
-    { text: 'SINKHOLE_CHASM (R=28m, -14m)', x: 305, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
-    { text: 'PIPE_MANIFOLD_HUB (R=28m)', x: 65, y: 8.8, z: -238, assetId: 'utility_set_pieces' },
-    { text: 'COOLANT_MAIN (y=7.8m)', x: 105, y: 9.5, z: -238, assetId: 'utility_set_pieces' },
-    { text: 'SUBSTATION_YARD (R=28m)', x: 145, y: 3.4, z: -238, assetId: 'utility_set_pieces' },
-    { text: 'POWER_TRUSS (y=9.0m)', x: 185, y: 10.6, z: -238, assetId: 'utility_set_pieces' },
-    { text: 'CARGO_GANTRY_YARD (R=28m)', x: 225, y: 3.6, z: -238, assetId: 'utility_set_pieces' },
-    { text: 'COOLING_BASIN (R=28m)', x: 305, y: 3.2, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'FAN_PIT (R=28m, Pit=15.5m)', x: 65, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'STEAM_PIPE (y=6.5m)', x: 105, y: 8.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'TURBINE_PIT (R=28m, 10 blades)', x: 145, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'FURNACE_PIT (R=28m, -14m)', x: 225, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'SINKHOLE_PIT (R=28m, -14m)', x: 305, y: 3.2, z: -318, assetId: 'utility_set_pieces' },
+    { text: 'PIPE_STATION (R=28m)', x: 65, y: 8.8, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'COOLANT_PIPE (y=7.8m)', x: 105, y: 9.5, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'POWER_YARD (R=28m)', x: 145, y: 3.4, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'POWER_BRIDGE (y=9.0m)', x: 185, y: 10.6, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'CRANE_YARD (R=28m)', x: 225, y: 3.6, z: -238, assetId: 'utility_set_pieces' },
+    { text: 'WATER_BASIN (R=28m)', x: 305, y: 3.2, z: -238, assetId: 'utility_set_pieces' },
 
-    // Gallery 6A: CANYON_CORE — all 4 MONOLITH_SLAB variants
-    { text: 'GALLERY 6A // CANYON_CORE — ALL 4 MONOLITH_SLAB VARIANTS (100×72m)', x: 0, y: 24.0, z: -184, isSection: true },
-    ...canyonBlocks.map((cb) => ({
-      text: `MONOLITH: ${cb.blockLayoutVariant ?? 'STEPPED_PODIUM'} (100×72m)`,
+    // Gallery 6A: DOWNTOWN — all 4 TOWER_BLOCK variants
+    { text: 'GALLERY 6A // DOWNTOWN — ALL 4 TOWER_BLOCK VARIANTS (100×72m)', x: 0, y: 24.0, z: -184, isSection: true },
+    ...downtownBlocks.map((cb) => ({
+      text: `TOWER_BLOCK: ${cb.blockLayoutVariant ?? 'STEPPED_TOWER'} (100×72m)`,
       x: cb.centroid.x,
       y: 26.0,
       z: cb.centroid.z,
       assetId: 'demo_building',
     })),
 
-    // Gallery 6B: SPRAWL_MAZE — all 3 SERVICE_TRENCH variants
-    { text: 'GALLERY 6B // SPRAWL_MAZE — ALL 3 SERVICE_TRENCH VARIANTS (84×62m)', x: 0, y: 20.0, z: -98, isSection: true },
-    ...sprawlBlocks.map((cb) => ({
-      text: `TRENCH: ${cb.blockLayoutVariant ?? 'LINEAR_TRENCH'} (84×62m)`,
+    // Gallery 6B: RESIDENTIAL — all 3 ALLEY_BLOCK variants
+    { text: 'GALLERY 6B // RESIDENTIAL — ALL 3 ALLEY_BLOCK VARIANTS (84×62m)', x: 0, y: 20.0, z: -98, isSection: true },
+    ...residentialBlocks.map((cb) => ({
+      text: `ALLEY_BLOCK: ${cb.blockLayoutVariant ?? 'STRAIGHT_ALLEY'} (84×62m)`,
       x: cb.centroid.x,
       y: 18.0,
       z: cb.centroid.z,
       assetId: 'demo_building',
     })),
 
-    // Gallery 6C: CARGO_FRINGE — all 3 INDUSTRIAL_YARD variants
-    { text: 'GALLERY 6C // CARGO_FRINGE — ALL 3 INDUSTRIAL_YARD VARIANTS (100×76m)', x: 0, y: 20.0, z: -22, isSection: true },
-    ...cargoBlocks.map((cb) => ({
-      text: `YARD: ${cb.blockLayoutVariant ?? 'SIDE_WAREHOUSE'} (100×76m)`,
+    // Gallery 6C: INDUSTRIAL — all 3 WAREHOUSE_YARD variants
+    { text: 'GALLERY 6C // INDUSTRIAL — ALL 3 WAREHOUSE_YARD VARIANTS (100×76m)', x: 0, y: 20.0, z: -22, isSection: true },
+    ...industrialBlocks.map((cb) => ({
+      text: `WAREHOUSE_YARD: ${cb.blockLayoutVariant ?? 'SINGLE_WAREHOUSE'} (100×76m)`,
       x: cb.centroid.x,
       y: 18.0,
       z: cb.centroid.z,
       assetId: 'demo_building',
     })),
 
-    // Gallery 7A: MEGA Compounds (all 3 Corp Themes + all 3 MEGA variants)
-    { text: 'GALLERY 7A // MEGA COMPOUNDS — KUROGANE / VANGUARD / AEGIS (176×136m)', x: 0, y: 26.0, z: 68, isSection: true },
-    ...megaBlocks.map((cb) => ({
-      text: `${cb.corpTheme} MEGA • ${cb.blockLayoutVariant ?? ''} (23,936m²)`,
+    // Gallery 7A: LARGE Compounds (all 3 Corp Themes + all 3 LARGE variants)
+    { text: 'GALLERY 7A // LARGE COMPOUNDS — KUROGANE / VANGUARD / AEGIS (176×136m)', x: 0, y: 26.0, z: 68, isSection: true },
+    ...largeBlocks.map((cb) => ({
+      text: `${cb.corpTheme} LARGE • ${cb.blockLayoutVariant ?? ''} (23,936m²)`,
       x: cb.centroid.x,
       y: 28.0,
       z: cb.centroid.z,
       assetId: 'demo_hq',
     })),
 
-    // Gallery 7B: SUPER_MEGA Compounds
-    { text: 'GALLERY 7B // SUPER_MEGA COMPOUNDS — ARCOLOGY & BLACKSITE (240×150m)', x: 0, y: 28.0, z: 218, isSection: true },
-    ...superBlocks.map((cb) => ({
-      text: `${cb.corpTheme} SUPER_MEGA • ${cb.blockLayoutVariant ?? ''} (36,000m²)`,
+    // Gallery 7B: GIANT Compounds
+    { text: 'GALLERY 7B // GIANT COMPOUNDS — TWIN_TOWER_PLAZA & HQ_GRID (240×150m)', x: 0, y: 28.0, z: 218, isSection: true },
+    ...giantBlocks.map((cb) => ({
+      text: `${cb.corpTheme} GIANT • ${cb.blockLayoutVariant ?? ''} (36,000m²)`,
       x: cb.centroid.x,
       y: 32.0,
       z: cb.centroid.z,

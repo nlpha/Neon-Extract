@@ -15,7 +15,7 @@ export const NAV_CELL_SIZE = 2.0;
 
 export type Rng = () => number;
 
-export interface SuperDraft {
+export interface LargeLot {
   idx: number;
   sectorId: number;
   quadrant: number; // 0=NW, 1=NE, 2=SW, 3=SE relative to highway & secondary split

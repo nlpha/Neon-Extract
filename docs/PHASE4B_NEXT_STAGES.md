@@ -8,17 +8,17 @@
 ---
 
 ## Completed in Previous Session (`aeea23d` on `phase-4-environment`)
-- **4-Tier Road Hierarchy & Neighborhoods:**
-  - Orthogonal city grid (`CANYON_CORE`, `SPRAWL_MAZE`, `CARGO_FRINGE`), continuous Highway-frontage blocks, strict road hierarchy (`Highway ↔ Boulevard / Collector` only; `Local Street / Pedestrian Alley ↔ Boulevard / Collector` only), unified car-road asphalt, visual-only raised sidewalk curbs, and `rail_corridor_wall` (`4.5m` `FULL_WALL`) + `rail_wall_rubble` with 3–5 irregular wide shattered breaches per rail side, dead-end turnarounds, and big-road grade crossings.
+- **4-Tier Road Hierarchy & Districts:**
+  - Orthogonal city grid (`DOWNTOWN`, `RESIDENTIAL`, `INDUSTRIAL`), continuous Highway-frontage blocks, strict road hierarchy (`Highway ↔ Boulevard / Collector` only; `Local Street / Pedestrian Alley ↔ Boulevard / Collector` only), unified car-road asphalt, visual-only raised sidewalk curbs, and `rail_corridor_wall` (`4.5m` `FULL_WALL`) + `rail_wall_rubble` with 3–5 irregular wide shattered breaches per rail side, dead-end turnarounds, and big-road grade crossings.
 - **Structured Road Furniture:**
   - Boulevard-to-Highway pileups, boulevard sector checkpoints, transit stops, median strips, and collector curb pockets (`packages/shared/src/worldgen/roadFurniture.ts`).
 - **DevTools & Showcase:**
-  - Upgraded HiDPI Dev Inspector minimap (`2x` toggle, neighborhood colors, full road network), **View Bookmark (`COPY` / `LOAD` / `LAST` + URL `?dev=1&seed=...&x=...&z=...&h=...&yaw=...` auto-load)**, and Row 5 **Path Hierarchy Diorama** + `rail_corridor_wall` in `apps/client/src/engine/ShowcaseMap.ts`.
-- **Priority 2 — Brutalist Mega-Industrial Block & Compound Layouts (Completed):**
-  - `STREET` layouts in `packages/shared/src/worldgen/blockPopulation.ts`: **`MONOLITH_SLAB`** (5 variants: `STEPPED_PODIUM`, `BLOCK_CLUSTER`, `TWIN_SLABS`, `ZIGGURAT`, `TWIN_TOWER_PLINTH`), **`SERVICE_TRENCH`** (3 variants: `LINEAR_TRENCH`, `CROSS_TRENCH`, `Z_BAFFLE`), and **`INDUSTRIAL_YARD`** (3 variants: `SIDE_WAREHOUSE`, `CORRIDOR_YARD`, `CORNER_STAGE`), with graceful greedy fallback.
-  - `COMPOUND` layouts by tier: **`STANDARD`** (`CITADEL_COURTYARD`, `TWIN_WING_HQ`, `LOGISTICS_DEPOT`), **`MEGA`** (`FORTRESS_CITADEL`, `DATA_VAULT_CAMPUS`, `REACTOR_FOUNDRY`), and **`SUPER_MEGA`** (`MEGACORP_ARCOLOGY`, `BLACKSITE_GRID`).
-  - Expanded DevTools panel (`apps/client/src/dev/devTools.css`, `DevTools.ts`) with `MON` / `TRN` / `YRD` & compound tier/variant minimap badges, live `BLOCK` HUD readout, and `MONOLITH` / `TRENCH` / `YARD` jump buttons.
-  - Extended Asset Showcase (`apps/client/src/engine/ShowcaseMap.ts`) with Rows 6–10 covering all brutalist block variants plus `STANDARD`, `MEGA`, and `SUPER_MEGA` compounds.
+  - Upgraded HiDPI Dev Inspector minimap (`2x` toggle, district colors, full road network), **View Bookmark (`COPY` / `LOAD` / `LAST` + URL `?dev=1&seed=...&x=...&z=...&h=...&yaw=...` auto-load)**, and Row 5 **Path Hierarchy Diorama** + `rail_corridor_wall` in `apps/client/src/engine/ShowcaseMap.ts`.
+- **Priority 2 — Plain-English Street Block & Compound Layouts (Completed):**
+  - `STREET` layouts in `packages/shared/src/worldgen/blockPopulation.ts`: **`TOWER_BLOCK`** (5 variants: `STEPPED_TOWER`, `TOWER_GRID`, `PARALLEL_TOWERS`, `CENTER_TOWER`, `TWIN_TOWERS`), **`ALLEY_BLOCK`** (3 variants: `STRAIGHT_ALLEY`, `CROSS_ALLEY`, `Z_ALLEY`), and **`WAREHOUSE_YARD`** (3 variants: `SINGLE_WAREHOUSE`, `DUAL_WAREHOUSE`, `CORNER_WAREHOUSE`), with `AUTO_FILL` fallback.
+  - `COMPOUND` layouts by tier: **`STANDARD`** (`CENTER_HQ`, `TWIN_WINGS`, `CARGO_DEPOT`), **`LARGE`** (`MAIN_TOWER`, `OFFICE_GRID`, `FACTORY_YARD`), and **`GIANT`** (`TWIN_TOWER_PLAZA`, `HQ_GRID`).
+  - Expanded DevTools panel (`apps/client/src/dev/devTools.css`, `DevTools.ts`) with `TWR` / `ALY` / `WRH` & compound tier/variant minimap badges, live `BLOCK` HUD readout, and `TOWER` / `ALLEY` / `WAREHOUSE` jump buttons.
+  - Extended Asset Showcase (`apps/client/src/engine/ShowcaseMap.ts`) with Rows 6–10 covering all street block variants plus `STANDARD`, `LARGE`, and `GIANT` compounds.
 
 ---
 
@@ -40,8 +40,8 @@
 2. **Overhead Generators:**
    - **Heavy Security Checkpoint Gantries (`y = 6.5m`):** Brutalist concrete/steel portal frames spanning Boulevard checkpoints & Highway approaches (*RUINER* / *The Ascent*).
    - **Massive Signal / Structural Arches (`y = 7.5–9.0m`):** Spanning Highways & Boulevards near intersections (*BLAME!* / *The Ascent*).
-   - **Claustrophobic Alley Truss & Pipe Bundles (`y = 4.8–6.2m`):** Dense overhead utility trusses and conduit bundles crisscrossing above `SPRAWL_MAZE` alleys and `CANYON_CORE` canyons so the sky feels blocked out (*Golem City*).
-   - **Boulevard-Spanning & Stacked Skybridges (`skybridges.ts`):** Support `24–36m` skybridges crossing Boulevards (with optional center median support pier) and multi-level stacked skybridge pairs in `CANYON_CORE` (*BLAME!* / *Golem City*).
+   - **Claustrophobic Alley Truss & Pipe Bundles (`y = 4.8–6.2m`):** Dense overhead utility trusses and conduit bundles crisscrossing above `RESIDENTIAL` alleys and `DOWNTOWN` streets so the sky feels blocked out (*Golem City*).
+   - **Boulevard-Spanning & Stacked Skybridges (`skybridges.ts`):** Support `24–36m` skybridges crossing Boulevards (with optional center median support pier) and multi-level stacked skybridge pairs in `DOWNTOWN` (*BLAME!* / *Golem City*).
 3. **3D Rendering & Camera Cutaway:**
    - Render all overhead gantries/trusses/skybridges with `castShadow = true` for harsh brutalist street shadows.
    - Register wide/tall overhead decks (`y >= 7.0m`, including skybridges and boulevard gantries) with `OcclusionCutawaySystem.ts` so they smoothly fade when the player walks underneath (gameplay camera sits at `height = 20.5m, horizontalDist = 14.0m`).

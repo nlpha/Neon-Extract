@@ -1,10 +1,10 @@
-import type { CityBlock, MapColliderBlock } from '../../mapSchema.js';
+import type { CityBlock, MapColliderBlock, TowerBlockVariant } from '../../mapSchema.js';
 import type { Vec2 } from '../../mapSchema.js';
 import { pick, randRange, round2, type Rng } from '../primitives.js';
 import {
+  ALLEY_UTILITY_TEMPLATES,
   BlockPlacer,
   CONNECTOR_COVER_TEMPLATES,
-  SERVICE_TRENCH_UTILITY_TEMPLATES,
   placeBuildingConnectorCover,
   type InscribedRect,
   type PlacedEntry,
@@ -12,7 +12,7 @@ import {
 
 const SEAM = 0.12;
 
-export function tryPopulateMonolithSlab(
+export function tryPopulateTowerBlock(
   cb: CityBlock,
   innerPoly: readonly Vec2[],
   rect: InscribedRect,
@@ -43,7 +43,7 @@ export function tryPopulateMonolithSlab(
   const localBuildings: MapColliderBlock[] = [];
   let bldgSeq = 1;
   let coverSeq = 1;
-  let primaryVariant: string | undefined;
+  let primaryVariant: TowerBlockVariant | undefined;
 
   const placeBldg = (
     lu: number,
@@ -76,13 +76,13 @@ export function tryPopulateMonolithSlab(
     const bayCenterU = -spanU * 0.5 + bayU * 0.5 + b * (bayU + bayGap);
     const rawRoll = rng();
     const roll =
-      requestedVariant === 'ZIGGURAT'
+      requestedVariant === 'CENTER_TOWER'
         ? 0.1
-        : requestedVariant === 'TWIN_TOWER_PLINTH'
+        : requestedVariant === 'TWIN_TOWERS'
           ? 0.3
-          : requestedVariant === 'TWIN_SLABS' || requestedVariant === 'BLOCK_CLUSTER'
+          : requestedVariant === 'PARALLEL_TOWERS' || requestedVariant === 'TOWER_GRID'
             ? 0.9
-            : requestedVariant === 'STEPPED_PODIUM'
+            : requestedVariant === 'STEPPED_TOWER'
               ? 0.55
               : rawRoll;
 
@@ -96,7 +96,7 @@ export function tryPopulateMonolithSlab(
         const core = placeBldg(bayCenterU, 0, coreU, effV, randRange(rng, 96.0, 144.0));
         if (core) {
           seamIds.add(core.id);
-          if (!primaryVariant) primaryVariant = 'ZIGGURAT';
+          if (!primaryVariant) primaryVariant = 'CENTER_TOWER';
 
           const flipStep = rng() < 0.5 ? 1 : -1;
           const leftH = flipStep > 0 ? randRange(rng, 28.0, 44.0) : randRange(rng, 56.0, 88.0);
@@ -141,7 +141,7 @@ export function tryPopulateMonolithSlab(
         }
 
         if (placedAny) {
-          if (!primaryVariant) primaryVariant = 'TWIN_TOWER_PLINTH';
+          if (!primaryVariant) primaryVariant = 'TWIN_TOWERS';
           continue;
         }
       }
@@ -159,7 +159,7 @@ export function tryPopulateMonolithSlab(
 
         if (slabA && slabB && slitW >= 4.2) {
           const slitCenterV = -spanV * 0.5 + slabAV + slitW * 0.5;
-          const tmpl = pick(SERVICE_TRENCH_UTILITY_TEMPLATES, rng);
+          const tmpl = pick(ALLEY_UTILITY_TEMPLATES, rng);
           const sideSign = rng() < 0.5 ? -1 : 1;
           const coverV = slitCenterV + sideSign * (slitW * 0.5 - tmpl.depth * 0.5 - 0.35);
           const cov = placer.place(
@@ -174,7 +174,7 @@ export function tryPopulateMonolithSlab(
           );
           if (cov) coverSeq++;
         }
-        if ((slabA || slabB) && !primaryVariant) primaryVariant = 'TWIN_SLABS';
+        if ((slabA || slabB) && !primaryVariant) primaryVariant = 'PARALLEL_TOWERS';
         continue;
       }
     }
@@ -201,7 +201,7 @@ export function tryPopulateMonolithSlab(
             }
           }
           if (placedInCluster > 0) {
-            if (!primaryVariant) primaryVariant = 'BLOCK_CLUSTER';
+            if (!primaryVariant) primaryVariant = 'TOWER_GRID';
             continue;
           }
         }
@@ -225,7 +225,7 @@ export function tryPopulateMonolithSlab(
     const tower = placeBldg(towerCenterU, towerCenterV, towerU, towerV, randRange(rng, 88.0, 144.0));
     if (!tower) continue;
     seamIds.add(tower.id);
-    if (!primaryVariant) primaryVariant = 'STEPPED_PODIUM';
+    if (!primaryVariant) primaryVariant = 'STEPPED_TOWER';
 
     const podiumH = randRange(rng, 26.0, 42.0);
     const podiumA = placeBldg(bayCenterU, -flipV * (effV * 0.5 - podiumAV * 0.5), effU, podiumAV, podiumH, seamIds);
@@ -237,7 +237,7 @@ export function tryPopulateMonolithSlab(
   }
 
   if (localBuildings.length === 0) return false;
-  cb.blockLayoutVariant = primaryVariant ?? 'STEPPED_PODIUM';
+  cb.blockLayoutVariant = primaryVariant ?? 'STEPPED_TOWER';
 
   placeBuildingConnectorCover(
     cb.id,

@@ -5,14 +5,14 @@ import type {
   MapArtery,
   MapColliderBlock,
 } from '../mapSchema.js';
-import { clamp, round2, type Rng, type SuperDraft } from './primitives.js';
+import { clamp, round2, type LargeLot, type Rng } from './primitives.js';
 
 /**
  * Stage 5: Selects and populates 2-4 monumental CITY_UTILITIES sites and their collider geometry.
  */
 export function placeCityUtilities(
-  superDrafts: SuperDraft[],
-  selectedCompounds: SuperDraft[],
+  largeLots: LargeLot[],
+  selectedCompounds: LargeLot[],
   corpTheme: CorpTheme,
   rail: MapArtery | null,
   rng: Rng,
@@ -23,17 +23,17 @@ export function placeCityUtilities(
 
   const utilityPalette: CityUtilityKind[] =
     corpTheme === 'AEGIS'
-      ? ['TURBINE_WELL', 'SUBSTATION_YARD', 'VENTILATION_SHAFT', 'COOLING_BASIN']
+      ? ['TURBINE_PIT', 'POWER_YARD', 'FAN_PIT', 'WATER_BASIN']
       : corpTheme === 'VANGUARD'
         ? [
-            'INCINERATOR_PIT',
-            rail ? 'CARGO_GANTRY_YARD' : 'VENTILATION_SHAFT',
-            'VENTILATION_SHAFT',
-            'SINKHOLE_CHASM',
+            'FURNACE_PIT',
+            rail ? 'CRANE_YARD' : 'FAN_PIT',
+            'FAN_PIT',
+            'SINKHOLE_PIT',
           ]
-        : ['VENTILATION_SHAFT', 'PIPE_MANIFOLD_HUB', 'COOLING_BASIN', 'SINKHOLE_CHASM'];
+        : ['FAN_PIT', 'PIPE_STATION', 'WATER_BASIN', 'SINKHOLE_PIT'];
 
-  const utilPool = superDrafts
+  const utilPool = largeLots
     .filter((d) => d.role === 'STREET_PARENT' && d.inradius >= 20)
     .sort((a, b) => {
       if (corpTheme === 'AEGIS' && primaryComp) {
@@ -58,25 +58,25 @@ export function placeCityUtilities(
     const kind = utilityPalette[cityUtilities.length % utilityPalette.length];
     const outerRadius = round2(clamp(cand.inradius - 3.0, 20, 38));
     const isPit =
-      kind === 'VENTILATION_SHAFT' ||
-      kind === 'TURBINE_WELL' ||
-      kind === 'INCINERATOR_PIT' ||
-      kind === 'SINKHOLE_CHASM';
+      kind === 'FAN_PIT' ||
+      kind === 'TURBINE_PIT' ||
+      kind === 'FURNACE_PIT' ||
+      kind === 'SINKHOLE_PIT';
     const pitRadius = isPit ? round2(clamp(outerRadius * 0.56, 11, 21)) : 0;
     const depthY =
-      kind === 'VENTILATION_SHAFT'
+      kind === 'FAN_PIT'
         ? -22
-        : kind === 'TURBINE_WELL'
+        : kind === 'TURBINE_PIT'
           ? -16
-          : kind === 'INCINERATOR_PIT'
+          : kind === 'FURNACE_PIT'
             ? -14
-            : kind === 'SINKHOLE_CHASM'
+            : kind === 'SINKHOLE_PIT'
               ? -14
-              : kind === 'COOLING_BASIN'
+              : kind === 'WATER_BASIN'
                 ? -1.5
                 : 0;
     const bladeCount =
-      kind === 'VENTILATION_SHAFT' ? 6 : kind === 'TURBINE_WELL' ? 10 : undefined;
+      kind === 'FAN_PIT' ? 6 : kind === 'TURBINE_PIT' ? 10 : undefined;
 
     const utilId = `util_${cityUtilities.length + 1}_${kind.toLowerCase()}`;
     cityUtilities.push({
@@ -117,7 +117,7 @@ export function placeCityUtilities(
           coverType: 'LOW_OBSTACLE',
         }
       );
-    } else if (kind === 'PIPE_MANIFOLD_HUB') {
+    } else if (kind === 'PIPE_STATION') {
       const off = round2(Math.min(11, outerRadius * 0.42));
       const piers: Array<[number, number]> = [
         [-off, -off],
@@ -138,7 +138,7 @@ export function placeCityUtilities(
           coverType: 'FULL_WALL',
         });
       });
-    } else if (kind === 'SUBSTATION_YARD') {
+    } else if (kind === 'POWER_YARD') {
       for (let row = -1; row <= 1; row++) {
         blocks.push({
           id: `${utilId}_xfmr_${row + 2}`,
@@ -152,7 +152,7 @@ export function placeCityUtilities(
           coverType: 'MID_COVER',
         });
       }
-    } else if (kind === 'CARGO_GANTRY_YARD') {
+    } else if (kind === 'CRANE_YARD') {
       for (const sx of [-10, 10]) {
         blocks.push({
           id: `${utilId}_cargo_${sx < 0 ? 'w' : 'e'}`,

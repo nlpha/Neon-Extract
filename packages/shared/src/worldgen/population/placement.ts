@@ -51,7 +51,7 @@ export const COMPOUND_COVER_TEMPLATES: readonly CoverTemplate[] = [
   { meshId: 'demo_vehicle_mid', coverType: 'MID_COVER', width: 4.8, depth: 2.2, visualHeight: 2.1 },
 ];
 
-export const SERVICE_TRENCH_UTILITY_TEMPLATES: readonly CoverTemplate[] = [
+export const ALLEY_UTILITY_TEMPLATES: readonly CoverTemplate[] = [
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 2.8, depth: 1.25, visualHeight: 2.25 },
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 3.2, depth: 1.3, visualHeight: 2.45 },
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.4, depth: 1.05, visualHeight: 1.15 },

@@ -1,8 +1,8 @@
 import type { CityBlock, MapColliderBlock, Vec2 } from '../../mapSchema.js';
 import { pick, randRange, round2, type Rng } from '../primitives.js';
 import {
+  ALLEY_UTILITY_TEMPLATES,
   BlockPlacer,
-  SERVICE_TRENCH_UTILITY_TEMPLATES,
   type InscribedRect,
   type LocalFrame,
   type PlacedEntry,
@@ -10,29 +10,29 @@ import {
 
 const SEAM = 0.12;
 
-/** Places a single row of wall-hugging utility cover along a service trench axis. */
-function placeTrenchUtilityCover(
+/** Places a single row of wall-hugging utility cover along an interior alley axis. */
+function placeAlleyUtilityCover(
   placer: BlockPlacer,
   subFrame: LocalFrame,
   opts: {
     axis: 'U' | 'V';
     positions: readonly number[];
-    trenchCenter: number;
-    trenchWidth: number;
+    alleyCenter: number;
+    alleyWidth: number;
     sideSignStart?: number;
     rng: Rng;
     nextCovId: () => string;
   }
 ): void {
-  const { axis, positions, trenchCenter, trenchWidth, rng, nextCovId } = opts;
+  const { axis, positions, alleyCenter, alleyWidth, rng, nextCovId } = opts;
   const startSign = opts.sideSignStart ?? 1;
   for (let i = 0; i < positions.length; i++) {
-    const tmpl = pick(SERVICE_TRENCH_UTILITY_TEMPLATES, rng);
-    if (trenchWidth - tmpl.depth - 0.3 < 2.2) continue;
+    const tmpl = pick(ALLEY_UTILITY_TEMPLATES, rng);
+    if (alleyWidth - tmpl.depth - 0.3 < 2.2) continue;
     const wallSide = (i % 2 === 0 ? 1 : -1) * startSign;
-    const hugOffset = wallSide * (trenchWidth * 0.5 - tmpl.depth * 0.5 - 0.3);
-    const lu = axis === 'U' ? positions[i] : trenchCenter + hugOffset;
-    const lv = axis === 'U' ? trenchCenter + hugOffset : positions[i];
+    const hugOffset = wallSide * (alleyWidth * 0.5 - tmpl.depth * 0.5 - 0.3);
+    const lu = axis === 'U' ? positions[i] : alleyCenter + hugOffset;
+    const lv = axis === 'U' ? alleyCenter + hugOffset : positions[i];
     const rotOffset = axis === 'U' ? 0 : Math.PI * 0.5;
     placer.place(
       subFrame,
@@ -52,7 +52,7 @@ function placeTrenchUtilityCover(
   }
 }
 
-export function tryPopulateServiceTrench(
+export function tryPopulateAlleyBlock(
   cb: CityBlock,
   innerPoly: readonly Vec2[],
   rect: InscribedRect,
@@ -109,11 +109,11 @@ export function tryPopulateServiceTrench(
 
   const rawVariantRoll = rng();
   const variantRoll =
-    cb.blockLayoutVariant === 'CROSS_TRENCH'
+    cb.blockLayoutVariant === 'CROSS_ALLEY'
       ? 0.15
-      : cb.blockLayoutVariant === 'Z_BAFFLE'
+      : cb.blockLayoutVariant === 'Z_ALLEY'
         ? 0.5
-        : cb.blockLayoutVariant === 'LINEAR_TRENCH'
+        : cb.blockLayoutVariant === 'STRAIGHT_ALLEY'
           ? 0.85
           : rawVariantRoll;
 
@@ -140,25 +140,25 @@ export function tryPopulateServiceTrench(
       }
 
       if (localBuildings.length >= 2) {
-        placeTrenchUtilityCover(placer, subFrame, {
+        placeAlleyUtilityCover(placer, subFrame, {
           axis: 'U',
           positions: [-spanU * 0.28, spanU * 0.28],
-          trenchCenter: 0,
-          trenchWidth: trenchW,
+          alleyCenter: 0,
+          alleyWidth: trenchW,
           sideSignStart: -1,
           rng,
           nextCovId,
         });
-        placeTrenchUtilityCover(placer, subFrame, {
+        placeAlleyUtilityCover(placer, subFrame, {
           axis: 'V',
           positions: [-spanV * 0.28, spanV * 0.28],
-          trenchCenter: 0,
-          trenchWidth: trenchW,
+          alleyCenter: 0,
+          alleyWidth: trenchW,
           sideSignStart: 1,
           rng,
           nextCovId,
         });
-        cb.blockLayoutVariant = 'CROSS_TRENCH';
+        cb.blockLayoutVariant = 'CROSS_ALLEY';
         return true;
       }
     }
@@ -206,7 +206,7 @@ export function tryPopulateServiceTrench(
           [midU * 0.5 + trenchW * 0.5, flip * spanV * 0.26],
         ];
         for (let i = 0; i < entrySpecs.length; i++) {
-          const tmpl = pick(SERVICE_TRENCH_UTILITY_TEMPLATES, rng);
+          const tmpl = pick(ALLEY_UTILITY_TEMPLATES, rng);
           if (trenchW - tmpl.depth - 0.3 < 2.2) continue;
           const hugU = (i === 0 ? -1 : 1) * (trenchW * 0.5 - tmpl.depth * 0.5 - 0.3);
           placer.place(
@@ -220,7 +220,7 @@ export function tryPopulateServiceTrench(
             { wallClearance: 0.2, coverClearance: 2.0, coverToWallClearance: 0.2 }
           );
         }
-        cb.blockLayoutVariant = 'Z_BAFFLE';
+        cb.blockLayoutVariant = 'Z_ALLEY';
         return true;
       }
     }
@@ -279,7 +279,7 @@ export function tryPopulateServiceTrench(
     const startU = -((count - 1) * stepU) * 0.5;
     for (let i = 0; i < count; i++) {
       if (rng() < 0.2) continue;
-      const tmpl = pick(SERVICE_TRENCH_UTILITY_TEMPLATES, rng);
+      const tmpl = pick(ALLEY_UTILITY_TEMPLATES, rng);
       const sideSign = i % 2 === 0 ? -1 : 1;
       const wallHugOffset = trenchW * 0.5 - tmpl.depth * 0.5 - 0.3;
       if (trenchW - tmpl.depth - 0.3 < 2.2) continue;
@@ -298,6 +298,6 @@ export function tryPopulateServiceTrench(
     }
   }
 
-  cb.blockLayoutVariant = 'LINEAR_TRENCH';
+  cb.blockLayoutVariant = 'STRAIGHT_ALLEY';
   return true;
 }

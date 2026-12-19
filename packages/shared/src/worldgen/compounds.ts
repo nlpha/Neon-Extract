@@ -24,8 +24,8 @@ import {
   randRange,
   round2,
   segmentRotationY,
+  type LargeLot,
   type Rng,
-  type SuperDraft,
 } from './primitives.js';
 
 function polygonHasSelfIntersection(poly: readonly Vec2[]): boolean {
@@ -56,11 +56,11 @@ function polygonHasSelfIntersection(poly: readonly Vec2[]): boolean {
  *   the highway throughout the entire city.
  */
 export function selectCompounds(
-  superDrafts: SuperDraft[],
+  largeLots: LargeLot[],
   corpTheme: CorpTheme,
   hasBulkhead: boolean,
   corpRng: Rng
-): SuperDraft[] {
+): LargeLot[] {
   const targetCompounds =
     corpTheme === 'AEGIS'
       ? corpRng() < 0.5
@@ -69,7 +69,7 @@ export function selectCompounds(
       : corpRng() < 0.5
         ? 4
         : 3;
-  const compoundPool = [...superDrafts]
+  const compoundPool = [...largeLots]
     .filter((d) => d.area >= 8500 && d.inradius >= 28)
     .sort((a, b) => {
       const bhBiasA = hasBulkhead ? a.bulkheadProximity * 0.2 : 0;
@@ -77,7 +77,7 @@ export function selectCompounds(
       return bhBiasB + (b.area / 28000) * 0.8 - (bhBiasA + (a.area / 28000) * 0.8);
     });
 
-  const selectedCompounds: SuperDraft[] = [];
+  const selectedCompounds: LargeLot[] = [];
   const usedSectors = new Set<number>();
 
   if (corpTheme === 'AEGIS') {

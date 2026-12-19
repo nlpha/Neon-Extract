@@ -18,7 +18,7 @@ import type {
 import { randRange, round2, type Rng } from './primitives.js';
 import { placeStructuredRoadFurniture } from './roadFurniture.js';
 import { populateCompoundBlock } from './population/compound.js';
-import { tryPopulateMonolithSlab } from './population/monolith.js';
+import { tryPopulateTowerBlock } from './population/towerBlock.js';
 import {
   CONNECTOR_COVER_TEMPLATES,
   dominantEdgeRotationY,
@@ -31,15 +31,15 @@ import {
   type LocalFrame,
   type PlacedEntry,
 } from './population/placement.js';
-import { tryPopulateServiceTrench } from './population/trench.js';
-import { tryPopulateIndustrialYard } from './population/yard.js';
+import { tryPopulateAlleyBlock } from './population/alleyBlock.js';
+import { tryPopulateWarehouseYard } from './population/warehouseYard.js';
 
 function assignBlockDensities(cityBlocks: readonly CityBlock[], rng: Rng): Map<string, DensityTier> {
   const result = new Map<string, DensityTier>();
   for (const cb of cityBlocks) {
-    if (cb.archetype === 'COMPOUND' || cb.neighborhood === 'CANYON_CORE') {
+    if (cb.archetype === 'COMPOUND' || cb.neighborhood === 'DOWNTOWN') {
       result.set(cb.id, 'HIGH');
-    } else if (cb.neighborhood === 'SPRAWL_MAZE') {
+    } else if (cb.neighborhood === 'RESIDENTIAL') {
       result.set(cb.id, rng() < 0.42 ? 'MEDIUM' : 'LOW');
     } else {
       result.set(cb.id, rng() < 0.58 ? 'MEDIUM' : 'LOW');
@@ -58,13 +58,13 @@ function populateStreetBlockGreedy(
   placed: readonly PlacedEntry[],
   commitBlock: (block: MapColliderBlock) => void
 ): void {
-  const isSprawl = cb.neighborhood === 'SPRAWL_MAZE';
-  const alleyGap = isSprawl ? 3.2 : density === 'HIGH' ? 3.4 : density === 'MEDIUM' ? 3.8 : 4.2;
-  const maxHeroBuildings = isSprawl ? 2 : density === 'HIGH' ? 3 : density === 'MEDIUM' ? 3 : 2;
-  const maxFillerGrayboxes = isSprawl ? 1 : density === 'HIGH' ? 2 : density === 'MEDIUM' ? 2 : 1;
-  const maxFootprintW = isSprawl ? 64 : density === 'HIGH' ? 96 : density === 'MEDIUM' ? 82 : 68;
-  const maxFootprintD = isSprawl ? 48 : density === 'HIGH' ? 72 : density === 'MEDIUM' ? 60 : 48;
-  const minHeroDim = isSprawl ? 11.5 : 13.0;
+  const isResidential = cb.neighborhood === 'RESIDENTIAL';
+  const alleyGap = isResidential ? 3.2 : density === 'HIGH' ? 3.4 : density === 'MEDIUM' ? 3.8 : 4.2;
+  const maxHeroBuildings = isResidential ? 2 : density === 'HIGH' ? 3 : density === 'MEDIUM' ? 3 : 2;
+  const maxFillerGrayboxes = isResidential ? 1 : density === 'HIGH' ? 2 : density === 'MEDIUM' ? 2 : 1;
+  const maxFootprintW = isResidential ? 64 : density === 'HIGH' ? 96 : density === 'MEDIUM' ? 82 : 68;
+  const maxFootprintD = isResidential ? 48 : density === 'HIGH' ? 72 : density === 'MEDIUM' ? 60 : 48;
+  const minHeroDim = isResidential ? 11.5 : 13.0;
 
   const localBuildings: MapColliderBlock[] = [];
   let bldgSeq = 1;
@@ -169,21 +169,21 @@ function populateStreetBlock(
 ): void {
   const rect = findLargestInscribedRect(innerPoly, frame, lb);
   if (rect) {
-    if (cb.neighborhood === 'CANYON_CORE' && tryPopulateMonolithSlab(cb, innerPoly, rect, rng, placed, commitBlock)) {
-      cb.blockLayout = 'MONOLITH_SLAB';
+    if (cb.neighborhood === 'DOWNTOWN' && tryPopulateTowerBlock(cb, innerPoly, rect, rng, placed, commitBlock)) {
+      cb.blockLayout = 'TOWER_BLOCK';
       return;
     }
-    if (cb.neighborhood === 'SPRAWL_MAZE' && tryPopulateServiceTrench(cb, innerPoly, rect, rng, placed, commitBlock)) {
-      cb.blockLayout = 'SERVICE_TRENCH';
+    if (cb.neighborhood === 'RESIDENTIAL' && tryPopulateAlleyBlock(cb, innerPoly, rect, rng, placed, commitBlock)) {
+      cb.blockLayout = 'ALLEY_BLOCK';
       return;
     }
-    if (cb.neighborhood === 'CARGO_FRINGE' && tryPopulateIndustrialYard(cb, innerPoly, rect, rng, placed, commitBlock)) {
-      cb.blockLayout = 'INDUSTRIAL_YARD';
+    if (cb.neighborhood === 'INDUSTRIAL' && tryPopulateWarehouseYard(cb, innerPoly, rect, rng, placed, commitBlock)) {
+      cb.blockLayout = 'WAREHOUSE_YARD';
       return;
     }
   }
 
-  cb.blockLayout = 'GREEDY_FALLBACK';
+  cb.blockLayout = 'AUTO_FILL';
   populateStreetBlockGreedy(cb, density, innerPoly, frame, lb, rng, placed, commitBlock);
 }
 
@@ -239,13 +239,13 @@ export function populateCityBlocks(
       if (lb.maxX - lb.minX < 10 || lb.maxZ - lb.minZ < 10) continue;
       populateCompoundBlock(cb, frame, lb, localRng, placed, commitBlock);
     } else {
-      const isSprawl = cb.neighborhood === 'SPRAWL_MAZE';
-      const insetM = isSprawl ? 0.7 : density === 'HIGH' ? 0.65 : density === 'MEDIUM' ? 0.85 : 1.0;
+      const isResidential = cb.neighborhood === 'RESIDENTIAL';
+      const insetM = isResidential ? 0.7 : density === 'HIGH' ? 0.65 : density === 'MEDIUM' ? 0.85 : 1.0;
       const innerPoly = insetConvexPolygon(cb.polygon, insetM);
       if (innerPoly.length < 3 || !isConvexPolygon(innerPoly)) continue;
       const localPoly = innerPoly.map((p) => toLocal(frame, p.x, p.z));
       const lb = getPolygonAABB(localPoly);
-      const minSpan = isSprawl ? 6.5 : 8.0;
+      const minSpan = isResidential ? 6.5 : 8.0;
       if (lb.maxX - lb.minX < minSpan || lb.maxZ - lb.minZ < minSpan) continue;
       populateStreetBlock(cb, density, innerPoly, frame, lb, localRng, placed, commitBlock);
     }

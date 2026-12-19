@@ -431,8 +431,8 @@ export function placeStructuredRoadFurniture(
 
   for (const cb of cityBlocks) {
     if (pocketCenters.length >= maxPockets) break;
-    // Keep tight SPRAWL_MAZE alleys clean so players never get jammed in 4m passages
-    if (cb.neighborhood === 'SPRAWL_MAZE') continue;
+    // Keep tight RESIDENTIAL alleys clean so players never get jammed in 4m passages
+    if (cb.neighborhood === 'RESIDENTIAL') continue;
 
     const poly = cb.polygon;
     const n = poly.length;

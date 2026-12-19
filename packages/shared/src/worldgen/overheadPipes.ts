@@ -1,18 +1,18 @@
 import type { CityUtilitySite, OverheadPipeRun } from '../mapSchema.js';
 import type { Vec2 } from '../mapSchema.js';
-import { HALF_SIZE, randRange, round2, type Rng, type SuperDraft } from './primitives.js';
+import { HALF_SIZE, randRange, round2, type LargeLot, type Rng } from './primitives.js';
 
 /**
- * Stage 6: Generates visual-only overhead industrial pipe runs (y > 4m) connecting utilities to compounds/bulkhead.
+ * Stage 6: Generates visual-only overhead industrial pipe runs (y > 4m) connecting utilities to compounds/city wall.
  */
 export function generateOverheadPipes(
   cityUtilities: CityUtilitySite[],
-  selectedCompounds: SuperDraft[],
+  selectedCompounds: LargeLot[],
   hasBulkhead: boolean,
   rng: Rng
 ): OverheadPipeRun[] {
   const overheadPipes: OverheadPipeRun[] = [];
-  const pipeKinds: OverheadPipeRun['kind'][] = ['STEAM_CONDUIT', 'COOLANT_MAIN', 'POWER_TRUSS'];
+  const pipeKinds: OverheadPipeRun['kind'][] = ['STEAM_PIPE', 'COOLANT_PIPE', 'POWER_BRIDGE'];
 
   const addPipeRun = (from: Vec2, to: Vec2, kind: OverheadPipeRun['kind'], elevY: number) => {
     const mid: Vec2 =
@@ -58,14 +58,14 @@ export function generateOverheadPipes(
     addPipeRun(
       { x: northUtil.x, z: northUtil.z },
       { x: northUtil.x, z: -(HALF_SIZE - 14) },
-      'POWER_TRUSS',
+      'POWER_BRIDGE',
       7.5
     );
   } else if (cityUtilities.length >= 2) {
     addPipeRun(
       { x: cityUtilities[0].x, z: cityUtilities[0].z },
       { x: cityUtilities[cityUtilities.length - 1].x, z: cityUtilities[cityUtilities.length - 1].z },
-      'COOLANT_MAIN',
+      'COOLANT_PIPE',
       6.4
     );
   }

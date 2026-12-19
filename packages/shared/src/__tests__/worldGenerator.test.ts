@@ -77,8 +77,8 @@ test('WorldGenerator produces valid 800m v3 layouts with open arteries, mega-com
 
     const compounds = layout.cityBlocks.filter((b) => b.archetype === 'COMPOUND');
     const streets = layout.cityBlocks.filter((b) => b.archetype === 'STREET');
-    const hasSuperMega = compounds.some((c) => c.compoundTier === 'SUPER_MEGA');
-    const minCompounds = hasSuperMega ? 2 : 3;
+    const hasGiant = compounds.some((c) => c.compoundTier === 'GIANT');
+    const minCompounds = hasGiant ? 2 : 3;
     assert.ok(
       compounds.length >= minCompounds && compounds.length <= 6,
       `Seed ${seed}: expected ${minCompounds}-6 compounds, got ${compounds.length}`
@@ -254,14 +254,14 @@ test('WorldGenerator multi-seed x all-corpTheme x hasBulkhead sweep produces val
         assert.ok(layout.skybridges.every((sb) => sb.elevationY > 4.0));
 
         const compounds = layout.cityBlocks.filter((b) => b.archetype === 'COMPOUND');
-        const hasSuperMega = compounds.some((c) => c.compoundTier === 'SUPER_MEGA');
+        const hasGiant = compounds.some((c) => c.compoundTier === 'GIANT');
         if (corpTheme === 'AEGIS') {
           assert.ok(
             compounds.length >= 4 && compounds.length <= 6,
             `Seed ${seed} (AEGIS): expected 4-6 compounds, got ${compounds.length}`
           );
         } else {
-          const minKV = hasSuperMega ? 2 : 3;
+          const minKV = hasGiant ? 2 : 3;
           assert.ok(
             compounds.length >= minKV && compounds.length <= 4,
             `Seed ${seed} (${corpTheme}): expected ${minKV}-4 compounds, got ${compounds.length}`
@@ -305,7 +305,7 @@ test('WorldGenerator multi-seed x all-corpTheme x hasBulkhead sweep produces val
   }
 });
 
-test('Priority 2 brutalist block layouts populate CANYON_CORE, SPRAWL_MAZE, and CARGO_FRINGE with unique IDs and variants', () => {
+test('Priority 2 street block layouts populate DOWNTOWN, RESIDENTIAL, and INDUSTRIAL with unique IDs and variants', () => {
   const seeds = [
     'sector-alpha',
     'sector-bravo',
@@ -314,9 +314,9 @@ test('Priority 2 brutalist block layouts populate CANYON_CORE, SPRAWL_MAZE, and 
     'sector-echo',
     'sector-foxtrot',
   ];
-  let sawCanyonMonolith = false;
-  let sawSprawlTrenchUtility = false;
-  let sawCargoYardPiersAndContainers = false;
+  let sawDowntownTower = false;
+  let sawResidentialAlleyUtility = false;
+  let sawIndustrialYardPiersAndContainers = false;
   const seenVariants = new Set<string>();
   const seenCompoundVariants = new Set<string>();
 
@@ -344,49 +344,49 @@ test('Priority 2 brutalist block layouts populate CANYON_CORE, SPRAWL_MAZE, and 
       }
       const mine = map.blocks.filter((b) => b.id.startsWith(`${cb.id}_`));
 
-      if (cb.neighborhood === 'CANYON_CORE') {
-        const hasMonolith = mine.some(
+      if (cb.neighborhood === 'DOWNTOWN') {
+        const hasTower = mine.some(
           (b) => b.coverType === 'FULL_WALL' && b.visualHeight >= 80.0 && b.visualHeight <= 144.0
         );
-        if (hasMonolith) sawCanyonMonolith = true;
-      } else if (cb.neighborhood === 'SPRAWL_MAZE') {
+        if (hasTower) sawDowntownTower = true;
+      } else if (cb.neighborhood === 'RESIDENTIAL') {
         const slabCount = mine.filter((b) => b.coverType === 'FULL_WALL' && b.id.includes('_bldg_')).length;
         const utilCovCount = mine.filter(
           (b) => (b.coverType === 'MID_COVER' || b.coverType === 'LOW_COVER') && b.id.includes('_cov_')
         ).length;
-        if (slabCount >= 2 && utilCovCount >= 1) sawSprawlTrenchUtility = true;
-      } else if (cb.neighborhood === 'CARGO_FRINGE') {
+        if (slabCount >= 2 && utilCovCount >= 1) sawResidentialAlleyUtility = true;
+      } else if (cb.neighborhood === 'INDUSTRIAL') {
         const hasWarehouse = mine.some((b) => b.coverType === 'FULL_WALL' && b.id.includes('_bldg_'));
         const containerCount = mine.filter(
           (b) => b.coverType === 'MID_COVER' && b.id.includes('_cov_') && b.width >= 5.5
         ).length;
         const pierCount = mine.filter((b) => b.coverType === 'FULL_WALL' && b.id.includes('_pier_')).length;
         if (hasWarehouse && containerCount >= 2 && pierCount >= 2) {
-          sawCargoYardPiersAndContainers = true;
+          sawIndustrialYardPiersAndContainers = true;
         }
       }
     }
   }
 
-  assert.ok(sawCanyonMonolith, 'Expected CANYON_CORE MONOLITH_SLAB towering monoliths (80-144m)');
-  assert.ok(sawSprawlTrenchUtility, 'Expected SPRAWL_MAZE SERVICE_TRENCH slabs + industrial utility cover');
+  assert.ok(sawDowntownTower, 'Expected DOWNTOWN TOWER_BLOCK high-rises (80-144m)');
+  assert.ok(sawResidentialAlleyUtility, 'Expected RESIDENTIAL ALLEY_BLOCK buildings + utility cover');
   assert.ok(
-    sawCargoYardPiersAndContainers,
-    'Expected CARGO_FRINGE INDUSTRIAL_YARD warehouse + shipping containers + concrete support piers'
+    sawIndustrialYardPiersAndContainers,
+    'Expected INDUSTRIAL WAREHOUSE_YARD warehouse + shipping containers + concrete support piers'
   );
 
   for (const expected of [
-    'MONOLITH_SLAB:STEPPED_PODIUM',
-    'MONOLITH_SLAB:BLOCK_CLUSTER',
-    'MONOLITH_SLAB:TWIN_SLABS',
-    'MONOLITH_SLAB:ZIGGURAT',
-    'MONOLITH_SLAB:TWIN_TOWER_PLINTH',
-    'SERVICE_TRENCH:LINEAR_TRENCH',
-    'SERVICE_TRENCH:CROSS_TRENCH',
-    'SERVICE_TRENCH:Z_BAFFLE',
-    'INDUSTRIAL_YARD:SIDE_WAREHOUSE',
-    'INDUSTRIAL_YARD:CORRIDOR_YARD',
-    'INDUSTRIAL_YARD:CORNER_STAGE',
+    'TOWER_BLOCK:STEPPED_TOWER',
+    'TOWER_BLOCK:TOWER_GRID',
+    'TOWER_BLOCK:PARALLEL_TOWERS',
+    'TOWER_BLOCK:CENTER_TOWER',
+    'TOWER_BLOCK:TWIN_TOWERS',
+    'ALLEY_BLOCK:STRAIGHT_ALLEY',
+    'ALLEY_BLOCK:CROSS_ALLEY',
+    'ALLEY_BLOCK:Z_ALLEY',
+    'WAREHOUSE_YARD:SINGLE_WAREHOUSE',
+    'WAREHOUSE_YARD:DUAL_WAREHOUSE',
+    'WAREHOUSE_YARD:CORNER_WAREHOUSE',
   ]) {
     assert.ok(
       seenVariants.has(expected),

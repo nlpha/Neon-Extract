@@ -13,11 +13,11 @@ import type {
   CivicPlaza,
   CompoundTier,
   CorpTheme,
+  DistrictStyle,
   LocalRoadKind,
   LocalRoadSegment,
   MapArtery,
   MapColliderBlock,
-  NeighborhoodKind,
 } from '../mapSchema.js';
 import type { Vec2 } from '../mapSchema.js';
 import { buildCompoundPerimeter, tryAnnexAdjacentStreetBlock } from './compounds.js';
@@ -29,14 +29,14 @@ import {
   splitConvexPolygon,
   subdivideCityGrid,
   type CityGridConfig,
+  type LargeLot,
   type Rng,
   type StreetCutSegment,
-  type SuperDraft,
 } from './primitives.js';
 
-const NEIGHBORHOOD_GRID: Record<NeighborhoodKind, Omit<CityGridConfig, 'gridAngle'>> = {
-  // Central / Wan Chai commercial core: broad Hong Kong podium-skyscraper lots + 6.0m canyon streets
-  CANYON_CORE: {
+const DISTRICT_GRID: Record<DistrictStyle, Omit<CityGridConfig, 'gridAngle'>> = {
+  // Commercial downtown core: broad podium-skyscraper lots + 6.0m city streets
+  DOWNTOWN: {
     blockPitchMin: 74,
     blockPitchMax: 98,
     streetGap: 6.0,
@@ -44,8 +44,8 @@ const NEIGHBORHOOD_GRID: Record<NeighborhoodKind, Omit<CityGridConfig, 'gridAngl
     minInradius: 15.0,
     tJunctionOffsetChance: 0.0,
   },
-  // Mong Kok / Quarry Bay composite tenements & housing estates: 58-78m urban blocks + 5.0m hawker lanes
-  SPRAWL_MAZE: {
+  // Dense residential tenements & housing estates: 58-78m urban blocks + 5.0m alleys
+  RESIDENTIAL: {
     blockPitchMin: 58,
     blockPitchMax: 78,
     streetGap: 5.0,
@@ -53,8 +53,8 @@ const NEIGHBORHOOD_GRID: Record<NeighborhoodKind, Omit<CityGridConfig, 'gridAngl
     minInradius: 12.8,
     tJunctionOffsetChance: 0.35,
   },
-  // Kwun Tong / Kwai Chung industrial district: massive flatted-factory lots + 7.6m lorry streets
-  CARGO_FRINGE: {
+  // Industrial freight district: massive factory/warehouse lots + 7.6m truck streets
+  INDUSTRIAL: {
     blockPitchMin: 78,
     blockPitchMax: 106,
     streetGap: 7.6,
@@ -65,11 +65,11 @@ const NEIGHBORHOOD_GRID: Record<NeighborhoodKind, Omit<CityGridConfig, 'gridAngl
 };
 
 function assignSectorNeighborhoods(
-  streetParents: readonly SuperDraft[],
+  streetParents: readonly LargeLot[],
   arteries: readonly MapArtery[],
   rng: Rng
-): Map<number, NeighborhoodKind> {
-  const result = new Map<number, NeighborhoodKind>();
+): Map<number, DistrictStyle> {
+  const result = new Map<number, DistrictStyle>();
   if (streetParents.length === 0) return result;
 
   const coreX = randRange(rng, -150, 150);
@@ -94,51 +94,51 @@ function assignSectorNeighborhoods(
     return best;
   };
 
-  let canyonCount = 0;
-  let sprawlCount = 0;
-  let cargoCount = 0;
+  let downtownCount = 0;
+  let residentialCount = 0;
+  let industrialCount = 0;
 
   for (const parent of streetParents) {
     const distCore = Math.hypot(parent.centroid.x - coreX, parent.centroid.z - coreZ);
     if (distCore <= coreRadius) {
-      result.set(parent.idx, 'CANYON_CORE');
-      canyonCount++;
+      result.set(parent.idx, 'DOWNTOWN');
+      downtownCount++;
     } else if (distToRail(parent.centroid) < 135) {
-      result.set(parent.idx, 'CARGO_FRINGE');
-      cargoCount++;
+      result.set(parent.idx, 'INDUSTRIAL');
+      industrialCount++;
     } else {
-      const kind: NeighborhoodKind = rng() < 0.58 ? 'SPRAWL_MAZE' : 'CARGO_FRINGE';
+      const kind: DistrictStyle = rng() < 0.58 ? 'RESIDENTIAL' : 'INDUSTRIAL';
       result.set(parent.idx, kind);
-      if (kind === 'SPRAWL_MAZE') sprawlCount++;
-      else cargoCount++;
+      if (kind === 'RESIDENTIAL') residentialCount++;
+      else industrialCount++;
     }
   }
 
-  // Guarantee at least 1 CANYON_CORE and 1 SPRAWL_MAZE when enough sectors exist
-  if (canyonCount === 0) {
+  // Guarantee at least 1 DOWNTOWN, 1 RESIDENTIAL, and 1 INDUSTRIAL when enough sectors exist
+  if (downtownCount === 0) {
     const nearestCore = [...streetParents].sort(
       (a, b) =>
         Math.hypot(a.centroid.x - coreX, a.centroid.z - coreZ) -
         Math.hypot(b.centroid.x - coreX, b.centroid.z - coreZ)
     )[0];
-    result.set(nearestCore.idx, 'CANYON_CORE');
-    canyonCount++;
+    result.set(nearestCore.idx, 'DOWNTOWN');
+    downtownCount++;
   }
-  if (sprawlCount === 0 && streetParents.length >= 2) {
+  if (residentialCount === 0 && streetParents.length >= 2) {
     const outerCand = [...streetParents]
-      .filter((p) => result.get(p.idx) !== 'CANYON_CORE')
+      .filter((p) => result.get(p.idx) !== 'DOWNTOWN')
       .sort((a, b) => b.centroid.z - a.centroid.z)[0];
     if (outerCand) {
-      result.set(outerCand.idx, 'SPRAWL_MAZE');
-      sprawlCount++;
+      result.set(outerCand.idx, 'RESIDENTIAL');
+      residentialCount++;
     }
   }
-  if (cargoCount === 0 && streetParents.length >= 3) {
+  if (industrialCount === 0 && streetParents.length >= 3) {
     const fringeCand = [...streetParents]
-      .filter((p) => result.get(p.idx) !== 'CANYON_CORE')
+      .filter((p) => result.get(p.idx) !== 'DOWNTOWN')
       .sort((a, b) => distToRail(a.centroid) - distToRail(b.centroid))[0];
     if (fringeCand) {
-      result.set(fringeCand.idx, 'CARGO_FRINGE');
+      result.set(fringeCand.idx, 'INDUSTRIAL');
     }
   }
 
@@ -157,8 +157,8 @@ export interface FinalizeBlocksResult {
  * and reserves 1-2 open Civic Plazas near major artery hubs/intersections.
  */
 export function finalizeCityBlocks(
-  superDrafts: SuperDraft[],
-  selectedCompounds: SuperDraft[],
+  largeLots: LargeLot[],
+  selectedCompounds: LargeLot[],
   corpTheme: CorpTheme,
   arteries: readonly MapArtery[],
   boulevards: readonly BoulevardCorridor[],
@@ -171,11 +171,11 @@ export function finalizeCityBlocks(
   const cityBlocks: CityBlock[] = [];
   let blockSeq = 1;
 
-  // 0. Rare 10% SUPER_MEGA ("mega-mega") for KUROGANE / VANGUARD:
-  // Evaluate all valid 2-block merges (compound+compound or compound+large super-block),
-  // pick the LARGEST resulting fortress, and only promote to SUPER_MEGA if area >= 22,000 m²!
+  // 0. Rare 10% GIANT compound upgrade for KUROGANE / VANGUARD:
+  // Evaluate all valid 2-block merges (compound+compound or compound+large lot),
+  // pick the LARGEST resulting fortress, and promote to GIANT if area >= 35,000 m²!
   const rollRareUpgrade = corpRng() < 0.1;
-  const superMegaMergedPolys = new Map<number, Vec2[]>();
+  const giantMergedPolys = new Map<number, Vec2[]>();
   const absorbedCompoundIndices = new Set<number>();
 
   if (corpTheme !== 'AEGIS' && rollRareUpgrade && selectedCompounds.length >= 3) {
@@ -183,7 +183,7 @@ export function finalizeCityBlocks(
       const inset = insetConvexPolygon(d.poly, 2.0);
       return inset.length >= 3 ? inset : d.poly;
     });
-    const mergeableParents = superDrafts.filter(
+    const mergeableParents = largeLots.filter(
       (d) => d.role === 'STREET_PARENT' && d.area >= 9000 && d.inradius >= 26
     );
     const parentPolys = mergeableParents.map((d) => {
@@ -196,10 +196,10 @@ export function finalizeCityBlocks(
       mergedPoly: Vec2[];
       area: number;
       absorbedCompIdx?: number;
-      absorbedDraft?: SuperDraft;
+      absorbedLot?: LargeLot;
     } | null = null;
 
-    // Candidate A: merge TWO adjacent mega-COMPOUNDs directly
+    // Candidate A: merge TWO adjacent compounds directly
     for (let i = 0; i < selectedCompounds.length; i++) {
       const candidates: Vec2[][] = [];
       const candIndices: number[] = [];
@@ -208,7 +208,7 @@ export function finalizeCityBlocks(
         candIndices.push(j);
       }
       if (candidates.length === 0) continue;
-      const otherPolys = superDrafts
+      const otherPolys = largeLots
         .filter((d) => d !== selectedCompounds[i] && !selectedCompounds.includes(d))
         .map((d) => d.poly);
       const allOthers = [...candidates, ...otherPolys];
@@ -226,10 +226,10 @@ export function finalizeCityBlocks(
       }
     }
 
-    // Candidate B: merge a compound with a large adjacent STREET_PARENT super-block
+    // Candidate B: merge a compound with a large adjacent STREET_PARENT lot
     for (let idx = 0; idx < selectedCompounds.length; idx++) {
       const comp = selectedCompounds[idx];
-      const otherNonMergeablePolys = superDrafts
+      const otherNonMergeablePolys = largeLots
         .filter((d) => d !== comp && !mergeableParents.includes(d))
         .map((d) => d.poly);
       const allOthers = [...parentPolys, ...otherNonMergeablePolys];
@@ -241,7 +241,7 @@ export function finalizeCityBlocks(
             compIdx: idx,
             mergedPoly: merge.mergedPoly,
             area,
-            absorbedDraft: mergeableParents[merge.annexedIndex],
+            absorbedLot: mergeableParents[merge.annexedIndex],
           };
         }
       }
@@ -251,15 +251,15 @@ export function finalizeCityBlocks(
       if (bestMerge.absorbedCompIdx !== undefined) {
         absorbedCompoundIndices.add(bestMerge.absorbedCompIdx);
       }
-      if (bestMerge.absorbedDraft) {
-        bestMerge.absorbedDraft.role = 'COMPOUND';
+      if (bestMerge.absorbedLot) {
+        bestMerge.absorbedLot.role = 'COMPOUND';
       }
-      superMegaMergedPolys.set(bestMerge.compIdx, bestMerge.mergedPoly);
+      giantMergedPolys.set(bestMerge.compIdx, bestMerge.mergedPoly);
     }
   }
 
-  // 1. Subdivide remaining STREET_PARENT drafts using continuous orthogonal city-grid slicing
-  const streetParents = superDrafts.filter((p) => p.role === 'STREET_PARENT');
+  // 1. Subdivide remaining STREET_PARENT lots using continuous orthogonal city-grid slicing
+  const streetParents = largeLots.filter((p) => p.role === 'STREET_PARENT');
   const sectorNeighborhoods = assignSectorNeighborhoods(streetParents, arteries, rng);
 
   // Align grid to cardinal axes (0 rad) — clean real-world city blocks even when a diagonal artery slices across
@@ -295,15 +295,15 @@ export function finalizeCityBlocks(
   };
 
   const streetPolys: Vec2[][] = [];
-  const streetNeighborhoods: NeighborhoodKind[] = [];
+  const streetNeighborhoods: DistrictStyle[] = [];
   const rawLocalRoads: Array<{ kind: LocalRoadKind; a: Vec2; b: Vec2; width: number }> = [];
   for (const cut of collectorCuts) {
     rawLocalRoads.push({ kind: 'COLLECTOR', a: cut.a, b: cut.b, width: cut.width });
   }
   for (const parent of streetParents) {
-    const neighborhood = sectorNeighborhoods.get(parent.idx) ?? 'CARGO_FRINGE';
+    const neighborhood = sectorNeighborhoods.get(parent.idx) ?? 'INDUSTRIAL';
     const gridCfg: CityGridConfig = {
-      ...NEIGHBORHOOD_GRID[neighborhood],
+      ...DISTRICT_GRID[neighborhood],
       gridAngle: 0,
       // Slice E-W first and keep Highway-frontage strips unbroken so Local Streets & Pedestrian Alleys
       // never poke directly onto a Highway (only Boulevards & Collectors connect to the Highway).
@@ -314,17 +314,17 @@ export function finalizeCityBlocks(
     const gridCuts: StreetCutSegment[] = [];
     subdivideCityGrid(parent.poly, rng, gridCfg, finePolys, gridCuts);
     const roadKind: LocalRoadKind =
-      neighborhood === 'SPRAWL_MAZE' ? 'PEDESTRIAN_ALLEY' : 'LOCAL_STREET';
+      neighborhood === 'RESIDENTIAL' ? 'PEDESTRIAN_ALLEY' : 'LOCAL_STREET';
     for (const cut of gridCuts) {
-      // Never emit a Local Street or Pedestrian Alley that touches a Highway (e.g. on diagonal slashes)
+      // Never emit a Local Street or Pedestrian Alley that touches a Highway
       if (pointNearHighway(cut.a.x, cut.a.z, 10.5) || pointNearHighway(cut.b.x, cut.b.z, 10.5)) {
         continue;
       }
       rawLocalRoads.push({ kind: roadKind, a: cut.a, b: cut.b, width: cut.width });
     }
 
-    const minFinalArea = neighborhood === 'SPRAWL_MAZE' ? 1400 : 1850;
-    const minFinalInradius = neighborhood === 'SPRAWL_MAZE' ? 12.0 : 13.5;
+    const minFinalArea = neighborhood === 'RESIDENTIAL' ? 1400 : 1850;
+    const minFinalInradius = neighborhood === 'RESIDENTIAL' ? 12.0 : 13.5;
     for (const poly of finePolys) {
       const inset = insetConvexPolygon(poly, 0.55);
       if (
@@ -341,9 +341,9 @@ export function finalizeCityBlocks(
 
   // 2. Finalize COMPOUNDs with corp-specific tiers:
   // - AEGIS: normally compact STANDARD compounds (oversized parcels split cleanly so the extra half
-  //   returns to STREET fabric), with a rare ~10% chance for 1 MEGA compound (full super-block + annex).
-  // - KUROGANE / VANGUARD: MEGA compounds (~65% L-annex), with a rare ~10% chance for 1 SUPER_MEGA
-  //   ("mega-mega") fortress formed by merging TWO full mega super-blocks together!
+  //   returns to STREET fabric), with a rare ~10% chance for 1 LARGE compound (full large lot + annex).
+  // - KUROGANE / VANGUARD: LARGE compounds (~65% L-annex), with a rare ~10% chance for 1 GIANT
+  //   fortress formed by merging TWO full large lots together!
   const finalizedCompoundPolys: Vec2[][] = [];
 
   selectedCompounds.forEach((comp, idx) => {
@@ -351,15 +351,15 @@ export function finalizeCityBlocks(
     const id = `cmp_${String(blockSeq++).padStart(2, '0')}`;
     const allowBreach = idx === 0 || (selectedCompounds.length >= 4 && idx === 2);
 
-    let compPoly = superMegaMergedPolys.get(idx) ?? insetConvexPolygon(comp.poly, 2.0);
+    let compPoly = giantMergedPolys.get(idx) ?? insetConvexPolygon(comp.poly, 2.0);
     if (compPoly.length < 3) compPoly = comp.poly;
 
     let compoundTier: CompoundTier;
     const isRareAegis = corpTheme === 'AEGIS' && idx === 0 && rollRareUpgrade;
 
-    if (superMegaMergedPolys.has(idx)) {
-      // Clean single merge of 2 convex mega-blocks (no 3rd-block annex that could trap an internal road slit)
-      compoundTier = 'SUPER_MEGA';
+    if (giantMergedPolys.has(idx)) {
+      // Clean single merge of 2 convex large lots (no 3rd-block annex that could trap an internal road slit)
+      compoundTier = 'GIANT';
     } else if (corpTheme === 'AEGIS' && !isRareAegis) {
       compoundTier = 'STANDARD';
       // Trim only extreme oversized Aegis parcels (>26,500 m2) down to ~14,000-22,000 m2 facility scale
@@ -377,13 +377,13 @@ export function finalizeCityBlocks(
           if (insetA.length >= 3 && insetB.length >= 3 && isConvexPolygon(insetB)) {
             compPoly = insetA;
             streetPolys.push(insetB.map((p) => ({ x: round2(p.x), z: round2(p.z) })));
-            streetNeighborhoods.push('CARGO_FRINGE');
+            streetNeighborhoods.push('INDUSTRIAL');
           }
         }
       }
     } else if (isRareAegis) {
-      // Rare 10% AEGIS MEGA compound
-      compoundTier = 'MEGA';
+      // Rare 10% AEGIS LARGE compound
+      compoundTier = 'LARGE';
       if (streetPolys.length > 6) {
         const allOthers = [
           ...streetPolys,
@@ -400,8 +400,8 @@ export function finalizeCityBlocks(
         }
       }
     } else {
-      // KUROGANE / VANGUARD: standard MEGA compound (~65% single street-block L-annex)
-      compoundTier = 'MEGA';
+      // KUROGANE / VANGUARD: standard LARGE compound (~65% single street-block L-annex)
+      compoundTier = 'LARGE';
       if (streetPolys.length > 6 && corpRng() < 0.65) {
         const allOthers = [
           ...streetPolys,
@@ -443,8 +443,8 @@ export function finalizeCityBlocks(
   });
 
   // 3. Reserve 1-2 Open Civic Plazas from remaining street blocks & populate lightly with gray-box cover
-  const polyNeighborhoodMap = new Map<Vec2[], NeighborhoodKind>();
-  streetPolys.forEach((poly, i) => polyNeighborhoodMap.set(poly, streetNeighborhoods[i] ?? 'CARGO_FRINGE'));
+  const polyNeighborhoodMap = new Map<Vec2[], DistrictStyle>();
+  streetPolys.forEach((poly, i) => polyNeighborhoodMap.set(poly, streetNeighborhoods[i] ?? 'INDUSTRIAL'));
   const plazas = reserveCivicPlazas(streetPolys, focalPoints, rng);
   populateCivicPlazas(plazas, rng, blocks);
 
@@ -457,7 +457,7 @@ export function finalizeCityBlocks(
       polygon: rounded,
       centroid: { x: round2(c.x), z: round2(c.z) },
       area: round2(polygonArea(rounded)),
-      neighborhood: polyNeighborhoodMap.get(rounded) ?? 'CARGO_FRINGE',
+      neighborhood: polyNeighborhoodMap.get(rounded) ?? 'INDUSTRIAL',
     });
   }
 

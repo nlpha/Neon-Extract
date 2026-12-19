@@ -10,7 +10,7 @@ import {
 
 const SEAM = 0.12;
 
-export function tryPopulateIndustrialYard(
+export function tryPopulateWarehouseYard(
   cb: CityBlock,
   innerPoly: readonly Vec2[],
   rect: InscribedRect,
@@ -106,11 +106,11 @@ export function tryPopulateIndustrialYard(
   const apronGap = round2(randRange(rng, 4.0, 4.8));
   const rawVariantRoll = rng();
   const variantRoll =
-    cb.blockLayoutVariant === 'CORRIDOR_YARD'
+    cb.blockLayoutVariant === 'DUAL_WAREHOUSE'
       ? 0.15
-      : cb.blockLayoutVariant === 'CORNER_STAGE'
+      : cb.blockLayoutVariant === 'CORNER_WAREHOUSE'
         ? 0.5
-        : cb.blockLayoutVariant === 'SIDE_WAREHOUSE'
+        : cb.blockLayoutVariant === 'SINGLE_WAREHOUSE'
           ? 0.85
           : rawVariantRoll;
 
@@ -184,7 +184,7 @@ export function tryPopulateIndustrialYard(
           }
         }
       }
-      cb.blockLayoutVariant = 'CORRIDOR_YARD';
+      cb.blockLayoutVariant = 'DUAL_WAREHOUSE';
       return true;
     }
   }
@@ -252,7 +252,7 @@ export function tryPopulateIndustrialYard(
         }
       }
 
-      cb.blockLayoutVariant = 'CORNER_STAGE';
+      cb.blockLayoutVariant = 'CORNER_WAREHOUSE';
       return true;
     }
   }
@@ -357,7 +357,7 @@ export function tryPopulateIndustrialYard(
   }
 
   if (localBuildings.length > 0) {
-    cb.blockLayoutVariant = 'SIDE_WAREHOUSE';
+    cb.blockLayoutVariant = 'SINGLE_WAREHOUSE';
     return true;
   }
   return false;

@@ -8,7 +8,7 @@ import {
   getBlockCorners2D,
   isBlockRotatedOffAxis,
   validateMap,
-  type BoundaryKind,
+  type BorderKind,
   type CardinalSide,
   type CorpTheme,
   type MapDefinition,
@@ -29,11 +29,11 @@ const CORP_ACCENT: Record<CorpTheme, { fill: string; stroke: string; label: stri
   AEGIS: { fill: '#422006', stroke: CORP_ACCENT_HEX.AEGIS, label: 'AEGIS' },
 };
 
-const BOUNDARY_STYLE: Record<BoundaryKind, { label: string; color: string }> = {
-  BULKHEAD: { label: '▲ SEALED INNER-CITY BULKHEAD WALL ▲', color: '#ff6b81' },
-  COLLAPSE_BLOCKADE: { label: '▓▓ COLLAPSED OVERPASS BLOCKADE ▓▓', color: '#fb923c' },
-  JACKKNIFED_CONVOY: { label: '╬ JACKKNIFED EVAC CONVOY WRECKAGE ╬', color: '#facc15' },
-  QUARANTINE_WALL: { label: '── QUARANTINE SECTOR PERIMETER ──', color: '#4ade80' },
+const BOUNDARY_STYLE: Record<BorderKind, { label: string; color: string }> = {
+  CITY_WALL: { label: '▲ SEALED INNER-CITY NORTH WALL ▲', color: '#ff6b81' },
+  RUBBLE_WALL: { label: '▓▓ COLLAPSED RUBBLE WALL ▓▓', color: '#fb923c' },
+  TRUCK_WRECK_WALL: { label: '╬ CRASHED TRUCK WRECKAGE WALL ╬', color: '#facc15' },
+  SECURITY_WALL: { label: '── SECURITY BORDER WALL ──', color: '#4ade80' },
 };
 
 function renderMapToSvg(
@@ -225,9 +225,9 @@ function renderMapToSvg(
         );
       }
 
-      if (u.kind === 'VENTILATION_SHAFT' || u.kind === 'TURBINE_WELL') {
+      if (u.kind === 'FAN_PIT' || u.kind === 'TURBINE_PIT') {
         const pr = u.pitRadius * scale;
-        const accent = u.kind === 'VENTILATION_SHAFT' ? '#fb923c' : '#38bdf8';
+        const accent = u.kind === 'FAN_PIT' ? '#fb923c' : '#38bdf8';
         parts.push(
           `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(pr + 6).toFixed(1)}" fill="none" stroke="${accent}" stroke-opacity="0.4" stroke-width="2" stroke-dasharray="5,3" />`
         );
@@ -238,16 +238,16 @@ function renderMapToSvg(
         for (let b = 0; b < blades; b++) {
           const ang = (b * Math.PI * 2) / blades;
           parts.push(
-            `<line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(cx + Math.cos(ang) * pr * 0.92).toFixed(1)}" y2="${(cy + Math.sin(ang) * pr * 0.92).toFixed(1)}" stroke="${accent}" stroke-opacity="0.65" stroke-width="${u.kind === 'VENTILATION_SHAFT' ? '3.0' : '1.9'}" />`
+            `<line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(cx + Math.cos(ang) * pr * 0.92).toFixed(1)}" y2="${(cy + Math.sin(ang) * pr * 0.92).toFixed(1)}" stroke="${accent}" stroke-opacity="0.65" stroke-width="${u.kind === 'FAN_PIT' ? '3.0' : '1.9'}" />`
           );
         }
         parts.push(
           `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${Math.max(4, pr * 0.22).toFixed(1)}" fill="#1e293b" stroke="${accent}" stroke-width="1.5" />`
         );
         parts.push(
-          `<text x="${cx.toFixed(1)}" y="${(cy + pr + 15).toFixed(1)}" fill="${accent}" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">${u.kind === 'VENTILATION_SHAFT' ? 'VENT FAN' : 'TURBINE WELL'} (${u.depthY}m)</text>`
+          `<text x="${cx.toFixed(1)}" y="${(cy + pr + 15).toFixed(1)}" fill="${accent}" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">${u.kind === 'FAN_PIT' ? 'FAN PIT' : 'TURBINE PIT'} (${u.depthY}m)</text>`
         );
-      } else if (u.kind === 'INCINERATOR_PIT') {
+      } else if (u.kind === 'FURNACE_PIT') {
         const pr = u.pitRadius * scale;
         parts.push(
           `<rect x="${(cx - pr).toFixed(1)}" y="${(cy - pr * 0.78).toFixed(1)}" width="${(pr * 2).toFixed(1)}" height="${(pr * 1.56).toFixed(1)}" fill="#1a0505" stroke="#ef4444" stroke-width="2.2" />`
@@ -258,9 +258,9 @@ function renderMapToSvg(
           );
         }
         parts.push(
-          `<text x="${cx.toFixed(1)}" y="${(cy + pr + 13).toFixed(1)}" fill="#f87171" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">INCINERATOR PIT (${u.depthY}m)</text>`
+          `<text x="${cx.toFixed(1)}" y="${(cy + pr + 13).toFixed(1)}" fill="#f87171" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">FURNACE PIT (${u.depthY}m)</text>`
         );
-      } else if (u.kind === 'SINKHOLE_CHASM') {
+      } else if (u.kind === 'SINKHOLE_PIT') {
         const pr = u.pitRadius * scale;
         const jagged: string[] = [];
         for (let k = 0; k < 12; k++) {
@@ -270,22 +270,22 @@ function renderMapToSvg(
         }
         parts.push(`<polygon points="${jagged.join(' ')}" fill="#020617" stroke="#f43f5e" stroke-width="2" />`);
         parts.push(
-          `<text x="${cx.toFixed(1)}" y="${(cy + pr + 14).toFixed(1)}" fill="#fda4af" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">SINKHOLE (${u.depthY}m)</text>`
+          `<text x="${cx.toFixed(1)}" y="${(cy + pr + 14).toFixed(1)}" fill="#fda4af" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">SINKHOLE PIT (${u.depthY}m)</text>`
         );
-      } else if (u.kind === 'COOLING_BASIN') {
+      } else if (u.kind === 'WATER_BASIN') {
         const rr = u.radius * scale * 0.58;
         parts.push(
           `<rect x="${(cx - rr).toFixed(1)}" y="${(cy - rr * 0.7).toFixed(1)}" width="${(rr * 2).toFixed(1)}" height="${(rr * 1.4).toFixed(1)}" fill="#0c2a3a" stroke="#0ea5e9" stroke-width="1.6" stroke-dasharray="5,3" />`
         );
         parts.push(
-          `<text x="${cx.toFixed(1)}" y="${(cy + 3).toFixed(1)}" fill="#7dd3fc" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">COOLING BASIN</text>`
+          `<text x="${cx.toFixed(1)}" y="${(cy + 3).toFixed(1)}" fill="#7dd3fc" font-family="Consolas,monospace" font-size="9" font-weight="bold" text-anchor="middle">WATER BASIN</text>`
         );
       } else {
-        // SUBSTATION_YARD / PIPE_MANIFOLD_HUB / CARGO_GANTRY_YARD
+        // POWER_YARD / PIPE_STATION / CRANE_YARD
         const labelMap: Record<string, { txt: string; col: string }> = {
-          SUBSTATION_YARD: { txt: 'SUBSTATION YARD', col: '#facc15' },
-          PIPE_MANIFOLD_HUB: { txt: 'PIPE MANIFOLD HUB', col: '#2dd4bf' },
-          CARGO_GANTRY_YARD: { txt: 'CARGO GANTRY YARD', col: '#fb923c' },
+          POWER_YARD: { txt: 'POWER YARD', col: '#facc15' },
+          PIPE_STATION: { txt: 'PIPE STATION', col: '#2dd4bf' },
+          CRANE_YARD: { txt: 'CRANE YARD', col: '#fb923c' },
         };
         const st = labelMap[u.kind] ?? { txt: u.kind, col: '#cbd5e1' };
         parts.push(
@@ -308,41 +308,41 @@ function renderMapToSvg(
       );
     }
 
-    // 3. City Blocks (Mega-COMPOUND & STREET)
+    // 3. City Blocks (COMPOUND & STREET)
     const corpStyle = CORP_ACCENT[layout.corpTheme];
     for (const cb of layout.cityBlocks) {
       const pts = cb.polygon.map((p) => `${tx(p.x).toFixed(1)},${ty(p.z).toFixed(1)}`).join(' ');
       const isComp = cb.archetype === 'COMPOUND';
-      const isSuperMega = cb.compoundTier === 'SUPER_MEGA';
-      const isRareAegisMega = layout.corpTheme === 'AEGIS' && cb.compoundTier === 'MEGA';
-      const isRare = isSuperMega || isRareAegisMega;
+      const isGiant = cb.compoundTier === 'GIANT';
+      const isRareAegisLarge = layout.corpTheme === 'AEGIS' && cb.compoundTier === 'LARGE';
+      const isRare = isGiant || isRareAegisLarge;
       const neighborhoodFill =
-        cb.neighborhood === 'CANYON_CORE'
+        cb.neighborhood === 'DOWNTOWN'
           ? '#1a273b'
-          : cb.neighborhood === 'SPRAWL_MAZE'
+          : cb.neighborhood === 'RESIDENTIAL'
             ? '#242230'
             : '#1e293b';
       const neighborhoodStroke =
-        cb.neighborhood === 'CANYON_CORE'
+        cb.neighborhood === 'DOWNTOWN'
           ? '#60a5fa'
-          : cb.neighborhood === 'SPRAWL_MAZE'
+          : cb.neighborhood === 'RESIDENTIAL'
             ? '#a78bfa'
             : '#64748b';
       const strokeCol = isRare ? '#f472b6' : isComp ? corpStyle.stroke : neighborhoodStroke;
       const fillCol = isRare ? '#3b0764' : isComp ? corpStyle.fill : neighborhoodFill;
       const streetTag =
-        cb.neighborhood === 'CANYON_CORE'
-          ? 'CORE'
-          : cb.neighborhood === 'SPRAWL_MAZE'
-            ? 'SPRAWL'
-            : 'CARGO';
-      const compLabel = isSuperMega
-        ? `${corpStyle.label} MEGA-MEGA`
-        : isRareAegisMega
-          ? `${corpStyle.label} RARE MEGA`
+        cb.neighborhood === 'DOWNTOWN'
+          ? 'DOWNTOWN'
+          : cb.neighborhood === 'RESIDENTIAL'
+            ? 'RESIDENTIAL'
+            : 'INDUSTRIAL';
+      const compLabel = isGiant
+        ? `${corpStyle.label} GIANT`
+        : isRareAegisLarge
+          ? `${corpStyle.label} RARE LARGE`
           : cb.compoundTier === 'STANDARD'
             ? `${corpStyle.label} COMPOUND`
-            : `${corpStyle.label} MEGA`;
+            : `${corpStyle.label} LARGE`;
       parts.push(
         `<polygon points="${pts}" fill="${fillCol}" fill-opacity="${isComp ? '0.82' : '0.72'}" stroke="${strokeCol}" stroke-width="${isRare ? '3.4' : isComp ? '2.2' : '1.1'}" />`
       );
@@ -432,9 +432,9 @@ function renderMapToSvg(
     for (const pipe of layout.overheadPipes) {
       const pts = pipe.points.map((p) => `${tx(p.x).toFixed(1)},${ty(p.z).toFixed(1)}`).join(' ');
       const col =
-        pipe.kind === 'STEAM_CONDUIT'
+        pipe.kind === 'STEAM_PIPE'
           ? '#2dd4bf'
-          : pipe.kind === 'COOLANT_MAIN'
+          : pipe.kind === 'COOLANT_PIPE'
             ? '#38bdf8'
             : '#facc15';
       parts.push(

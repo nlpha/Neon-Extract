@@ -1,7 +1,7 @@
 import {
   SKELETON_STYLES,
   type ArteryCrossing,
-  type BoundaryKind,
+  type BorderKind,
   type CardinalSide,
   type EvacCheckpoint,
   type MapArtery,
@@ -12,7 +12,6 @@ import type { Vec2 } from '../mapSchema.js';
 import {
   HALF_SIZE,
   clamp,
-  clipLineToBox,
   intersectSegments,
   randRange,
   round2,
@@ -57,7 +56,7 @@ interface HighwayMouth {
  * and the abandoned evacuation checkpoint.
  */
 export function generateArteries(
-  canonicalBoundaries: Record<CardinalSide, BoundaryKind>,
+  canonicalBoundaries: Record<CardinalSide, BorderKind>,
   hasBulkhead: boolean,
   rng: Rng,
   blocks: MapColliderBlock[],
@@ -89,7 +88,7 @@ export function generateArteries(
   let railHwyHit: { x: number; z: number; hwySegIdx: number; railT: number; hwySegT: number } | null =
     null;
 
-  if (skeletonStyle === 'CROSS_GRID') {
+  if (skeletonStyle === 'CROSS_ROAD') {
     x1 = round2(randRange(rng, -162, -70));
     x2 = round2(randRange(rng, 70, 162));
     const z0 = round2(randRange(rng, -78, 70));
@@ -108,33 +107,8 @@ export function generateArteries(
       { edge: 'E', from: hwyPoints[3], to: hwyPoints[2] },
     ];
     focalPoints.push({ x: x1, z: z1 }, { x: x2, z: z2 });
-  } else if (skeletonStyle === 'DIAGONAL_SLASH') {
-    // Bold ~38-42 deg corner-to-corner slash (keeps z >= -(HALF_SIZE - 86) so it never breaches North Bulkhead)
-    const slashSign = rng() < 0.5 ? 1 : -1;
-    x1 = round2(randRange(rng, -138, -68));
-    x2 = round2(randRange(rng, 68, 138));
-    const maxDiagZ = HALF_SIZE - 86;
-    const minDiagZ = HALF_SIZE - 142;
-    const z0 = round2(slashSign * randRange(rng, -maxDiagZ, -minDiagZ));
-    const z3 = round2(-slashSign * randRange(rng, -maxDiagZ, -minDiagZ));
-    const lerpZ = (x: number): number => z0 + (z3 - z0) * ((x + edgeSpan) / (edgeSpan * 2));
-    const midClampZ = HALF_SIZE - 130;
-    z1 = round2(clamp(lerpZ(x1) + randRange(rng, -14, 14), -midClampZ, midClampZ));
-    z2 = round2(clamp(lerpZ(x2) + randRange(rng, -14, 14), -midClampZ, midClampZ));
-
-    hwyPoints = [
-      { x: -edgeSpan, z: z0 },
-      { x: x1, z: z1 },
-      { x: x2, z: z2 },
-      { x: edgeSpan, z: z3 },
-    ];
-    mouths = [
-      { edge: 'W', from: hwyPoints[0], to: hwyPoints[1] },
-      { edge: 'E', from: hwyPoints[3], to: hwyPoints[2] },
-    ];
-    focalPoints.push({ x: x1, z: z1 }, { x: x2, z: z2 });
   } else {
-    // T_JUNCTION: Straight/gently-angled W->E highway + wide N/S T-stem into central hub
+    // T_ROAD: Straight/gently-angled W->E highway + wide N/S T-stem into central hub
     const z0 = round2(randRange(rng, -70, 70));
     const z3 = round2(randRange(rng, -70, 70));
     const hubX = round2(randRange(rng, -64, 64));
@@ -173,9 +147,9 @@ export function generateArteries(
   };
   arteries.push(highway);
 
-  // For T_JUNCTION, emit the T-stem as a secondary at-grade HIGHWAY branch so the T-intersection
-  // is unmistakably distinct from CROSS_GRID (with its own roadbed, lane dashes, and cover)
-  if (skeletonStyle === 'T_JUNCTION' && tStem) {
+  // For T_ROAD, emit the T-stem as a secondary at-grade HIGHWAY branch so the T-intersection
+  // is unmistakably distinct from CROSS_ROAD (with its own roadbed, lane dashes, and cover)
+  if (skeletonStyle === 'T_ROAD' && tStem) {
     const tBranch: MapArtery = {
       id: 'artery_highway_branch',
       kind: 'HIGHWAY',
@@ -190,7 +164,7 @@ export function generateArteries(
   // Supports both crossing (N-S / counter-diagonal) and non-crossing parallel modes (>=115m clearance).
   let railCrossesHighway = false;
   if (!rail) {
-    const railChance = skeletonStyle === 'T_JUNCTION' ? 0.62 : 0.75;
+    const railChance = skeletonStyle === 'T_ROAD' ? 0.62 : 0.75;
     const spawnRail = hasRailOverride !== undefined ? hasRailOverride : rng() < railChance;
     if (spawnRail) {
       const railWidth = round2(randRange(rng, 25, 30));
@@ -202,61 +176,37 @@ export function generateArteries(
       let railB: Vec2 | null = null;
 
       if (!wantCross) {
-        // Non-crossing parallel railway separated >= 145-245m from the highway
-        if (skeletonStyle === 'DIAGONAL_SLASH') {
-          const hStart = hwyPoints[0];
-          const hEnd = hwyPoints[hwyPoints.length - 1];
-          const hDx = hEnd.x - hStart.x;
-          const hDz = hEnd.z - hStart.z;
-          const hLen = Math.hypot(hDx, hDz) || 1;
-          const ux = hDx / hLen;
-          const uz = hDz / hLen;
-          const nx = -uz;
-          const nz = ux;
-          const sideSign = rng() < 0.5 ? 1 : -1;
-          const offset = randRange(rng, 200, 245);
-          const shiftedOrigin: Vec2 = {
-            x: nx * sideSign * offset,
-            z: nz * sideSign * offset,
-          };
-          const clipped = clipLineToBox(shiftedOrigin, ux, uz, -railSpan, railSpan, northZ, southZ, 200);
-          if (clipped) {
-            railA = clipped.a;
-            railB = clipped.b;
-          }
+        // CROSS_ROAD or T_ROAD: W -> E parallel rail on the side with ample clearance
+        const hwyZs = hwyPoints.map((p) => p.z);
+        const minHwyZ = Math.min(...hwyZs);
+        const maxHwyZ = Math.max(...hwyZs);
+        const northLimit = hasBulkhead ? -(HALF_SIZE - 90) : -(HALF_SIZE - 76);
+        const southLimit = HALF_SIZE - 76;
+        const northAvail = minHwyZ - northLimit;
+        const southAvail = southLimit - maxHwyZ;
+
+        // On T_ROAD, always place parallel rail on the side opposite tStem.side
+        let placeNorth: boolean;
+        if (skeletonStyle === 'T_ROAD' && tStem) {
+          placeNorth = tStem.side === 'S';
+        } else if (northAvail >= 160 && southAvail >= 160) {
+          placeNorth = rng() < 0.5;
         } else {
-          // CROSS_GRID or T_JUNCTION: W -> E parallel rail on the side with ample clearance
-          const hwyZs = hwyPoints.map((p) => p.z);
-          const minHwyZ = Math.min(...hwyZs);
-          const maxHwyZ = Math.max(...hwyZs);
-          const northLimit = hasBulkhead ? -(HALF_SIZE - 90) : -(HALF_SIZE - 76);
-          const southLimit = HALF_SIZE - 76;
-          const northAvail = minHwyZ - northLimit;
-          const southAvail = southLimit - maxHwyZ;
+          placeNorth = northAvail > southAvail;
+        }
 
-          // On T_JUNCTION, always place parallel rail on the side opposite tStem.side
-          let placeNorth: boolean;
-          if (skeletonStyle === 'T_JUNCTION' && tStem) {
-            placeNorth = tStem.side === 'S';
-          } else if (northAvail >= 160 && southAvail >= 160) {
-            placeNorth = rng() < 0.5;
-          } else {
-            placeNorth = northAvail > southAvail;
-          }
-
-          if (placeNorth && minHwyZ - northLimit >= 140) {
-            const rz = clamp(minHwyZ - randRange(rng, 165, 210), northLimit, -175);
-            const zL = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
-            const zR = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
-            railA = { x: -railSpan, z: zL };
-            railB = { x: railSpan, z: zR };
-          } else if (!placeNorth && southLimit - maxHwyZ >= 140) {
-            const rz = clamp(maxHwyZ + randRange(rng, 165, 210), 175, southLimit);
-            const zL = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
-            const zR = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
-            railA = { x: -railSpan, z: zL };
-            railB = { x: railSpan, z: zR };
-          }
+        if (placeNorth && minHwyZ - northLimit >= 140) {
+          const rz = clamp(minHwyZ - randRange(rng, 165, 210), northLimit, -175);
+          const zL = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
+          const zR = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
+          railA = { x: -railSpan, z: zL };
+          railB = { x: railSpan, z: zR };
+        } else if (!placeNorth && southLimit - maxHwyZ >= 140) {
+          const rz = clamp(maxHwyZ + randRange(rng, 165, 210), 175, southLimit);
+          const zL = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
+          const zR = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
+          railA = { x: -railSpan, z: zL };
+          railB = { x: railSpan, z: zR };
         }
       }
 
@@ -264,7 +214,7 @@ export function generateArteries(
         // Crossing N->S (or counter-diagonal) railway — keep crossing >= 80m clear of boulevards (x1, x2) and T-hub
         railCrossesHighway = true;
         const avoidXs: number[] =
-          skeletonStyle === 'T_JUNCTION' && tStem ? [tStem.hub.x] : [x1, x2];
+          skeletonStyle === 'T_ROAD' && tStem ? [tStem.hub.x] : [x1, x2];
 
         const hwyCrossX = (a: Vec2, b: Vec2): number | null => {
           for (let s = 0; s < hwyPoints.length - 1; s++) {
@@ -280,13 +230,7 @@ export function generateArteries(
         for (let attempt = 0; attempt < 24; attempt++) {
           let candA: Vec2;
           let candB: Vec2;
-          if (skeletonStyle === 'DIAGONAL_SLASH') {
-            const hwyGoingSE = hwyPoints[0].z < hwyPoints[hwyPoints.length - 1].z;
-            const xTop = round2(hwyGoingSE ? randRange(rng, 100, 260) : randRange(rng, -260, -100));
-            const xBot = round2(hwyGoingSE ? randRange(rng, -260, -100) : randRange(rng, 100, 260));
-            candA = { x: xTop, z: northZ };
-            candB = { x: xBot, z: southZ };
-          } else if (skeletonStyle === 'T_JUNCTION' && tStem) {
+          if (skeletonStyle === 'T_ROAD' && tStem) {
             const sideSign = tStem.hub.x >= 0 ? -1 : 1;
             const xTop = round2(clamp(sideSign * randRange(rng, 135, 255), -260, 260));
             const xBot = round2(clamp(sideSign * randRange(rng, 120, 245), -260, 260));
@@ -408,7 +352,7 @@ export function generateArteries(
     }
   }
 
-  // Add central hub intersection crossing for DOGLEG_BEND and T_JUNCTION
+  // Add central hub intersection crossing for T_ROAD
   if (hubPoint) {
     const seg0 = hwyPoints[0];
     const seg1 = hwyPoints[1];
@@ -425,8 +369,8 @@ export function generateArteries(
     });
   }
 
-  // Populate medians/wrecks & crossing along T_JUNCTION secondary highway branch
-  if (skeletonStyle === 'T_JUNCTION' && tStem) {
+  // Populate medians/wrecks & crossing along T_ROAD secondary highway branch
+  if (skeletonStyle === 'T_ROAD' && tStem) {
     const a = tStem.hub;
     const b = tStem.end;
     const segLen = Math.hypot(b.x - a.x, b.z - a.z);
@@ -482,9 +426,9 @@ export function generateArteries(
     }
   }
 
-  // Attach EvacCheckpoint cleanly to a valid non-Bulkhead highway mouth
-  const validMouths = mouths.filter((m) => canonicalBoundaries[m.edge] !== 'BULKHEAD');
-  const convoyMouth = validMouths.find((m) => canonicalBoundaries[m.edge] === 'JACKKNIFED_CONVOY');
+  // Attach EvacCheckpoint cleanly to a valid non-City-Wall highway mouth
+  const validMouths = mouths.filter((m) => canonicalBoundaries[m.edge] !== 'CITY_WALL');
+  const convoyMouth = validMouths.find((m) => canonicalBoundaries[m.edge] === 'TRUCK_WRECK_WALL');
   const chosenMouth =
     convoyMouth ??
     validMouths[Math.floor(rng() * validMouths.length) % validMouths.length] ??

@@ -1115,8 +1115,8 @@ export function buildOrganicLayoutLayer(
       ring.translate(u.x, 0.08, u.z);
       utilRimGeos.push(normalizeForMerge(ring));
 
-      // Radial fan / turbine blades inside VENTILATION_SHAFT or TURBINE_WELL
-      if (u.kind === 'VENTILATION_SHAFT' || u.kind === 'TURBINE_WELL') {
+      // Radial fan / turbine blades inside FAN_PIT or TURBINE_PIT
+      if (u.kind === 'FAN_PIT' || u.kind === 'TURBINE_PIT') {
         const blades = u.bladeCount ?? 6;
         for (let b = 0; b < blades; b++) {
           const ang = (b / blades) * Math.PI * 2;
@@ -1125,12 +1125,12 @@ export function buildOrganicLayoutLayer(
           blade.translate(u.x, 0.07, u.z);
           utilRimGeos.push(normalizeForMerge(blade));
         }
-      } else if (u.kind === 'INCINERATOR_PIT') {
+      } else if (u.kind === 'FURNACE_PIT') {
         const ember = new THREE.CylinderGeometry(u.pitRadius * 0.62, u.pitRadius * 0.62, 0.04, 16);
         ember.translate(u.x, 0.065, u.z);
         utilGlowGeos.push(normalizeForMerge(ember));
       }
-    } else if (u.kind === 'COOLING_BASIN') {
+    } else if (u.kind === 'WATER_BASIN') {
       const basin = new THREE.CylinderGeometry(u.radius * 0.62, u.radius * 0.62, 0.05, 18);
       basin.translate(u.x, 0.06, u.z);
       utilVoidGeos.push(normalizeForMerge(basin));
@@ -1322,7 +1322,7 @@ export function buildOrganicLayoutLayer(
     }
   }
   for (const u of layout.cityUtilities) {
-    if (u.kind === 'INCINERATOR_PIT') {
+    if (u.kind === 'FURNACE_PIT') {
       ctx.atmosphere.sodiumAnchors.push({ x: u.x, y: 5.5, z: u.z });
     } else {
       ctx.atmosphere.vaultAnchors.push({ x: u.x, y: 6.5, z: u.z });

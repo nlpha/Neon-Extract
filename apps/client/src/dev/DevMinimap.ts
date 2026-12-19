@@ -1,17 +1,17 @@
 import {
   CORP_ACCENT_HEX,
-  type BrutalistBlockLayout,
   type MapDefinition,
+  type StreetBlockLayout,
 } from '@neon-extract/shared';
 import type { FusedBuildingComplex } from './ScaleInspector.js';
 
 export const MINIMAP_RES = 640;
 
-const BLOCK_LAYOUT_BADGE: Record<BrutalistBlockLayout, { tag: string; color: string }> = {
-  MONOLITH_SLAB: { tag: 'MON', color: '#60a5fa' },
-  SERVICE_TRENCH: { tag: 'TRN', color: '#c084fc' },
-  INDUSTRIAL_YARD: { tag: 'YRD', color: '#fbbf24' },
-  GREEDY_FALLBACK: { tag: 'GRD', color: '#94a3b8' },
+const BLOCK_LAYOUT_BADGE: Record<StreetBlockLayout, { tag: string; color: string }> = {
+  TOWER_BLOCK: { tag: 'TWR', color: '#60a5fa' },
+  ALLEY_BLOCK: { tag: 'ALY', color: '#c084fc' },
+  WAREHOUSE_YARD: { tag: 'WRH', color: '#fbbf24' },
+  AUTO_FILL: { tag: 'AUT', color: '#94a3b8' },
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -214,8 +214,8 @@ export class DevMinimap {
       for (const cb of layout.cityBlocks) {
         tracePoly(ctx, cb.polygon, t);
         if (cb.archetype === 'COMPOUND') {
-          const isSuperMega = cb.compoundTier === 'SUPER_MEGA';
-          const isRare = isSuperMega || (layout.corpTheme === 'AEGIS' && cb.compoundTier === 'MEGA');
+          const isGiant = cb.compoundTier === 'GIANT';
+          const isRare = isGiant || (layout.corpTheme === 'AEGIS' && cb.compoundTier === 'LARGE');
           ctx.fillStyle = isRare ? 'rgba(88, 28, 135, 0.48)' : 'rgba(15, 23, 42, 0.88)';
           ctx.strokeStyle = isRare ? '#f472b6' : corpCol;
           ctx.lineWidth = isRare ? 3.2 : 2.0;
@@ -233,13 +233,13 @@ export class DevMinimap {
             ctx.fillStyle = '#f9a8d4';
             ctx.font = 'bold 14px Consolas, monospace';
             ctx.textAlign = 'center';
-            ctx.fillText(isSuperMega ? 'MEGA+' : 'MEGA', sx(cb.centroid.x), sz(cb.centroid.z) + 5);
+            ctx.fillText(isGiant ? 'GIANT' : 'LARGE', sx(cb.centroid.x), sz(cb.centroid.z) + 5);
           }
         } else {
-          if (cb.neighborhood === 'CANYON_CORE') {
+          if (cb.neighborhood === 'DOWNTOWN') {
             ctx.fillStyle = '#182538';
             ctx.strokeStyle = 'rgba(96, 165, 250, 0.55)';
-          } else if (cb.neighborhood === 'SPRAWL_MAZE') {
+          } else if (cb.neighborhood === 'RESIDENTIAL') {
             ctx.fillStyle = '#231f30';
             ctx.strokeStyle = 'rgba(167, 139, 250, 0.5)';
           } else {
@@ -327,14 +327,14 @@ export class DevMinimap {
       for (const cb of layout.cityBlocks) {
         if (cb.archetype === 'COMPOUND') {
           const tier = cb.compoundTier ?? 'STANDARD';
-          const tierTag = tier === 'SUPER_MEGA' ? 'MEGA+' : tier === 'MEGA' ? 'MEGA' : 'COMP';
+          const tierTag = tier === 'GIANT' ? 'GIANT' : tier === 'LARGE' ? 'LARGE' : 'COMP';
           const shortVar = cb.blockLayoutVariant ? `·${cb.blockLayoutVariant.slice(0, 3)}` : '';
           const label = `${tierTag}${shortVar}`;
           const bx = sx(cb.centroid.x);
           const bz = sz(cb.centroid.z);
           const tw = Math.max(46, label.length * 7 + 8);
           const th = 15;
-          const borderCol = tier === 'SUPER_MEGA' ? '#f472b6' : CORP_ACCENT_HEX[layout.corpTheme];
+          const borderCol = tier === 'GIANT' ? '#f472b6' : CORP_ACCENT_HEX[layout.corpTheme];
           ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
           ctx.fillRect(bx - tw * 0.5, bz - th * 0.5, tw, th);
           ctx.strokeStyle = borderCol;

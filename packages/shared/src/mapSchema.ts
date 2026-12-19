@@ -26,38 +26,62 @@ export type MapOrientationDeg = 0 | 90 | 180 | 270;
 export const MAP_ORIENTATIONS: readonly MapOrientationDeg[] = [0, 90, 180, 270];
 
 export type BlockArchetype = 'STREET' | 'COMPOUND';
-export type NeighborhoodKind = 'CANYON_CORE' | 'SPRAWL_MAZE' | 'CARGO_FRINGE';
-export type BrutalistBlockLayout =
-  | 'MONOLITH_SLAB'
-  | 'SERVICE_TRENCH'
-  | 'INDUSTRIAL_YARD'
-  | 'GREEDY_FALLBACK';
-export type SkeletonStyle = 'CROSS_GRID' | 'DIAGONAL_SLASH' | 'T_JUNCTION';
+export type DistrictStyle = 'DOWNTOWN' | 'RESIDENTIAL' | 'INDUSTRIAL';
+export type StreetBlockLayout =
+  | 'TOWER_BLOCK'
+  | 'ALLEY_BLOCK'
+  | 'WAREHOUSE_YARD'
+  | 'AUTO_FILL';
+export type TowerBlockVariant =
+  | 'STEPPED_TOWER'
+  | 'CENTER_TOWER'
+  | 'TWIN_TOWERS'
+  | 'PARALLEL_TOWERS'
+  | 'TOWER_GRID';
+export type AlleyBlockVariant = 'STRAIGHT_ALLEY' | 'CROSS_ALLEY' | 'Z_ALLEY';
+export type WarehouseYardVariant =
+  | 'SINGLE_WAREHOUSE'
+  | 'DUAL_WAREHOUSE'
+  | 'CORNER_WAREHOUSE';
+export type CompoundLayoutVariant =
+  | 'TWIN_TOWER_PLAZA'
+  | 'HQ_GRID'
+  | 'MAIN_TOWER'
+  | 'OFFICE_GRID'
+  | 'FACTORY_YARD'
+  | 'CENTER_HQ'
+  | 'TWIN_WINGS'
+  | 'CARGO_DEPOT';
+export type BlockLayoutVariant =
+  | TowerBlockVariant
+  | AlleyBlockVariant
+  | WarehouseYardVariant
+  | CompoundLayoutVariant;
+export type SkeletonStyle = 'CROSS_ROAD' | 'T_ROAD';
 export const SKELETON_STYLES: readonly SkeletonStyle[] = [
-  'CROSS_GRID',
-  'DIAGONAL_SLASH',
-  'T_JUNCTION',
+  'CROSS_ROAD',
+  'T_ROAD',
 ];
 export type ArteryKind = 'HIGHWAY' | 'FREIGHT_RAIL';
 export type CrossingKind = 'INTERSECTION' | 'GRADE_CROSSING';
-export type BoundaryKind =
-  | 'BULKHEAD'
-  | 'COLLAPSE_BLOCKADE'
-  | 'JACKKNIFED_CONVOY'
-  | 'QUARANTINE_WALL';
+export type BorderKind =
+  | 'CITY_WALL'
+  | 'RUBBLE_WALL'
+  | 'TRUCK_WRECK_WALL'
+  | 'SECURITY_WALL';
 
 export type CityUtilityKind =
-  | 'VENTILATION_SHAFT'
-  | 'TURBINE_WELL'
-  | 'INCINERATOR_PIT'
-  | 'SINKHOLE_CHASM'
-  | 'SUBSTATION_YARD'
-  | 'PIPE_MANIFOLD_HUB'
-  | 'CARGO_GANTRY_YARD'
-  | 'COOLING_BASIN';
+  | 'FAN_PIT'
+  | 'TURBINE_PIT'
+  | 'FURNACE_PIT'
+  | 'SINKHOLE_PIT'
+  | 'PIPE_STATION'
+  | 'POWER_YARD'
+  | 'CRANE_YARD'
+  | 'WATER_BASIN';
 
 export type CompoundEntryKind = 'GATE' | 'BREACH';
-export type CompoundTier = 'STANDARD' | 'MEGA' | 'SUPER_MEGA';
+export type CompoundTier = 'STANDARD' | 'LARGE' | 'GIANT';
 export type ObjectiveAnchorKind = 'COMPOUND_CORE' | 'UTILITY_HUB' | 'CHECKPOINT' | 'TRANSIT';
 
 /** Locked to axis-aligned rotations for legacy FULL_WALL blocks. */
@@ -182,9 +206,9 @@ export interface CityBlock {
   polygon: Vec2[];
   centroid: Vec2;
   area: number;
-  neighborhood?: NeighborhoodKind;
-  blockLayout?: BrutalistBlockLayout;
-  blockLayoutVariant?: string;
+  neighborhood?: DistrictStyle;
+  blockLayout?: StreetBlockLayout;
+  blockLayoutVariant?: BlockLayoutVariant;
   corpTheme?: CorpTheme;
   compoundTier?: CompoundTier;
   gates?: CompoundGate[];
@@ -198,13 +222,13 @@ export interface CityUtilitySite {
   radius: number; // Outer reserved clearing radius
   pitRadius: number; // Impassable y<0 shaft/chasm radius (0 for walkable utility yards)
   depthY: number; // Visual depth below y=0 (negative for pits, 0 for at-grade yards)
-  bladeCount?: number; // Turbine blades for VENTILATION_SHAFT / TURBINE_WELL
+  bladeCount?: number; // Turbine blades for FAN_PIT / TURBINE_PIT
   polygon?: Vec2[]; // Reserved open parcel polygon
 }
 
 export interface OverheadPipeRun {
   id: string;
-  kind: 'STEAM_CONDUIT' | 'COOLANT_MAIN' | 'POWER_TRUSS';
+  kind: 'STEAM_PIPE' | 'COOLANT_PIPE' | 'POWER_BRIDGE';
   elevationY: number; // > 4.0m visual-only overhead infrastructure (zero y=0 collision)
   width: number;
   points: Vec2[];
@@ -256,7 +280,7 @@ export interface MapLayoutMetadata {
   orientationDeg: MapOrientationDeg;
   skeletonStyle: SkeletonStyle;
   bulkheadEdge: CardinalSide | null;
-  boundaries: Record<CardinalSide, BoundaryKind>;
+  boundaries: Record<CardinalSide, BorderKind>;
   arteries: MapArtery[];
   boulevards?: BoulevardCorridor[];
   localRoads?: LocalRoadSegment[];

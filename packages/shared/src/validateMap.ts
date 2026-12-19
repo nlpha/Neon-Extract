@@ -240,8 +240,8 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     if (!VALID_SKELETON_STYLES.has(layout.skeletonStyle)) {
       errors.push(`Invalid layout skeletonStyle '${String(layout.skeletonStyle)}'`);
     }
-    if (layout.bulkheadEdge !== null && layout.boundaries[layout.bulkheadEdge] !== 'BULKHEAD') {
-      errors.push(`bulkheadEdge '${layout.bulkheadEdge}' must have boundary kind 'BULKHEAD'`);
+    if (layout.bulkheadEdge !== null && layout.boundaries[layout.bulkheadEdge] !== 'CITY_WALL') {
+      errors.push(`bulkheadEdge '${layout.bulkheadEdge}' must have border kind 'CITY_WALL'`);
     }
     if (
       layout.bulkheadEdge !== null &&

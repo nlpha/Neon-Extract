@@ -163,10 +163,16 @@ export class HttpRouter {
           typeof body.hasBulkhead === 'boolean' ? body.hasBulkhead : undefined;
         const rawStyle =
           typeof body.skeletonStyle === 'string' ? body.skeletonStyle.trim().toUpperCase() : undefined;
+        const normalizedStyle =
+          rawStyle === 'CROSS_GRID'
+            ? 'CROSS_ROAD'
+            : rawStyle === 'T_JUNCTION'
+              ? 'T_ROAD'
+              : rawStyle;
         const skeletonStyle: SkeletonStyle | undefined = SKELETON_STYLES.includes(
-          rawStyle as SkeletonStyle
+          normalizedStyle as SkeletonStyle
         )
-          ? (rawStyle as SkeletonStyle)
+          ? (normalizedStyle as SkeletonStyle)
           : undefined;
 
         const hasRail = typeof body.hasRail === 'boolean' ? body.hasRail : undefined;

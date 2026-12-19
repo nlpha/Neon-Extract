@@ -16,9 +16,9 @@ import {
   round2,
   splitConvexPolygon,
   subdivideBSP,
+  type LargeLot,
   type Rng,
   type StreetCutSegment,
-  type SuperDraft,
 } from './primitives.js';
 
 export interface OrganicCarvingInput {
@@ -37,16 +37,16 @@ export interface OrganicCarvingInput {
 }
 
 export interface OrganicCarvingResult {
-  superDrafts: SuperDraft[];
+  largeLots: LargeLot[];
   boulevards: BoulevardCorridor[];
   collectorCuts: StreetCutSegment[];
 }
 
 /**
  * Stage 3: Carves the playable map area along the active skeleton's arteries & primary avenues,
- * then subdivides macro-sectors into strictly convex super-block drafts.
+ * then subdivides macro-sectors into strictly convex large lots.
  */
-export function carveOrganicSuperDrafts(
+export function carveOrganicLargeLots(
   input: OrganicCarvingInput,
   rng: Rng
 ): OrganicCarvingResult {
@@ -102,34 +102,16 @@ export function carveOrganicSuperDrafts(
   // Proven clearance around Highway bends & evac checkpoints (paved shoulder apron fills the edge visually)
   const hwyRoadGap = highway.width + 9.0;
 
-  if (skeletonStyle === 'CROSS_GRID' || skeletonStyle === 'DIAGONAL_SLASH') {
+  if (skeletonStyle === 'CROSS_ROAD') {
     const gap1 = round2(randRange(rng, 16.0, 18.5));
     const gap2 = round2(randRange(rng, 16.0, 18.5));
 
-    let tilt1: number;
-    let tilt2: number;
-    if (skeletonStyle === 'DIAGONAL_SLASH') {
-      // Clean perpendicular boulevards to the diagonal highway slash (no messy skew)
-      const hwyGoingSE = hwyPoints[0].z < hwyPoints[hwyPoints.length - 1].z;
-      const baseTilt = hwyGoingSE ? 0.42 : -0.42;
-      tilt1 = baseTilt;
-      tilt2 = baseTilt;
-    } else {
-      // CROSS_GRID: crisp orthogonal N-S boulevards matching a real city street grid
-      tilt1 = 0;
-      tilt2 = 0;
-    }
+    // CROSS_ROAD: crisp orthogonal N-S boulevards matching a real city street grid
+    recordBoulevard({ x: x1, z: z1 }, 1, 0, gap1);
+    recordBoulevard({ x: x2, z: z2 }, 1, 0, gap2);
 
-    const n1x = Math.cos(tilt1);
-    const n1z = Math.sin(tilt1);
-    const n2x = Math.cos(tilt2);
-    const n2z = Math.sin(tilt2);
-
-    recordBoulevard({ x: x1, z: z1 }, n1x, n1z, gap1);
-    recordBoulevard({ x: x2, z: z2 }, n2x, n2z, gap2);
-
-    const [midEast, westStrip] = splitConvexPolygon(playableRect, { x: x1, z: z1 }, n1x, n1z, gap1);
-    const [eastStrip, midStrip] = splitConvexPolygon(midEast, { x: x2, z: z2 }, n2x, n2z, gap2);
+    const [midEast, westStrip] = splitConvexPolygon(playableRect, { x: x1, z: z1 }, 1, 0, gap1);
+    const [eastStrip, midStrip] = splitConvexPolygon(midEast, { x: x2, z: z2 }, 1, 0, gap2);
 
     const stripSpecs: Array<{ poly: Vec2[]; segIdx: number }> = [
       { poly: westStrip, segIdx: 0 },
@@ -150,7 +132,7 @@ export function carveOrganicSuperDrafts(
       if (southHalf.length >= 3) macroSectors.push(southHalf);
     }
   } else {
-    // T_JUNCTION: Split along straight/gently-angled W->E highway first, then T-stem on stemSide
+    // T_ROAD: Split along straight/gently-angled W->E highway first, then T-stem on stemSide
     const p0 = hwyPoints[0];
     const pEnd = hwyPoints[hwyPoints.length - 1];
     const len = Math.hypot(pEnd.x - p0.x, pEnd.z - p0.z);
@@ -189,7 +171,7 @@ export function carveOrganicSuperDrafts(
       let cutLeftX = clamp(hubX - randRange(rng, 125, 165), -250, -80);
       let cutRightX = clamp(hubX + randRange(rng, 125, 165), 80, 250);
 
-      // Avoid 3-way boulevard+rail+highway collisions on T_JUNCTION
+      // Avoid 3-way boulevard+rail+highway collisions on T_ROAD
       if (rail && railCrossesHighway && rail.points.length >= 2) {
         const railMidX = (rail.points[0].x + rail.points[1].x) * 0.5;
         if (Math.abs(cutLeftX - railMidX) < 70) {
@@ -275,8 +257,8 @@ export function carveOrganicSuperDrafts(
     }
   });
 
-  // Classify each SuperDraft into 1 of 4 macro-quadrants (0, 1, 2, 3) tailored to each
-  // skeletonStyle so compounds always sit across major roads (highway + crossing rail / T-stem / slash axis).
+  // Classify each LargeLot into 1 of 4 macro-quadrants (0, 1, 2, 3) tailored to each
+  // skeletonStyle so compounds always sit across major roads (highway + crossing rail / T-stem).
   const hwyStart = hwyPoints[0];
   const hwyEnd = hwyPoints[hwyPoints.length - 1];
   const hwyDx = hwyEnd.x - hwyStart.x;
@@ -288,7 +270,7 @@ export function carveOrganicSuperDrafts(
 
     // Axis 2: perpendicular / secondary road split tailored to the active skeletonStyle
     let secondAxis: number;
-    if (skeletonStyle === 'T_JUNCTION' && tStem) {
+    if (skeletonStyle === 'T_ROAD' && tStem) {
       secondAxis = c.x >= tStem.hub.x ? 1 : 0;
     } else if (rail && railCrossesHighway) {
       const rA = rail.points[0];
@@ -296,16 +278,13 @@ export function carveOrganicSuperDrafts(
       const rDx = rB.x - rA.x;
       const rDz = rB.z - rA.z;
       secondAxis = (c.x - rA.x) * rDz - (c.z - rA.z) * rDx >= 0 ? 1 : 0;
-    } else if (skeletonStyle === 'DIAGONAL_SLASH') {
-      // Split along the diagonal slash's perpendicular midline
-      secondAxis = c.x * hwyDx + c.z * hwyDz >= 0 ? 1 : 0;
     } else {
       secondAxis = c.x >= 0 ? 1 : 0;
     }
     return southOfHwy * 2 + secondAxis;
   };
 
-  const superDrafts = taggedBlocks
+  const largeLots = taggedBlocks
     .map(({ poly, sectorId }, idx) => {
       const inset = insetConvexPolygon(poly, 0.8);
       if (inset.length < 3 || !isConvexPolygon(inset)) return null;
@@ -321,10 +300,10 @@ export function carveOrganicSuperDrafts(
         area: round2(polygonArea(inset)),
         inradius: polygonInradius(inset),
         bulkheadProximity: clamp((maxZ - c.z) / Math.max(1, maxZ - minZ), 0, 1),
-        role: 'STREET_PARENT' as SuperDraft['role'],
+        role: 'STREET_PARENT' as LargeLot['role'],
       };
     })
-    .filter((d): d is SuperDraft => d !== null);
+    .filter((d): d is LargeLot => d !== null);
 
-  return { superDrafts, boulevards, collectorCuts };
+  return { largeLots, boulevards, collectorCuts };
 }

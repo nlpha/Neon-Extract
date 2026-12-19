@@ -134,7 +134,7 @@ export const CITYSCAPE_ASSET_SLOTS: readonly CityscapeAssetSlot[] = [
     role: 'MID_COVER',
     typicalSize: '9.0 × 2.8 × 2.2m',
     glbTarget: true,
-    notes: 'High-voltage transformer banks inside SUBSTATION_YARD sites.',
+    notes: 'High-voltage transformer banks inside POWER_YARD sites.',
   },
   {
     id: 'gantry_container_stack',
@@ -143,7 +143,7 @@ export const CITYSCAPE_ASSET_SLOTS: readonly CityscapeAssetSlot[] = [
     role: 'MID_COVER',
     typicalSize: '3.0 × 11.0 × 2.6m',
     glbTarget: true,
-    notes: 'Heavy rail-yard cargo stacks inside CARGO_GANTRY_YARD sites.',
+    notes: 'Heavy rail-yard cargo stacks inside CRANE_YARD sites.',
   },
 
   // Vehicles, Wrecks & Rail
@@ -172,7 +172,7 @@ export const CITYSCAPE_ASSET_SLOTS: readonly CityscapeAssetSlot[] = [
     role: 'FULL_WALL',
     typicalSize: '12.0 × 3.8 × 4.2m',
     glbTarget: true,
-    notes: 'Massive articulated freight truck blocking JACKKNIFED_CONVOY edges.',
+    notes: 'Massive articulated freight truck blocking TRUCK_WRECK_WALL edges.',
   },
   {
     id: 'derailed_freight_car',
@@ -190,7 +190,7 @@ export const CITYSCAPE_ASSET_SLOTS: readonly CityscapeAssetSlot[] = [
     role: 'MID_COVER',
     typicalSize: '6.5 × 3.5 × 2.2m',
     glbTarget: true,
-    notes: 'Concrete debris mounds flanking COLLAPSE_BLOCKADE boundaries.',
+    notes: 'Concrete debris mounds flanking RUBBLE_WALL borders.',
   },
   {
     id: 'rail_wall_rubble',
@@ -237,7 +237,7 @@ export const CITYSCAPE_ASSET_SLOTS: readonly CityscapeAssetSlot[] = [
     role: 'FULL_WALL',
     typicalSize: '14 × 4.0 × 6.5m',
     glbTarget: true,
-    notes: 'Weathered rust-alloy barricade along JACKKNIFED_CONVOY borders.',
+    notes: 'Weathered rust-alloy barricade along TRUCK_WRECK_WALL borders.',
   },
   {
     id: 'collapse_rubble_wall',

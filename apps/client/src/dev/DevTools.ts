@@ -4,10 +4,10 @@ import {
   CORP_THEMES,
   SKELETON_STYLES,
   pointInPolygon,
-  type BrutalistBlockLayout,
   type CorpTheme,
   type MapDefinition,
   type SkeletonStyle,
+  type StreetBlockLayout,
 } from '@neon-extract/shared';
 import { DevMinimap, MINIMAP_RES } from './DevMinimap.js';
 import {
@@ -224,10 +224,10 @@ export class DevTools {
             <select class="dev-hud-select" id="ne-dev-corp-sel" title="Dominant Corp Theme">
               ${CORP_THEMES.map((c) => `<option value="${c}">${c}</option>`).join('')}
             </select>
-            <select class="dev-hud-select" id="ne-dev-bh-sel" title="North Bulkhead Wall">
-              <option value="AUTO">BH: AUTO</option>
-              <option value="ON">BH: ON</option>
-              <option value="OFF">BH: OFF</option>
+            <select class="dev-hud-select" id="ne-dev-bh-sel" title="North City Wall">
+              <option value="AUTO">WALL: AUTO</option>
+              <option value="ON">WALL: ON</option>
+              <option value="OFF">WALL: OFF</option>
             </select>
             <select class="dev-hud-select" id="ne-dev-rail-sel" title="Freight Rail Corridor">
               <option value="AUTO">RAIL: AUTO</option>
@@ -248,9 +248,9 @@ export class DevTools {
           <div class="dev-hud-legend">
             <span><i style="background:#f59e0b"></i>HWY</span>
             <span><i style="background:#94a3b8"></i>BLVD</span>
-            <span><i style="background:#60a5fa"></i>MON</span>
-            <span><i style="background:#c084fc"></i>TRN</span>
-            <span><i style="background:#fbbf24"></i>YRD</span>
+            <span><i style="background:#60a5fa"></i>TWR</span>
+            <span><i style="background:#c084fc"></i>ALY</span>
+            <span><i style="background:#fbbf24"></i>WRH</span>
             <span><i style="background:#f8fafc"></i>BRIDGE</span>
           </div>
           <div class="dev-hud-row">
@@ -264,12 +264,12 @@ export class DevTools {
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-hub" title="Jump to Highway Bend / Hub">HUB</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-rail" title="Jump to Freight Rail">RAIL</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-plaza" title="Jump to Civic Plaza">PLAZA</button>
-            <button type="button" class="dev-hud-pill" id="ne-dev-jump-comp" title="Cycle jump across Mega-Compounds">COMP</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-jump-comp" title="Cycle jump across Corporate Compounds">COMP</button>
           </div>
           <div class="dev-hud-row">
-            <button type="button" class="dev-hud-pill" id="ne-dev-jump-monolith" title="Cycle jump across MONOLITH_SLAB blocks (CANYON_CORE)">MONOLITH</button>
-            <button type="button" class="dev-hud-pill" id="ne-dev-jump-trench" title="Cycle jump across SERVICE_TRENCH blocks (SPRAWL_MAZE)">TRENCH</button>
-            <button type="button" class="dev-hud-pill" id="ne-dev-jump-yard" title="Cycle jump across INDUSTRIAL_YARD blocks (CARGO_FRINGE)">YARD</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-jump-tower" title="Cycle jump across TOWER_BLOCK lots (DOWNTOWN)">TOWER</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-jump-alley" title="Cycle jump across ALLEY_BLOCK lots (RESIDENTIAL)">ALLEY</button>
+            <button type="button" class="dev-hud-pill" id="ne-dev-jump-warehouse" title="Cycle jump across WAREHOUSE_YARD lots (INDUSTRIAL)">WAREHOUSE</button>
           </div>
           <div class="dev-hud-minimap-note">Click = Fly Cam &bull; Shift+Click = Teleport Player</div>
         </div>
@@ -478,11 +478,11 @@ export class DevTools {
     });
 
     const layoutJumpIdx: Record<string, number> = {
-      MONOLITH_SLAB: 0,
-      SERVICE_TRENCH: 0,
-      INDUSTRIAL_YARD: 0,
+      TOWER_BLOCK: 0,
+      ALLEY_BLOCK: 0,
+      WAREHOUSE_YARD: 0,
     };
-    const bindLayoutJump = (btnId: string, layoutKind: BrutalistBlockLayout, alt: number): void => {
+    const bindLayoutJump = (btnId: string, layoutKind: StreetBlockLayout, alt: number): void => {
       this.rootEl.querySelector(btnId)!.addEventListener('click', () => {
         const matches =
           this.mapDef.layout?.cityBlocks.filter(
@@ -495,9 +495,9 @@ export class DevTools {
         jumpCam(target.centroid.x, target.centroid.z, alt);
       });
     };
-    bindLayoutJump('#ne-dev-jump-monolith', 'MONOLITH_SLAB', 74);
-    bindLayoutJump('#ne-dev-jump-trench', 'SERVICE_TRENCH', 52);
-    bindLayoutJump('#ne-dev-jump-yard', 'INDUSTRIAL_YARD', 62);
+    bindLayoutJump('#ne-dev-jump-tower', 'TOWER_BLOCK', 74);
+    bindLayoutJump('#ne-dev-jump-alley', 'ALLEY_BLOCK', 52);
+    bindLayoutJump('#ne-dev-jump-warehouse', 'WAREHOUSE_YARD', 62);
 
     this.minimapCanvas.addEventListener('click', (e) => {
       const rect = this.minimapCanvas.getBoundingClientRect();
@@ -585,9 +585,15 @@ export class DevTools {
 
     const seed = params.get('seed')?.trim() || undefined;
     const styleRaw = params.get('style')?.trim().toUpperCase();
+    const normalizedStyle =
+      styleRaw === 'CROSS_GRID'
+        ? 'CROSS_ROAD'
+        : styleRaw === 'T_JUNCTION'
+          ? 'T_ROAD'
+          : styleRaw;
     const skeletonStyle =
-      styleRaw && (SKELETON_STYLES as readonly string[]).includes(styleRaw)
-        ? (styleRaw as SkeletonStyle)
+      normalizedStyle && (SKELETON_STYLES as readonly string[]).includes(normalizedStyle)
+        ? (normalizedStyle as SkeletonStyle)
         : undefined;
     const corpRaw = params.get('corp')?.trim().toUpperCase();
     const corpTheme =
@@ -878,13 +884,13 @@ export class DevTools {
     if (layout) {
       this.corpSelectEl.value = layout.corpTheme;
       const railTag = layout.arteries.some((a) => a.kind === 'FREIGHT_RAIL') ? 'RAIL' : 'NO-RAIL';
-      const bhTag = layout.bulkheadEdge ? 'BH' : 'NO-BH';
-      const hasSuperMega = layout.cityBlocks.some((b) => b.compoundTier === 'SUPER_MEGA');
-      const hasRareAegisMega =
+      const wallTag = layout.bulkheadEdge ? 'WALL' : 'NO-WALL';
+      const hasGiant = layout.cityBlocks.some((b) => b.compoundTier === 'GIANT');
+      const hasRareAegisLarge =
         layout.corpTheme === 'AEGIS' &&
-        layout.cityBlocks.some((b) => b.compoundTier === 'MEGA');
-      const rareTag = hasSuperMega ? ' | ★MEGA+' : hasRareAegisMega ? ' | ★MEGA' : '';
-      this.layoutValEl.textContent = `${sizeTag} | ${layout.skeletonStyle} | ${bhTag} | ${railTag}${rareTag}`;
+        layout.cityBlocks.some((b) => b.compoundTier === 'LARGE');
+      const rareTag = hasGiant ? ' | ★GIANT' : hasRareAegisLarge ? ' | ★LARGE' : '';
+      this.layoutValEl.textContent = `${sizeTag} | ${layout.skeletonStyle} | ${wallTag} | ${railTag}${rareTag}`;
     } else {
       this.layoutValEl.textContent = `${this.mapDef.id} (${sizeTag})`;
     }

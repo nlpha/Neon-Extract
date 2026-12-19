@@ -13,7 +13,7 @@ import { populateCityBlocks } from './worldgen/blockPopulation.js';
 import { placeCityUtilities } from './worldgen/cityUtilities.js';
 import { selectCompounds } from './worldgen/compounds.js';
 import { generateMacroBoundaries } from './worldgen/macroBoundaries.js';
-import { carveOrganicSuperDrafts } from './worldgen/organicCarving.js';
+import { carveOrganicLargeLots } from './worldgen/organicCarving.js';
 import { generateOverheadPipes } from './worldgen/overheadPipes.js';
 import { createRng, NAV_CELL_SIZE } from './worldgen/primitives.js';
 import { generateSkybridges } from './worldgen/skybridges.js';
@@ -43,12 +43,12 @@ export interface WorldGenOptions {
  * - Always generated in canonical world orientation (Bulkhead on North -Z when present);
  *   `orientationDeg` is preserved as metadata for initial spawn camera yaw / future minimap HUD.
  * - Open at-grade ruined Highway & Freight Rail with intermittent wrecks/medians & natural intersections (NO overpasses).
- * - Optional Inner-City Bulkhead Wall (~45% of seeds) vs chaotic collapse/convoy boundaries on all 4 edges.
+ * - Optional Inner-City North Wall (~45% of seeds) vs chaotic rubble/truck-wreck borders on all 4 edges.
  * - Abandoned Evacuation Checkpoint at the highway mouth.
- * - 3-5 Mega-COMPOUND super-blocks (with gates + blown-out breaches) + organic STREET blocks.
- * - 2-4 monumental CITY_UTILITIES sites (ventilation fan shafts, turbine wells, incinerator pits,
- *   sinkhole chasms, substation yards, pipe manifold hubs, cargo gantry yards, cooling basins).
- * - 2-3 visual-only Overhead Industrial Pipe Runs (y > 4m) connecting utilities to compounds / bulkhead.
+ * - 3-6 Corporate COMPOUND blocks (with gates + blown-out breaches) + organic STREET blocks.
+ * - 2-4 monumental CITY_UTILITIES sites (fan pits, turbine pits, furnace pits,
+ *   sinkhole pits, power yards, pipe stations, crane yards, water basins).
+ * - 2-3 visual-only Overhead Industrial Pipe Runs (y > 4m) connecting utilities to compounds / city wall.
  */
 export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
   const seedStr = String(options.seed);
@@ -92,7 +92,7 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     options.railCrossesHighway
   );
 
-  const { superDrafts, boulevards, collectorCuts } = carveOrganicSuperDrafts(
+  const { largeLots, boulevards, collectorCuts } = carveOrganicLargeLots(
     {
       skeletonStyle,
       hasBulkhead,
@@ -110,10 +110,10 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     rng
   );
 
-  const selectedCompounds = selectCompounds(superDrafts, corpTheme, hasBulkhead, corpRng);
+  const selectedCompounds = selectCompounds(largeLots, corpTheme, hasBulkhead, corpRng);
 
   const cityUtilities = placeCityUtilities(
-    superDrafts,
+    largeLots,
     selectedCompounds,
     corpTheme,
     rail,
@@ -124,7 +124,7 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
   const overheadPipes = generateOverheadPipes(cityUtilities, selectedCompounds, hasBulkhead, rng);
 
   const { cityBlocks, plazas, localRoads } = finalizeCityBlocks(
-    superDrafts,
+    largeLots,
     selectedCompounds,
     corpTheme,
     arteries,
