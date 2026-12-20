@@ -85,12 +85,26 @@ export function analyzeMapScale(
   map: MapDefinition,
   isLocalSandbox: boolean
 ): MapScaleAnalysis {
-  const bldgs = map.blocks.filter(
+  const bldgs: MapColliderBlock[] = map.blocks.filter(
     (b) =>
       b.coverType === 'FULL_WALL' &&
       (b.meshId === 'demo_building' || b.meshId === 'demo_hq') &&
       Math.min(b.width, b.depth) >= 4.0
   );
+  for (const eb of map.enterableBuildings ?? []) {
+    const maxTopY = eb.upperWings.reduce((m, uw) => Math.max(m, uw.topY), eb.ceilingHeight);
+    bldgs.push({
+      id: `${eb.cityBlockId}_${eb.role === 'COMPOUND_HQ' ? 'hq' : 'bldg'}_${eb.id}`,
+      meshId: eb.meshId,
+      x: eb.x,
+      z: eb.z,
+      width: eb.width,
+      depth: eb.depth,
+      visualHeight: maxTopY,
+      rotationY: eb.rotationY,
+      coverType: 'FULL_WALL',
+    });
+  }
 
   const roots = clusterBuildingWings(bldgs);
   const grouped = new Map<number, MapColliderBlock[]>();

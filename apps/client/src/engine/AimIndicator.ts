@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import {
   SpatialRaycastGrid,
   WEAPON_MUZZLE_OFFSET_M,
+  doorToColliderBlock,
   getBlockAABB,
   type AABB2D,
   type MapDefinition,
+  type MapDoor,
 } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
 
@@ -16,6 +18,7 @@ import { AIM_PLANE_Y } from './CameraController.js';
 export class AimIndicator {
   public readonly group = new THREE.Group();
   private readonly solidGrid: SpatialRaycastGrid;
+  private readonly doors: readonly MapDoor[];
 
   private readonly clearLine: THREE.Mesh;
   private readonly blockedLine: THREE.Mesh;
@@ -23,13 +26,20 @@ export class AimIndicator {
   private readonly obstructX: THREE.Group;
 
   constructor(map: MapDefinition) {
+    this.doors = map.doors ?? [];
     const solidAABBs: AABB2D[] = [];
     for (const b of map.blocks) {
       if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
         solidAABBs.push(getBlockAABB(b));
       }
     }
+    for (const d of this.doors) {
+      solidAABBs.push(getBlockAABB(doorToColliderBlock(d)));
+    }
     this.solidGrid = new SpatialRaycastGrid(solidAABBs, map.bounds, 8);
+    for (const d of this.doors) {
+      this.solidGrid.setItemEnabled(d.id, !d.initiallyOpen);
+    }
 
     const clearGeo = new THREE.PlaneGeometry(1, 0.04);
     clearGeo.rotateX(-Math.PI / 2);
@@ -165,6 +175,13 @@ export class AimIndicator {
     mesh.position.set((x1 + x2) * 0.5, y, (z1 + z2) * 0.5);
     mesh.rotation.y = -Math.atan2(dz, dx);
     mesh.scale.set(Math.max(len, 1e-4), 1, 1);
+  }
+
+  public syncDoorStates(openStates: readonly boolean[]): void {
+    const len = Math.min(this.doors.length, openStates.length);
+    for (let i = 0; i < len; i++) {
+      this.solidGrid.setItemEnabled(this.doors[i].id, !openStates[i]);
+    }
   }
 
   public dispose(): void {

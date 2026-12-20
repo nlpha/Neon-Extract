@@ -484,5 +484,10 @@ export function handlePlayerAction(
       });
       break;
     }
+
+    case 'TOGGLE_DOOR': {
+      sim.toggleDoor(p, packet.targetEntityId);
+      break;
+    }
   }
 }

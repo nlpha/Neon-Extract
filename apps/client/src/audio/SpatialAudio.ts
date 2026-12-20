@@ -221,6 +221,23 @@ export class SpatialAudio {
       this.attachNodeCleanup(osc, [osc, gain]);
       osc.start(now);
       osc.stop(now + 0.25);
+    } else if (ev.type === 'DOOR_TOGGLE') {
+      const panner = this.createSpatialPanner(ev.x, ev.z, 3.5, 22);
+      if (!panner) return;
+      // Heavy pneumatic blast-door slide + metallic latch thud
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.16);
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(panner);
+      this.playNoiseBurst(panner, now, 'bandpass', 520, 210, 1.8, 0.18, 0.16);
+      this.attachNodeCleanup(osc, [osc, gain, panner]);
+      osc.start(now);
+      osc.stop(now + 0.19);
     }
   }
 

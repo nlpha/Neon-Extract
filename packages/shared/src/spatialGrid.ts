@@ -26,6 +26,8 @@ export class SpatialRaycastGrid {
   private readonly items: readonly AABB2D[];
   private readonly cells: number[][];
   private readonly visitStamp: Uint32Array;
+  private readonly disabled: Uint8Array;
+  private readonly idToIndex = new Map<string, number>();
   private stampCounter = 0;
 
   constructor(aabbs: readonly AABB2D[], bounds: SpatialGridBounds, cellSize = 8) {
@@ -42,11 +44,15 @@ export class SpatialRaycastGrid {
       this.cells[i] = [];
     }
     this.visitStamp = new Uint32Array(aabbs.length);
+    this.disabled = new Uint8Array(aabbs.length);
 
     const invCell = 1 / this.cellSize;
     const eps = 1e-6;
     for (let i = 0; i < aabbs.length; i++) {
       const b = aabbs[i];
+      if (b.id) {
+        this.idToIndex.set(b.id, i);
+      }
       const c0 = clampInt(Math.floor((b.minX + this.halfW - eps) * invCell), 0, this.cols - 1);
       const c1 = clampInt(Math.floor((b.maxX + this.halfW + eps) * invCell), 0, this.cols - 1);
       const r0 = clampInt(Math.floor((b.minZ + this.halfD - eps) * invCell), 0, this.rows - 1);
@@ -68,6 +74,13 @@ export class SpatialRaycastGrid {
     }
     this.stampCounter++;
     return this.stampCounter;
+  }
+
+  public setItemEnabled(id: string, enabled: boolean): void {
+    const idx = this.idToIndex.get(id);
+    if (idx !== undefined) {
+      this.disabled[idx] = enabled ? 0 : 1;
+    }
   }
 
   private clipRayToBounds(
@@ -168,6 +181,7 @@ export class SpatialRaycastGrid {
       const bucket = this.cells[row * this.cols + col];
       for (let i = 0; i < bucket.length; i++) {
         const idx = bucket[i];
+        if (this.disabled[idx] === 1) continue;
         if (this.visitStamp[idx] === stamp) continue;
         this.visitStamp[idx] = stamp;
 
@@ -242,7 +256,9 @@ export class SpatialRaycastGrid {
       const row = clampInt(Math.floor((z1 + this.halfD) / this.cellSize), 0, this.rows - 1);
       const bucket = this.cells[row * this.cols + col];
       for (let i = 0; i < bucket.length; i++) {
-        if (pointInBox(x1, z1, this.items[bucket[i]])) return false;
+        const idx = bucket[i];
+        if (this.disabled[idx] === 1) continue;
+        if (pointInBox(x1, z1, this.items[idx])) return false;
       }
       return true;
     }
@@ -310,6 +326,7 @@ export class SpatialRaycastGrid {
         const bucket = this.cells[rowOffset + c];
         for (let i = 0; i < bucket.length; i++) {
           const idx = bucket[i];
+          if (this.disabled[idx] === 1) continue;
           if (this.visitStamp[idx] === stamp) continue;
           this.visitStamp[idx] = stamp;
 

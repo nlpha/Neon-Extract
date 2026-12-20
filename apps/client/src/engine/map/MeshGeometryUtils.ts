@@ -56,6 +56,52 @@ export interface BorderWallEntry {
   isGhostVisible: boolean;
 }
 
+export interface EnterableWallTrimEntry {
+  aabb: AABB2D;
+  height: number;
+  fullMesh: THREE.Mesh;
+  stubMesh: THREE.Mesh;
+  isTrimmed: boolean;
+}
+
+export interface SlidingDoorVisualEntry {
+  doorId: string;
+  doorIndex: number;
+  leafMesh: THREE.Mesh;
+  openIndicatorMesh: THREE.Mesh;
+  closedIndicatorMesh: THREE.Mesh;
+  closedX: number;
+  closedZ: number;
+  openX: number;
+  openZ: number;
+  progress: number;
+  isOpen: boolean;
+}
+
+export interface EnterableExteriorDoorProbe {
+  doorIndex: number;
+  x: number;
+  z: number;
+  halfWidth: number;
+  inwardNx: number;
+  inwardNz: number;
+}
+
+export interface EnterableBuildingCutawayEntry {
+  buildingId: string;
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  cos: number;
+  sin: number;
+  upperShell: MergedBuildingEntry;
+  upperRoofShadowMesh: THREE.Mesh | null;
+  wallEntries: EnterableWallTrimEntry[];
+  exteriorDoors: EnterableExteriorDoorProbe[];
+  isInteriorSliced: boolean;
+}
+
 export interface DustWispEntry {
   mesh: THREE.Mesh;
   baseY: number;

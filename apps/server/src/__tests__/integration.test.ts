@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { decode, encode } from '@msgpack/msgpack';
 import {
+  decodeDoorBits,
   generateOuterLayerMap,
+  type ClientActionPacket,
   type ClientInputPacket,
   type PlayerProfileDTO,
   type RaidLifecyclePacket,
@@ -309,6 +311,103 @@ test('Phase 1 Vertical Slice: 2-client combat, Sandevistan, cover, extraction & 
   } finally {
     clientA?.ws.terminate();
     clientB?.ws.terminate();
+    await server.close();
+  }
+});
+
+test('Enterable 0F interactive sliding doors: TOGGLE_DOOR blocks/unblocks LOS & movement, syncs doorBits, and guards doorway obstruction', async () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const map = generateOuterLayerMap({
+    seed: 'door-sim-test',
+    corpTheme: 'KUROGANE',
+    orientationDeg: 0,
+  });
+  const doors = map.doors ?? [];
+  assert.ok(doors.length > 0, 'Expected generated map to include interactive doors');
+
+  // Pick a closed exterior door (guaranteed clear outside threshold + walkable interior hall)
+  const doorIdx = doors.findIndex((d) => d.isExterior && !d.initiallyOpen);
+  assert.ok(doorIdx >= 0, 'Expected at least one initially-closed exterior door');
+  const door = doors[doorIdx];
+
+  const server = await GameServer.create(map, ':memory:');
+  let clientA: TestClient | null = null;
+
+  try {
+    const port = await server.listen(0);
+    const baseUrl = `http://127.0.0.1:${port}`;
+    clientA = await deployTestClient(server, baseUrl, 'stock_os', 'Breacher');
+    await sleep(160);
+
+    const sim = server.instances.getInstances()[0];
+    const pA = sim.getPlayer(clientA.id)!;
+    pA.spawnProtectMs = 0;
+
+    // Normal perpendicular to door plane: Three.js local +Z -> (sin(rot), cos(rot))
+    const nx = Math.sin(door.rotationY);
+    const nz = Math.cos(door.rotationY);
+    const sideAx = door.x - nx * 1.45;
+    const sideAz = door.z - nz * 1.45;
+    const sideBx = door.x + nx * 1.45;
+    const sideBz = door.z + nz * 1.45;
+
+    // 1. Initially closed: blocks NavGrid LOS & hitscan ray across doorway
+    assert.equal(sim.navGrid.hasWallLOS(sideAx, sideAz, sideBx, sideBz), false);
+    const closedSnapStates = decodeDoorBits(clientA.latestSnap!.doorBits, doors);
+    assert.equal(closedSnapStates[doorIdx], false);
+
+    // Position Player A 1.45m from closed door and verify TOGGLE_DOOR opens it
+    pA.body.setTranslation({ x: sideAx, y: sideAz }, true);
+    pA.x = sideAx;
+    pA.z = sideAz;
+    await sleep(100);
+
+    const openAct: ClientActionPacket = {
+      type: 'ACTION',
+      action: 'TOGGLE_DOOR',
+      targetEntityId: door.id,
+    };
+    clientA.ws.send(encode(openAct));
+    await sleep(140);
+
+    const openSnapStates = decodeDoorBits(clientA.latestSnap!.doorBits, doors);
+    assert.equal(openSnapStates[doorIdx], true, 'Door should be marked open in snapshot doorBits');
+    assert.equal(
+      sim.navGrid.hasWallLOS(sideAx, sideAz, sideBx, sideBz),
+      true,
+      'Open door should allow LOS across threshold'
+    );
+
+    // 2. Obstruction guard: place Player A directly inside the doorway and verify closing is rejected
+    pA.body.setTranslation({ x: door.x, y: door.z }, true);
+    pA.x = door.x;
+    pA.z = door.z;
+    await sleep(80);
+
+    clientA.ws.send(encode(openAct));
+    await sleep(140);
+    assert.equal(
+      decodeDoorBits(clientA.latestSnap!.doorBits, doors)[doorIdx],
+      true,
+      'Door must refuse to close while an entity stands in the doorway'
+    );
+
+    // 3. Step clear of threshold and close door cleanly
+    pA.body.setTranslation({ x: sideAx, y: sideAz }, true);
+    pA.x = sideAx;
+    pA.z = sideAz;
+    await sleep(80);
+
+    clientA.ws.send(encode(openAct));
+    await sleep(140);
+    assert.equal(
+      decodeDoorBits(clientA.latestSnap!.doorBits, doors)[doorIdx],
+      false,
+      'Door should close once threshold is clear'
+    );
+    assert.equal(sim.navGrid.hasWallLOS(sideAx, sideAz, sideBx, sideBz), false);
+  } finally {
+    clientA?.ws.terminate();
     await server.close();
   }
 });

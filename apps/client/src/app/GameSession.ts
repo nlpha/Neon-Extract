@@ -4,6 +4,7 @@ import {
   DEFAULT_FOV_DEG,
   DEFAULT_FOV_RANGE_M,
   OUTER_LAYER_MAP_SIZE_M,
+  decodeDoorBits,
   dirToYaw,
   generateOuterLayerMap,
   gridToWorld,
@@ -292,6 +293,7 @@ export class GameSession {
       isActiveRaid: () => this.mode === 'RAID',
       isShowcaseMode: () => this.mode === 'SHOWCASE' || this.mode === 'LOCAL_WALK',
       getPlayerPosition: () => this.prediction.getInterpolatedPosition(),
+      onInteractDoorOrWorld: () => this.handleDoorInteractKey(),
       onToggleShowcaseFov: () => this.toggleShowcaseFov(),
       onExitShowcase: () => {
         if (this.mode === 'LOCAL_WALK') {
@@ -514,12 +516,16 @@ export class GameSession {
       this.latestSnap = snap;
       if (this.needInitialSnapReset) {
         this.needInitialSnapReset = false;
+        if (snap.doorBits && this.baseMap.doors) {
+          this.prediction.syncDoorStates(decodeDoorBits(snap.doorBits, this.baseMap.doors));
+        }
         this.prediction.resetPosition(snap.self.x, snap.self.z);
         const orientDeg = this.baseMap.layout?.orientationDeg ?? 0;
         camCtrl.yaw = (orientDeg * Math.PI) / 180;
       } else {
         this.prediction.reconcile(snap);
       }
+      this.applyActiveDoorStates(this.prediction.getDoorStates());
 
       this.vfx.spawnCombatEvents(snap.combatEvents, (x, z, weaponId) => {
         this.audio.playCoverImpact(x, z, weaponId);
@@ -667,21 +673,37 @@ export class GameSession {
       }
     }
 
+    const nearDoor = this.prediction.findNearestInteractableDoor(updatedPos.x, updatedPos.z, 2.65);
+    const doorStates = this.prediction.getDoorStates();
+    const activeDoors = this.baseMap.doors ?? [];
+    const nearDoorIdx = nearDoor ? activeDoors.findIndex((d) => d.id === nearDoor.id) : -1;
+    const nearDoorOpen = nearDoorIdx >= 0 ? doorStates[nearDoorIdx] : false;
+    const doorDist = nearDoor ? Math.hypot(nearDoor.x - updatedPos.x, nearDoor.z - updatedPos.z) : Infinity;
+
     const nearCont = entities.find(
       (e) =>
         e.kind === 'LOOT_CONTAINER' &&
         Math.hypot(e.x - updatedPos.x, e.z - updatedPos.z) <= 3.5
     );
+    const contDist = nearCont ? Math.hypot(nearCont.x - updatedPos.x, nearCont.z - updatedPos.z) : Infinity;
     const nearLoot = entities.find(
       (e) => e.kind === 'LOOT' && Math.hypot(e.x - updatedPos.x, e.z - updatedPos.z) <= 2.8
     );
-    const promptText = nearCont
-      ? nearCont.itemId === 'VAULT'
-        ? '[F] INSPECT R&D VAULT'
-        : '[F] INSPECT DEATH BOX'
-      : nearLoot
-        ? '[F] PICK UP LOOT'
-        : null;
+    const lootDist = nearLoot ? Math.hypot(nearLoot.x - updatedPos.x, nearLoot.z - updatedPos.z) : Infinity;
+
+    let promptText: string | null = null;
+    if (nearDoor && doorDist <= Math.min(contDist, lootDist)) {
+      const label = nearDoor.kind === 'CARGO_DOOR' ? 'CARGO DOOR' : 'BLAST DOOR';
+      promptText = `[F] ${nearDoorOpen ? 'CLOSE' : 'OPEN'} ${label}`;
+    } else if (nearCont) {
+      promptText =
+        nearCont.itemId === 'VAULT' ? '[F] INSPECT R&D VAULT' : '[F] INSPECT DEATH BOX';
+    } else if (nearLoot) {
+      promptText = '[F] PICK UP LOOT';
+    } else if (nearDoor) {
+      const label = nearDoor.kind === 'CARGO_DOOR' ? 'CARGO DOOR' : 'BLAST DOOR';
+      promptText = `[F] ${nearDoorOpen ? 'CLOSE' : 'OPEN'} ${label}`;
+    }
 
     this.mapRenderer.updateExtractionZones(snap.extractionZones, now * 0.001);
     this.updateScenePostEffects(dtSec, focusX, focusZ, freeCam, updatedPos, renderCursor);
@@ -804,10 +826,53 @@ export class GameSession {
         dtSec,
         camCtrl.camera.position,
         this.sharedUniforms.uPlayerPos.value,
-        this.cursorVec
+        this.cursorVec,
+        (x1, z1, x2, z2) => this.visibility.hasWallLOS(x1, z1, x2, z2)
       );
       this.aimIndicator.update(playerPos.x, playerPos.z, this.lastAimYaw, cursor.x, cursor.z);
     }
+  }
+
+  private applyActiveDoorStates(openStates: readonly boolean[]): void {
+    this.mapRenderer.syncDoorStates(openStates);
+    this.visibility.syncDoorStates(openStates);
+    this.aimIndicator.syncDoorStates(openStates);
+    this.vfx.syncDoorStates(openStates);
+    this.devTools?.syncDoorStates(openStates);
+  }
+
+  private handleDoorInteractKey(): boolean {
+    const pos = this.prediction.getInterpolatedPosition();
+    const nearDoor = this.prediction.findNearestInteractableDoor(pos.x, pos.z, 2.65);
+    if (!nearDoor) return false;
+
+    if (this.mode === 'RAID') {
+      const doorDist = Math.hypot(nearDoor.x - pos.x, nearDoor.z - pos.z);
+      const { entities } = this.net.getInterpolatedEntities();
+      const closerNonDoor = entities.some(
+        (e) =>
+          (e.kind === 'LOOT_CONTAINER' || e.kind === 'LOOT') &&
+          Math.hypot(e.x - pos.x, e.z - pos.z) < doorDist - 0.15
+      );
+      if (closerNonDoor) return false;
+      this.net.sendAction({
+        type: 'ACTION',
+        action: 'TOGGLE_DOOR',
+        targetEntityId: nearDoor.id,
+      });
+      return true;
+    }
+
+    if (this.mode === 'LOCAL_WALK' || this.mode === 'SHOWCASE') {
+      const toggled = this.prediction.toggleLocalDoor(nearDoor.id);
+      if (toggled) {
+        this.applyActiveDoorStates(this.prediction.getDoorStates());
+        this.audio.unlock();
+        this.audio.playSoundEvent({ x: toggled.x, z: toggled.z, type: 'DOOR_TOGGLE' });
+      }
+      return true;
+    }
+    return false;
   }
 
   private updateLobbyFrame(dtSec: number, now: number): void {

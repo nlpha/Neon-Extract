@@ -115,8 +115,9 @@ export interface ClientActionPacket {
     | 'REMOVE_FROM_CACHE'
     | 'DROP_ITEM'
     | 'SWAP_SLOTS'
-    | 'MOVE_GRID_ITEM';
-  targetEntityId?: string; // For INTERACT_LOOT / OPEN_CONTAINER / TAKE_FROM_CONTAINER
+    | 'MOVE_GRID_ITEM'
+    | 'TOGGLE_DOOR';
+  targetEntityId?: string; // For INTERACT_LOOT / OPEN_CONTAINER / TAKE_FROM_CONTAINER / TOGGLE_DOOR
   fromSlot?: number; // Backpack or container slot index
   toSlot?: number; // Destination backpack slot index
   targetLoadoutSlot?: LoadoutSlotKey; // For EQUIP_FROM_BACKPACK / UNEQUIP_TO_BACKPACK
@@ -181,7 +182,14 @@ export interface CombatEventPacket {
 export interface SoundEventPacket {
   x: number;
   z: number;
-  type: 'FOOTSTEP' | 'GUNSHOT' | 'RELOAD' | 'OS_PULSE' | 'EXTRACT_BEACON' | 'VAULT_RESTOCK';
+  type:
+    | 'FOOTSTEP'
+    | 'GUNSHOT'
+    | 'RELOAD'
+    | 'OS_PULSE'
+    | 'EXTRACT_BEACON'
+    | 'VAULT_RESTOCK'
+    | 'DOOR_TOGGLE';
   weaponId?: string;
 }
 
@@ -229,6 +237,7 @@ export interface ServerSnapshotPacket {
   soundEvents: SoundEventPacket[];
   intelPings: IntelPingPacket[];
   extractionZones: ExtractionZoneState[];
+  doorBits?: number[]; // Packed Uint32 open-state bitfield aligned to map.doors
 }
 
 /** Sent on raid join and whenever equipped gear, backpack, or neural cache changes. */

@@ -108,6 +108,7 @@ export class DevTools {
   private baseFogRange: { near: number; far: number } | null = null;
   private lastHudUpdateMs = 0;
   private prevSignature = '';
+  private doorOpenStates: boolean[] = [];
 
   private readonly rootEl: HTMLDivElement;
   private readonly panelEl: HTMLDivElement;
@@ -251,6 +252,7 @@ export class DevTools {
             <span><i style="background:#60a5fa"></i>TWR</span>
             <span><i style="background:#c084fc"></i>ALY</span>
             <span><i style="background:#fbbf24"></i>WRH</span>
+            <span><i style="background:#34d399"></i>ENTER</span>
             <span><i style="background:#f8fafc"></i>BRIDGE</span>
           </div>
           <div class="dev-hud-row">
@@ -270,6 +272,7 @@ export class DevTools {
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-tower" title="Cycle jump across TOWER_BLOCK lots (DOWNTOWN)">TOWER</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-alley" title="Cycle jump across ALLEY_BLOCK lots (RESIDENTIAL)">ALLEY</button>
             <button type="button" class="dev-hud-pill" id="ne-dev-jump-warehouse" title="Cycle jump across WAREHOUSE_YARD lots (INDUSTRIAL)">WAREHOUSE</button>
+            <button type="button" class="dev-hud-pill accent-green" id="ne-dev-jump-interior" title="Cycle jump across Enterable 0F Hot-Spot Buildings">INTERIOR</button>
           </div>
           <div class="dev-hud-minimap-note">Click = Fly Cam &bull; Shift+Click = Teleport Player</div>
         </div>
@@ -499,6 +502,15 @@ export class DevTools {
     bindLayoutJump('#ne-dev-jump-alley', 'ALLEY_BLOCK', 52);
     bindLayoutJump('#ne-dev-jump-warehouse', 'WAREHOUSE_YARD', 62);
 
+    let interiorJumpIdx = 0;
+    this.rootEl.querySelector('#ne-dev-jump-interior')!.addEventListener('click', () => {
+      const enterables = this.mapDef.enterableBuildings ?? [];
+      if (enterables.length === 0) return;
+      const target = enterables[interiorJumpIdx % enterables.length];
+      interiorJumpIdx++;
+      jumpCam(target.x, target.z, 46);
+    });
+
     this.minimapCanvas.addEventListener('click', (e) => {
       const rect = this.minimapCanvas.getBoundingClientRect();
       const nx = (e.clientX - rect.left) / rect.width;
@@ -667,6 +679,7 @@ export class DevTools {
     this.mapDef = nextMap;
     this.mapSeed = extractMapSeed(nextMap);
     this.isLocalSandboxMap = isLocalSandbox;
+    this.doorOpenStates = (nextMap.doors ?? []).map((d) => d.initiallyOpen);
     this.scaleAnalysis = analyzeMapScale(nextMap, isLocalSandbox);
     this.nearestComplex = null;
     this.scaleRuler.clearHighlight();
@@ -896,9 +909,13 @@ export class DevTools {
     }
 
     const sa = this.scaleAnalysis;
+    const entTag =
+      (this.mapDef.enterableBuildings?.length ?? 0) > 0
+        ? ` · ${this.mapDef.enterableBuildings!.length} enterable (${this.mapDef.doors?.length ?? 0} doors)`
+        : '';
     this.scaleValEl.textContent =
       sa.complexes.length > 0
-        ? `${sa.complexes.length} bldgs · Med ${sa.longP50.toFixed(0)}×${sa.shortP50.toFixed(0)}m · P75 ${sa.longP75.toFixed(0)}×${sa.shortP75.toFixed(0)}m · Max ${sa.longMax.toFixed(0)}m (${Math.round(sa.streetBlockCoveragePct)}% lot fill)`
+        ? `${sa.complexes.length} bldgs${entTag} · Med ${sa.longP50.toFixed(0)}×${sa.shortP50.toFixed(0)}m · Max ${sa.longMax.toFixed(0)}m (${Math.round(sa.streetBlockCoveragePct)}% fill)`
         : 'No building complexes';
 
     this.syncBannerEl.classList.remove('synced', 'local', 'stale');
@@ -914,6 +931,13 @@ export class DevTools {
       this.syncBannerEl.classList.add('synced');
       this.syncTextEl.textContent = `● ${sa.syncDetail}`;
       this.syncLocalBtnEl.style.display = 'none';
+    }
+  }
+
+  public syncDoorStates(openStates: readonly boolean[]): void {
+    this.doorOpenStates = [...openStates];
+    if (this._hudVisible && this._minimapVisible) {
+      this.renderMinimapOverlay();
     }
   }
 
@@ -933,6 +957,7 @@ export class DevTools {
       playerPos,
       scaleRulerActive: this.scaleRuler.isActive,
       nearestComplex: this.nearestComplex,
+      doorOpenStates: this.doorOpenStates,
     });
   }
 

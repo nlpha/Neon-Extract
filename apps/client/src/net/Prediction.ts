@@ -3,9 +3,17 @@ import {
   BASE_PLAYER_SPEED_MPS,
   PLAYER_RADIUS_M,
   SIM_TICK_MS,
+  buildRapierDoorColliders,
   buildRapierMapColliders,
+  circleIntersectsOBB,
   clampMoveInput,
+  decodeDoorBits,
+  doorToColliderBlock,
+  getBlockOBB,
   type MapDefinition,
+  type MapDoor,
+  type OBB2D,
+  type RapierDoorHandle,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 
@@ -21,6 +29,10 @@ export class PredictionEngine {
   private charController: RAPIER.KinematicCharacterController;
   private playerBody: RAPIER.RigidBody;
   private playerCollider: RAPIER.Collider;
+  private readonly doors: readonly MapDoor[];
+  private readonly doorHandles: RapierDoorHandle[];
+  private readonly doorObbs: OBB2D[];
+  private readonly doorOpenStates: boolean[];
 
   private prevPos = { x: 0, z: 0 };
   private currPos = { x: 0, z: 0 };
@@ -35,6 +47,10 @@ export class PredictionEngine {
     this.world = new RAPIER.World({ x: 0, y: 0 });
     this.charController = this.world.createCharacterController(0.02);
     buildRapierMapColliders(RAPIER, this.world, map);
+    this.doors = map.doors ?? [];
+    this.doorHandles = buildRapierDoorColliders(RAPIER, this.world, this.doors);
+    this.doorObbs = this.doors.map((d) => getBlockOBB(doorToColliderBlock(d)));
+    this.doorOpenStates = this.doorHandles.map((h) => h.isOpen);
 
     this.playerBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0)
@@ -43,6 +59,60 @@ export class PredictionEngine {
       RAPIER.ColliderDesc.ball(PLAYER_RADIUS_M),
       this.playerBody
     );
+    this.world.step();
+  }
+
+  public getDoorStates(): readonly boolean[] {
+    return this.doorOpenStates;
+  }
+
+  public syncDoorStates(openStates: readonly boolean[]): boolean {
+    let changed = false;
+    const len = Math.min(this.doorHandles.length, openStates.length);
+    for (let i = 0; i < len; i++) {
+      const next = openStates[i];
+      if (this.doorOpenStates[i] !== next) {
+        this.doorOpenStates[i] = next;
+        this.doorHandles[i].setOpen(next);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.world.step();
+    }
+    return changed;
+  }
+
+  public findNearestInteractableDoor(px: number, pz: number, reachPad = 2.65): MapDoor | null {
+    let best: MapDoor | null = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < this.doors.length; i++) {
+      if (!circleIntersectsOBB(px, pz, reachPad, this.doorObbs[i])) continue;
+      const d = Math.hypot(this.doors[i].x - px, this.doors[i].z - pz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = this.doors[i];
+      }
+    }
+    return best;
+  }
+
+  public toggleLocalDoor(doorId: string): MapDoor | null {
+    const idx = this.doors.findIndex((d) => d.id === doorId);
+    if (idx === -1) return null;
+    const door = this.doors[idx];
+    if (door.lockKind !== 'NONE') return null;
+    const nextOpen = !this.doorOpenStates[idx];
+    if (!nextOpen) {
+      const pos = this.getInterpolatedPosition();
+      if (circleIntersectsOBB(pos.x, pos.z, PLAYER_RADIUS_M + 0.08, this.doorObbs[idx])) {
+        return null;
+      }
+    }
+    this.doorOpenStates[idx] = nextOpen;
+    this.doorHandles[idx].setOpen(nextOpen);
+    this.world.step();
+    return door;
   }
 
   public static async create(map: MapDefinition): Promise<PredictionEngine> {
@@ -117,6 +187,9 @@ export class PredictionEngine {
   }
 
   public reconcile(snapshot: ServerSnapshotPacket): void {
+    if (snapshot.doorBits && this.doors.length > 0) {
+      this.syncDoorStates(decodeDoorBits(snapshot.doorBits, this.doors));
+    }
     this.currentMoveSpeedMult = snapshot.self.moveSpeedMultiplier;
     const ackSeq = snapshot.lastProcessedInputSeq;
     this.pendingInputs = this.pendingInputs.filter((p) => p.seq > ackSeq);

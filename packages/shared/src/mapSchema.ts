@@ -314,6 +314,94 @@ export interface MapZone {
   radius: number;
 }
 
+export type DoorKind = 'BLAST_DOOR' | 'CARGO_DOOR' | 'INTERIOR_DOOR';
+export type DoorLockKind = 'NONE' | 'HACKABLE';
+export type EnterableBuildingRole = 'COMPOUND_HQ' | 'WAREHOUSE' | 'CIVIC_PODIUM';
+export type EnterableRoomKind =
+  | 'LOBBY'
+  | 'CORRIDOR'
+  | 'CORE_RING'
+  | 'OFFICE'
+  | 'SERVER_BAY'
+  | 'SECURITY'
+  | 'STORAGE'
+  | 'CARGO_HALL';
+
+export interface MapDoor {
+  id: string;
+  buildingId: string;
+  floor: number;
+  kind: DoorKind;
+  lockKind: DoorLockKind;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  visualHeight: number;
+  rotationY: number;
+  slideDir: 1 | -1;
+  isExterior: boolean;
+  initiallyOpen: boolean;
+}
+
+export interface EnterableUpperWing {
+  id: string;
+  meshId: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  baseY: number;
+  topY: number;
+  rotationY: number;
+}
+
+export interface EnterableRoom {
+  id: string;
+  kind: EnterableRoomKind;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  rotationY: number;
+}
+
+export interface EnterableFloorPlan {
+  floor: number;
+  elevationY: number;
+  ceilingHeight: number;
+  rooms: EnterableRoom[];
+}
+
+export interface EnterableCore {
+  id: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  visualHeight: number;
+  rotationY: number;
+  expressDoorSide: CardinalSide;
+}
+
+export interface EnterableBuilding {
+  id: string;
+  cityBlockId: string;
+  role: EnterableBuildingRole;
+  meshId: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  ceilingHeight: number;
+  rotationY: number;
+  core?: EnterableCore;
+  floors: EnterableFloorPlan[];
+  upperWings: EnterableUpperWing[];
+  wallBlockIds: string[];
+  doorIds: string[];
+}
+
 export interface MapDefinition {
   id: string;
   version: number;
@@ -322,9 +410,50 @@ export interface MapDefinition {
   layout?: MapLayoutMetadata;
   districts?: MapDistrict[];
   reservedMegaBuildings?: ReservedBuildingPad[];
+  enterableBuildings?: EnterableBuilding[];
+  doors?: MapDoor[];
   blocks: MapColliderBlock[];
   zones: MapZone[];
   lootSpawns: Array<{ x: number; z: number; tier: 1 | 2 | 3 }>;
+}
+
+export function doorToColliderBlock(door: MapDoor): MapColliderBlock {
+  return {
+    id: door.id,
+    meshId: 'interactive_door',
+    x: door.x,
+    z: door.z,
+    width: door.width,
+    depth: door.depth,
+    visualHeight: door.visualHeight,
+    rotationY: door.rotationY,
+    coverType: 'FULL_WALL',
+  };
+}
+
+export function encodeDoorBits(openStates: readonly boolean[]): number[] {
+  const words = Math.ceil(openStates.length / 32);
+  const out = new Array<number>(words).fill(0);
+  for (let i = 0; i < openStates.length; i++) {
+    if (openStates[i]) {
+      out[i >>> 5] = (out[i >>> 5] | (1 << (i & 31))) >>> 0;
+    }
+  }
+  return out;
+}
+
+export function decodeDoorBits(
+  bits: readonly number[] | undefined,
+  doors: readonly MapDoor[]
+): boolean[] {
+  if (!bits) {
+    return doors.map((d) => d.initiallyOpen);
+  }
+  return doors.map((d, i) => {
+    const word = bits[i >>> 5];
+    if (word === undefined) return d.initiallyOpen;
+    return ((word >>> (i & 31)) & 1) === 1;
+  });
 }
 
 export function findDistrictAt(map: MapDefinition, x: number, z: number): MapDistrict | null {

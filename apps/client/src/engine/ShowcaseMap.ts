@@ -1,5 +1,6 @@
 import {
   buildCompoundPerimeter,
+  carveEnterableBuildings,
   createRng,
   generateSkybridges,
   populateCityBlocks,
@@ -268,6 +269,13 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
   }
   const generatedBuildingBlocks = blocks.slice(blocksBeforeGen);
   const skybridges = generateSkybridges(generatedBuildingBlocks, genRng);
+  const { enterableBuildings, doors } = carveEnterableBuildings(
+    allGeneratedBlocks,
+    [],
+    [],
+    genRng,
+    blocks
+  );
 
   const staticCityBlocks: CityBlock[] = [
     {
@@ -374,6 +382,8 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
         { id: 'sc_obj_core', kind: 'COMPOUND_CORE', x: -153, z: -275, radius: 4.5 },
       ],
     },
+    enterableBuildings,
+    doors,
     blocks,
     zones: [
       { id: 'sc_spawn', type: 'SPAWN_AIRLOCK', x: -205, z: -275, radius: 2.5 },

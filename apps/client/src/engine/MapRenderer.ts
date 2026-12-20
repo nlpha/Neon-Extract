@@ -10,6 +10,7 @@ import type { SharedShaderUniforms } from './Shaders.js';
 import { AtmosphereController } from './map/AtmosphereController.js';
 import { buildFullWallBuildings } from './map/BuildingMeshBuilder.js';
 import { buildCovers } from './map/CoverPropBuilder.js';
+import { buildEnterableBuildings } from './map/EnterableBuildingBuilder.js';
 import { createMapTextureSet } from './map/MapTextureSet.js';
 import type { ExtractVisual, MapResourceTracker } from './map/MeshGeometryUtils.js';
 import { OcclusionCutawaySystem } from './map/OcclusionCutawaySystem.js';
@@ -102,6 +103,7 @@ export class MapRenderer {
       unitPlane,
       textures
     );
+    buildEnterableBuildings(ctx, map, sharedUniforms, shadowProxyMat, unitBox, textures);
     buildCovers(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);
     if (!map.layout) {
       buildReservedPads(ctx, map, sharedUniforms);
@@ -119,13 +121,18 @@ export class MapRenderer {
     this.atmosphere.updateAtmosphere(dtSec, focusX, focusZ);
   }
 
+  public syncDoorStates(openStates: readonly boolean[]): void {
+    this.cutaway.syncDoorStates(openStates);
+  }
+
   public updateCutaway(
     dtSec: number,
     cameraPos: THREE.Vector3,
     playerPos: THREE.Vector3,
-    aimTargetPos?: THREE.Vector3
+    aimTargetPos?: THREE.Vector3,
+    hasWallLOS?: (x1: number, z1: number, x2: number, z2: number) => boolean
   ): void {
-    this.cutaway.updateCutaway(dtSec, cameraPos, playerPos, aimTargetPos);
+    this.cutaway.updateCutaway(dtSec, cameraPos, playerPos, aimTargetPos, hasWallLOS);
   }
 
   public updateExtractionZones(zones: ExtractionZoneState[], timeSec: number): void {

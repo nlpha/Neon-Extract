@@ -151,6 +151,8 @@ export interface SimState {
   readonly rewindHistory: RewindHistory;
   getTick(): number;
   getServerTime(): number;
+  getDoorBits(): number[];
+  toggleDoor(player: PlayerSession, targetDoorId?: string): boolean;
   nextEntityId(prefix: string): string;
   moveWithController(
     body: RAPIER.RigidBody,

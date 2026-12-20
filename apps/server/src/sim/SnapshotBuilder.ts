@@ -145,6 +145,7 @@ export function buildPlayerSnapshot(
     else if (sev.type === 'RELOAD') radius = 12;
     else if (sev.type === 'OS_PULSE') radius = 22;
     else if (sev.type === 'GUNSHOT') radius = 42;
+    else if (sev.type === 'DOOR_TOGGLE') radius = 18;
     else if (sev.type === 'EXTRACT_BEACON' || sev.type === 'VAULT_RESTOCK') radius = Infinity;
     if (d <= radius) {
       soundEvents.push(sev);
@@ -205,5 +206,6 @@ export function buildPlayerSnapshot(
     soundEvents,
     intelPings,
     extractionZones: extractionStates,
+    doorBits: sim.getDoorBits(),
   };
 }

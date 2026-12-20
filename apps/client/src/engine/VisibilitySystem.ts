@@ -4,12 +4,14 @@ import {
   DEFAULT_FOV_RANGE_M,
   SpatialRaycastGrid,
   angleDiff,
+  doorToColliderBlock,
   getBlockAABB,
   getBlockCorners2D,
   isAngleWithinFov,
   normalizeAngle,
   type AABB2D,
   type MapDefinition,
+  type MapDoor,
 } from '@neon-extract/shared';
 
 interface Segment2D {
@@ -21,11 +23,13 @@ interface Segment2D {
   maxX: number;
   minZ: number;
   maxZ: number;
+  doorIndex: number;
 }
 
 interface Corner2D {
   x: number;
   z: number;
+  doorIndex: number;
 }
 
 interface MidCoverEntry {
@@ -57,6 +61,8 @@ export class VisibilitySystem {
   private readonly fullWallGrid: SpatialRaycastGrid;
   private readonly wallSegments: Segment2D[] = [];
   private readonly wallCorners: Corner2D[] = [];
+  private readonly doors: readonly MapDoor[];
+  private readonly doorOpenStates: boolean[];
 
   // Uniform 16m spatial hash for O(local) segment, corner & mid-cover queries
   private readonly cellSize = 16;
@@ -152,8 +158,34 @@ export class VisibilitySystem {
           maxX: Math.max(p0.x, p1.x),
           minZ: Math.min(p0.z, p1.z),
           maxZ: Math.max(p0.z, p1.z),
+          doorIndex: -1,
         });
-        this.wallCorners.push({ x: p0.x, z: p0.z });
+        this.wallCorners.push({ x: p0.x, z: p0.z, doorIndex: -1 });
+      }
+    }
+
+    this.doors = map.doors ?? [];
+    this.doorOpenStates = this.doors.map((d) => d.initiallyOpen);
+    for (let dIdx = 0; dIdx < this.doors.length; dIdx++) {
+      const door = this.doors[dIdx];
+      const asBlk = doorToColliderBlock(door);
+      this.fullWallAABBs.push(getBlockAABB(asBlk));
+      const corners = getBlockCorners2D(asBlk);
+      for (let k = 0; k < 4; k++) {
+        const p0 = corners[k];
+        const p1 = corners[(k + 1) % 4];
+        this.wallSegments.push({
+          ax: p0.x,
+          az: p0.z,
+          bx: p1.x,
+          bz: p1.z,
+          minX: Math.min(p0.x, p1.x),
+          maxX: Math.max(p0.x, p1.x),
+          minZ: Math.min(p0.z, p1.z),
+          maxZ: Math.max(p0.z, p1.z),
+          doorIndex: dIdx,
+        });
+        this.wallCorners.push({ x: p0.x, z: p0.z, doorIndex: dIdx });
       }
     }
 
@@ -196,6 +228,25 @@ export class VisibilitySystem {
     this.segStamp = new Uint32Array(this.wallSegments.length);
     this.midStamp = new Uint32Array(this.midCoverEntries.length);
     this.fullWallGrid = new SpatialRaycastGrid(this.fullWallAABBs, map.bounds, 8);
+    for (let dIdx = 0; dIdx < this.doors.length; dIdx++) {
+      this.fullWallGrid.setItemEnabled(this.doors[dIdx].id, !this.doorOpenStates[dIdx]);
+    }
+  }
+
+  public syncDoorStates(openStates: readonly boolean[]): void {
+    let changed = false;
+    const len = Math.min(this.doors.length, openStates.length);
+    for (let i = 0; i < len; i++) {
+      const next = openStates[i];
+      if (this.doorOpenStates[i] !== next) {
+        this.doorOpenStates[i] = next;
+        this.fullWallGrid.setItemEnabled(this.doors[i].id, !next);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.hasRendered = false;
+    }
   }
 
   private nextStamp(): number {
@@ -309,6 +360,7 @@ export class VisibilitySystem {
           if (this.segStamp[idx] === stamp) continue;
           this.segStamp[idx] = stamp;
           const s = this.wallSegments[idx];
+          if (s.doorIndex >= 0 && this.doorOpenStates[s.doorIndex]) continue;
           if (
             s.maxX >= minSearchX &&
             s.minX <= maxSearchX &&
@@ -322,6 +374,7 @@ export class VisibilitySystem {
         const cList = this.cornerCells[cellIdx];
         for (let i = 0; i < cList.length; i++) {
           const pt = this.wallCorners[cList[i]];
+          if (pt.doorIndex >= 0 && this.doorOpenStates[pt.doorIndex]) continue;
           const dx = pt.x - originX;
           const dz = pt.z - originZ;
           if (dx * dx + dz * dz > searchPadSq) continue;
@@ -513,6 +566,10 @@ export class VisibilitySystem {
       wz,
       0.42
     );
+  }
+
+  public hasWallLOS(x1: number, z1: number, x2: number, z2: number): boolean {
+    return this.fullWallGrid.hasLineOfSight(x1, z1, x2, z2);
   }
 
   public getRelativeBearing(wx: number, wz: number): number {

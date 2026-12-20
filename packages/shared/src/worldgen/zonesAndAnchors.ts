@@ -41,7 +41,7 @@ export function placeZonesAndAnchors(input: ZonesAndAnchorsInput): ZonesAndAncho
     zones: [],
     lootSpawns: [],
   };
-  const nav = rasterizeNavGrid(tempMapForNav, 1.0, true);
+  const nav = rasterizeNavGrid(tempMapForNav, 1.0, true, 1.0);
   const totalCells = nav.cols * nav.rows;
   const reachable = new Uint8Array(totalCells);
 

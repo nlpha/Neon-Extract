@@ -349,9 +349,9 @@ export function composeBuildingParts(
         pushBox(POOL_ALLOY, 0, sy, 0, w - 0.18, 0.22, d - 0.18, false, false);
       }
 
-      // 6. Street-level human/cargo armored blast-door portals (2.6m wide x 3.15m tall vs 1.56m player)
-      const doorW = 2.6;
-      const doorH = 3.15;
+      // 6. Sealed quarantine blast-shutters on non-enterable skyscrapers (distinct from active sliding doors)
+      const doorW = 2.5;
+      const doorH = 3.05;
       const lintelH = 0.28;
       if (w >= 12.0) {
         const portalStep = Math.max(1, Math.floor(xBays / 2));
@@ -359,13 +359,16 @@ export function composeBuildingParts(
           const bx = -w * 0.5 + ((bi + 0.5) * w) / xBays;
           if (Math.abs(bx) + doorW * 0.5 + 0.5 > w * 0.5 - pierS) continue;
           for (const sz of [-1, 1]) {
-            pushBox(doorPool, bx, doorH * 0.5, sz * (d * 0.5 - 0.04), doorW, doorH, 0.06, false, false);
+            pushBox(POOL_DARK_STEEL, bx, doorH * 0.5, sz * (d * 0.5 - 0.045), doorW, doorH, 0.05, false, false);
+            for (const barY of [1.05, 2.05]) {
+              pushBox(POOL_ALLOY, bx, barY, sz * (d * 0.5 - 0.015), doorW + 0.36, 0.22, 0.09, false, false);
+            }
             pushBox(
-              POOL_ALLOY,
+              framePool,
               bx,
               doorH + lintelH * 0.5,
               sz * (d * 0.5 - 0.025),
-              doorW + 0.56,
+              doorW + 0.52,
               lintelH,
               0.09,
               false,
@@ -380,15 +383,18 @@ export function composeBuildingParts(
           const bz = -d * 0.5 + ((bi + 0.5) * d) / zBays;
           if (Math.abs(bz) + doorW * 0.5 + 0.5 > d * 0.5 - pierS) continue;
           for (const sx of [-1, 1]) {
-            pushBox(doorPool, sx * (w * 0.5 - 0.04), doorH * 0.5, bz, 0.06, doorH, doorW, false, false);
+            pushBox(POOL_DARK_STEEL, sx * (w * 0.5 - 0.045), doorH * 0.5, bz, 0.05, doorH, doorW, false, false);
+            for (const barY of [1.05, 2.05]) {
+              pushBox(POOL_ALLOY, sx * (w * 0.5 - 0.015), barY, bz, 0.09, 0.22, doorW + 0.36, false, false);
+            }
             pushBox(
-              POOL_ALLOY,
+              framePool,
               sx * (w * 0.5 - 0.025),
               doorH + lintelH * 0.5,
               bz,
               0.09,
               lintelH,
-              doorW + 0.56,
+              doorW + 0.52,
               false,
               false
             );
@@ -418,9 +424,11 @@ export function composeBuildingParts(
         const alongX = w >= d;
         const doorH = Math.min(2.85, bodyH - 0.5);
         if (alongX) {
-          pushBox(doorPool, 0, doorH * 0.5, d * 0.5 - 0.04, 2.4, doorH, 0.06, false, false);
+          pushBox(POOL_DARK_STEEL, 0, doorH * 0.5, d * 0.5 - 0.045, 2.3, doorH, 0.05, false, false);
+          pushBox(POOL_ALLOY, 0, doorH * 0.5, d * 0.5 - 0.015, 2.6, 0.2, 0.08, false, false);
         } else {
-          pushBox(doorPool, w * 0.5 - 0.04, doorH * 0.5, 0, 0.06, doorH, 2.4, false, false);
+          pushBox(POOL_DARK_STEEL, w * 0.5 - 0.045, doorH * 0.5, 0, 0.05, doorH, 2.3, false, false);
+          pushBox(POOL_ALLOY, w * 0.5 - 0.015, doorH * 0.5, 0, 0.08, 0.2, 2.6, false, false);
         }
       }
     } else {
@@ -932,8 +940,9 @@ export function buildFullWallBuildings(
     roof: { map: roofTex, bump: roofBump, rough: roofRough },
     wallDecals: wallDecalTextures,
   } = textures;
-  const fullWalls = map.blocks.filter((b) => b.coverType === 'FULL_WALL');
-  if (fullWalls.length === 0) return;
+  const fullWalls = map.blocks.filter(
+    (b) => b.coverType === 'FULL_WALL' && !b.meshId.startsWith('enterable_')
+  );
 
   const makePoolMaterial = (
     poolIdx: number,
@@ -1149,6 +1158,7 @@ export function buildFullWallBuildings(
     })
   );
 
+  ctx.cutaway.getOpaqueMat = getOpaqueMat;
   ctx.cutaway.sharedStencilMats = wallDecalTextures.map((tex) =>
     ctx.tracker.trackMat(createNoirDecalMaterial(tex, sharedUniforms, { fovDimFactor: 0.36 }))
   );
@@ -1161,6 +1171,8 @@ export function buildFullWallBuildings(
         { fovDimFactor: 0.36 }
       )
     );
+
+  if (fullWalls.length === 0) return;
 
   interface BuildingBuildItem {
     block: MapColliderBlock;

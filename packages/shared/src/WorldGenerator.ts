@@ -12,6 +12,7 @@ import { finalizeCityBlocks } from './worldgen/blockFinalization.js';
 import { populateCityBlocks } from './worldgen/blockPopulation.js';
 import { placeCityUtilities } from './worldgen/cityUtilities.js';
 import { selectCompounds } from './worldgen/compounds.js';
+import { carveEnterableBuildings } from './worldgen/enterableBuildings.js';
 import { generateMacroBoundaries } from './worldgen/macroBoundaries.js';
 import { carveOrganicLargeLots } from './worldgen/organicCarving.js';
 import { generateOverheadPipes } from './worldgen/overheadPipes.js';
@@ -21,6 +22,7 @@ import { placeZonesAndAnchors } from './worldgen/zonesAndAnchors.js';
 
 export { populateCityBlocks } from './worldgen/blockPopulation.js';
 export { buildCompoundPerimeter } from './worldgen/compounds.js';
+export { carveEnterableBuildings } from './worldgen/enterableBuildings.js';
 export { createRng } from './worldgen/primitives.js';
 export { generateSkybridges } from './worldgen/skybridges.js';
 
@@ -140,6 +142,14 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
 
   const skybridges = generateSkybridges(blocks, rng);
 
+  const { enterableBuildings, doors } = carveEnterableBuildings(
+    cityBlocks,
+    plazas,
+    boulevards,
+    rng,
+    blocks
+  );
+
   const { zones, objectiveAnchors } = placeZonesAndAnchors({
     blocks,
     cityBlocks,
@@ -174,6 +184,8 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
       evacCheckpoint,
       objectiveAnchors,
     },
+    enterableBuildings,
+    doors,
     blocks,
     zones,
     lootSpawns: [],

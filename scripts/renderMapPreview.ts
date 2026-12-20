@@ -368,6 +368,36 @@ function renderMapToSvg(
     }
   }
 
+  // 5a. Enterable Hot-Spot 0F Floorplates & Room Subdivisions
+  for (const eb of map.enterableBuildings ?? []) {
+    const ebCorners = getBlockCorners2D({
+      x: eb.x,
+      z: eb.z,
+      width: eb.width,
+      depth: eb.depth,
+      rotationY: eb.rotationY,
+    });
+    const ebPts = ebCorners.map((c) => `${tx(c.x).toFixed(1)},${ty(c.z).toFixed(1)}`).join(' ');
+    parts.push(
+      `<polygon points="${ebPts}" fill="#064e3b" fill-opacity="0.42" stroke="#34d399" stroke-width="1.6" />`
+    );
+    const fl0 = eb.floors.find((f) => f.floor === 0);
+    for (const rm of fl0?.rooms ?? []) {
+      const rmCorners = getBlockCorners2D({
+        x: rm.x,
+        z: rm.z,
+        width: rm.width,
+        depth: rm.depth,
+        rotationY: rm.rotationY,
+      });
+      const rmPts = rmCorners.map((c) => `${tx(c.x).toFixed(1)},${ty(c.z).toFixed(1)}`).join(' ');
+      const isCorr = rm.kind === 'CORRIDOR' || rm.kind === 'LOBBY' || rm.kind === 'CORE_RING';
+      parts.push(
+        `<polygon points="${rmPts}" fill="${isCorr ? '#0f293a' : '#132030'}" fill-opacity="0.82" stroke="#1e3a5f" stroke-opacity="0.5" stroke-width="0.5" />`
+      );
+    }
+  }
+
   // 5. Solid Colliders (Walls, Highway Wrecks, Medians, Boxcars, Utility Piers/Transformers)
   for (const b of map.blocks) {
     if (layout && b.meshId === 'pit_void_barrier') continue;
@@ -417,6 +447,14 @@ function renderMapToSvg(
       fill = '#713f12';
       stroke = '#facc15';
       fillOp = '0.88';
+    } else if (b.meshId.startsWith('enterable_core')) {
+      fill = '#1e293b';
+      stroke = '#f43f5e';
+      fillOp = '0.98';
+    } else if (b.meshId === 'enterable_wall') {
+      fill = '#e2e8f0';
+      stroke = '#0f172a';
+      fillOp = '0.95';
     } else if (b.meshId === 'gantry_container_stack') {
       fill = '#7c2d12';
       stroke = '#fb923c';
@@ -424,6 +462,22 @@ function renderMapToSvg(
     }
     parts.push(
       `<polygon points="${pts}" fill="${fill}" fill-opacity="${fillOp}" stroke="${stroke}" stroke-width="1.0" />`
+    );
+  }
+
+  // 5b. Interactive Sliding Doors (Teal = Initially Open, Amber = Closed)
+  for (const door of map.doors ?? []) {
+    const dCorners = getBlockCorners2D({
+      x: door.x,
+      z: door.z,
+      width: door.width,
+      depth: Math.max(0.75, door.depth * 2),
+      rotationY: door.rotationY,
+    });
+    const dPts = dCorners.map((c) => `${tx(c.x).toFixed(1)},${ty(c.z).toFixed(1)}`).join(' ');
+    const dCol = door.initiallyOpen ? '#2dd4bf' : '#f59e0b';
+    parts.push(
+      `<polygon points="${dPts}" fill="${dCol}" fill-opacity="0.95" stroke="#080c12" stroke-width="0.6" />`
     );
   }
 
@@ -577,6 +631,12 @@ function renderMapToSvg(
       { text: `Civic Plazas: ${layout.plazas.length}`, color: '#7dd3fc', size: 12 },
       { text: `Overhead Pipes (y>4m): ${layout.overheadPipes.length}`, color: '#2dd4bf', size: 12 },
       { text: `Skybridges (y>4m): ${layout.skybridges.length}`, color: '#f8fafc', size: 12 },
+      {
+        text: `Enterable 0F Hot Spots: ${map.enterableBuildings?.length ?? 0} (Doors: ${map.doors?.length ?? 0}, Open: ${(map.doors ?? []).filter((d) => d.initiallyOpen).length})`,
+        color: '#34d399',
+        size: 12,
+        bold: true,
+      },
       { text: `City Blocks: ${layout.cityBlocks.length}`, color: '#e2e8f0', size: 12, bold: true },
       { text: `  COMPOUND: ${compoundCount} (${gateCount} gates, ${breachCount} breaches)`, color: corpCol, size: 12 },
       { text: `  STREET:   ${streetCount}`, color: '#94a3b8', size: 12 },

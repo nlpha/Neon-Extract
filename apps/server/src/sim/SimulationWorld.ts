@@ -11,7 +11,12 @@ import {
   SIM_TICK_MS,
   SPAWN_PROTECT_SEC,
   VAULT_RESTOCK_AT_SEC,
+  buildRapierDoorColliders,
   buildRapierMapColliders,
+  circleIntersectsOBB,
+  doorToColliderBlock,
+  encodeDoorBits,
+  getBlockOBB,
   normalizeGridBackpack,
   type ClientActionPacket,
   type ClientInputPacket,
@@ -22,7 +27,9 @@ import {
   type InventorySyncPacket,
   type MapDefinition,
   type MapZone,
+  type OBB2D,
   type RaidLifecyclePacket,
+  type RapierDoorHandle,
   type ServerSnapshotPacket,
   type SoundEventPacket,
 } from '@neon-extract/shared';
@@ -93,6 +100,12 @@ export class SimulationWorld {
   private droneRespawnQueue: Array<{ respawnAtMs: number }> = [];
   private extractBeaconSoundTimerMs = 0;
 
+  private readonly doorHandles: RapierDoorHandle[];
+  private readonly doorObbs: OBB2D[];
+  private readonly doorIndexById = new Map<string, number>();
+  private doorBits: number[];
+  private readonly pendingActionSounds: SoundEventPacket[] = [];
+
   private readonly simState: SimState;
 
   public lastTickMs = 0;
@@ -130,12 +143,20 @@ export class SimulationWorld {
       rewindHistory: this.rewindHistory,
       getTick: () => this.tick,
       getServerTime: () => this.serverTime,
+      getDoorBits: () => this.doorBits,
+      toggleDoor: (player, targetDoorId) => this.toggleDoorForPlayer(player, targetDoorId),
       nextEntityId: (prefix: string) => `${prefix}_${this.nextEntityCounter++}`,
       moveWithController: (body, collider, dx, dz) =>
         this.moveWithController(body, collider, dx, dz),
     };
 
     buildRapierMapColliders(RAPIER, this.world, this.map);
+    this.doorHandles = buildRapierDoorColliders(RAPIER, this.world, this.map.doors);
+    this.doorObbs = (this.map.doors ?? []).map((d) => getBlockOBB(doorToColliderBlock(d)));
+    this.doorHandles.forEach((h, idx) => this.doorIndexById.set(h.door.id, idx));
+    this.doorBits = encodeDoorBits(this.doorHandles.map((h) => h.isOpen));
+    this.world.step();
+
     spawnInitialVaultContainers(this.simState);
     this.spawnInitialDrones();
   }
@@ -411,6 +432,62 @@ export class SimulationWorld {
     handlePlayerAction(this.simState, playerId, packet);
   }
 
+  private toggleDoorForPlayer(player: PlayerSession, targetDoorId?: string): boolean {
+    if (!player.alive || this.doorHandles.length === 0) return false;
+    const reachPad = 2.65;
+
+    let chosenIdx = -1;
+    if (targetDoorId) {
+      const idx = this.doorIndexById.get(targetDoorId);
+      if (idx === undefined) return false;
+      if (!circleIntersectsOBB(player.x, player.z, reachPad, this.doorObbs[idx])) {
+        return false;
+      }
+      chosenIdx = idx;
+    } else {
+      let bestDist = Infinity;
+      for (let i = 0; i < this.doorHandles.length; i++) {
+        if (!circleIntersectsOBB(player.x, player.z, reachPad, this.doorObbs[i])) continue;
+        const d = Math.hypot(this.doorHandles[i].door.x - player.x, this.doorHandles[i].door.z - player.z);
+        if (d < bestDist) {
+          bestDist = d;
+          chosenIdx = i;
+        }
+      }
+    }
+
+    if (chosenIdx === -1) return false;
+    const handle = this.doorHandles[chosenIdx];
+    if (handle.door.lockKind !== 'NONE') return false;
+
+    const nextOpen = !handle.isOpen;
+    if (!nextOpen) {
+      const doorObb = this.doorObbs[chosenIdx];
+      for (const p of this.players.values()) {
+        if (!p.alive) continue;
+        if (circleIntersectsOBB(p.x, p.z, PLAYER_RADIUS_M + 0.08, doorObb)) {
+          return false;
+        }
+      }
+      for (const d of this.drones.values()) {
+        if (!d.alive) continue;
+        if (circleIntersectsOBB(d.x, d.z, DRONE_RADIUS_M + 0.08, doorObb)) {
+          return false;
+        }
+      }
+    }
+
+    handle.setOpen(nextOpen);
+    this.navGrid.setDoorOpen(handle.door.id, nextOpen);
+    this.doorBits = encodeDoorBits(this.doorHandles.map((h) => h.isOpen));
+    this.pendingActionSounds.push({
+      x: handle.door.x,
+      z: handle.door.z,
+      type: 'DOOR_TOGGLE',
+    });
+    return true;
+  }
+
   private moveWithController(
     body: RAPIER.RigidBody,
     collider: RAPIER.Collider,
@@ -446,7 +523,8 @@ export class SimulationWorld {
     this.sectorTimeRemainingSec = Math.max(0, this.sectorTimeRemainingSec - dtSec);
 
     const globalCombatEvents: CombatEventPacket[] = [];
-    const globalSoundEvents: SoundEventPacket[] = [];
+    const globalSoundEvents: SoundEventPacket[] = [...this.pendingActionSounds];
+    this.pendingActionSounds.length = 0;
     const extractedPlayers: ExtractedPlayerPayload[] = [];
     const diedPlayers: DiedPlayerPayload[] = [];
     const despawnedPlayerIds: string[] = [];
@@ -533,6 +611,10 @@ export class SimulationWorld {
       if (ev.type === 'GUNSHOT') {
         for (const d of this.drones.values()) {
           d.alertSound(ev.x, ev.z, 22 * 22);
+        }
+      } else if (ev.type === 'DOOR_TOGGLE') {
+        for (const d of this.drones.values()) {
+          d.alertSound(ev.x, ev.z, 14 * 14);
         }
       }
     }

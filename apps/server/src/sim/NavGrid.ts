@@ -1,13 +1,33 @@
 import {
   SpatialRaycastGrid,
+  circleIntersectsOBB,
+  clampInt,
+  doorToColliderBlock,
   getBlockAABB,
+  getBlockOBB,
+  gridToWorld,
   rasterizeNavGrid,
   worldToGrid,
-  gridToWorld,
   type AABB2D,
   type MapDefinition,
+  type MapDoor,
+  type OBB2D,
   type RasterizedGrid,
 } from '@neon-extract/shared';
+
+const NAV_CLEARANCE_R = 0.52;
+const SERVER_NAV_CELL_M = 1.0;
+
+interface NavDoorEntry {
+  door: MapDoor;
+  aabb: AABB2D;
+  obb: OBB2D;
+  isOpen: boolean;
+  c0: number;
+  c1: number;
+  r0: number;
+  r1: number;
+}
 
 const DIRS: ReadonlyArray<readonly [number, number, number]> = [
   [1, 0, 1],
@@ -25,6 +45,10 @@ export class NavGrid {
   public readonly losGrid: SpatialRaycastGrid;
   public readonly solidGrid: SpatialRaycastGrid;
   public readonly walkableGrid: RasterizedGrid;
+
+  private readonly baseBlocked: Uint8Array;
+  private readonly doorEntries: NavDoorEntry[] = [];
+  private readonly doorById = new Map<string, NavDoorEntry>();
 
   private readonly gScore: Float32Array;
   private readonly cameFrom: Int32Array;
@@ -50,10 +74,52 @@ export class NavGrid {
       }
     }
 
+    for (const door of map.doors ?? []) {
+      const asBlk = doorToColliderBlock(door);
+      const aabb = getBlockAABB(asBlk);
+      allSolidAABBs.push(aabb);
+      losAABBs.push(aabb);
+    }
+
     this.losGrid = new SpatialRaycastGrid(losAABBs, map.bounds, 8);
     this.solidGrid = new SpatialRaycastGrid(allSolidAABBs, map.bounds, 8);
 
-    this.walkableGrid = rasterizeNavGrid(map, 0.55, true);
+    const cellSize = Math.min(SERVER_NAV_CELL_M, map.navGridCellSize);
+    this.walkableGrid = rasterizeNavGrid(map, NAV_CLEARANCE_R, true, cellSize);
+    this.baseBlocked = new Uint8Array(this.walkableGrid.blocked);
+
+    const g = this.walkableGrid;
+    const invCell = 1 / g.cellSize;
+    for (const door of map.doors ?? []) {
+      const asBlk = doorToColliderBlock(door);
+      const aabb = getBlockAABB(asBlk);
+      const obb = getBlockOBB(asBlk);
+      const c0 = clampInt(Math.floor((aabb.minX - NAV_CLEARANCE_R + g.halfW) * invCell - 0.5), 0, g.cols - 1);
+      const c1 = clampInt(Math.ceil((aabb.maxX + NAV_CLEARANCE_R + g.halfW) * invCell - 0.5), 0, g.cols - 1);
+      const r0 = clampInt(Math.floor((aabb.minZ - NAV_CLEARANCE_R + g.halfD) * invCell - 0.5), 0, g.rows - 1);
+      const r1 = clampInt(Math.ceil((aabb.maxZ + NAV_CLEARANCE_R + g.halfD) * invCell - 0.5), 0, g.rows - 1);
+      const entry: NavDoorEntry = {
+        door,
+        aabb,
+        obb,
+        isOpen: door.initiallyOpen,
+        c0,
+        c1,
+        r0,
+        r1,
+      };
+      this.doorEntries.push(entry);
+      this.doorById.set(door.id, entry);
+      this.losGrid.setItemEnabled(door.id, !door.initiallyOpen);
+      this.solidGrid.setItemEnabled(door.id, !door.initiallyOpen);
+    }
+
+    for (const entry of this.doorEntries) {
+      if (!entry.isOpen) {
+        this.stampClosedDoor(entry);
+      }
+    }
+
     const total = this.walkableGrid.cols * this.walkableGrid.rows;
     this.gScore = new Float32Array(total);
     this.cameFrom = new Int32Array(total);
@@ -63,6 +129,64 @@ export class NavGrid {
     const initCap = Math.max(1024, total);
     this.heapIdx = new Int32Array(initCap);
     this.heapF = new Float32Array(initCap);
+  }
+
+  private stampClosedDoor(entry: NavDoorEntry): void {
+    const g = this.walkableGrid;
+    for (let row = entry.r0; row <= entry.r1; row++) {
+      const cz = -g.halfD + (row + 0.5) * g.cellSize;
+      const rowOff = row * g.cols;
+      for (let col = entry.c0; col <= entry.c1; col++) {
+        if (g.blocked[rowOff + col] === 1) continue;
+        const cx = -g.halfW + (col + 0.5) * g.cellSize;
+        if (circleIntersectsOBB(cx, cz, NAV_CLEARANCE_R, entry.obb)) {
+          g.blocked[rowOff + col] = 1;
+        }
+      }
+    }
+  }
+
+  public setDoorOpen(doorId: string, isOpen: boolean): void {
+    const entry = this.doorById.get(doorId);
+    if (!entry || entry.isOpen === isOpen) return;
+    entry.isOpen = isOpen;
+    this.losGrid.setItemEnabled(doorId, !isOpen);
+    this.solidGrid.setItemEnabled(doorId, !isOpen);
+
+    const g = this.walkableGrid;
+    for (let row = entry.r0; row <= entry.r1; row++) {
+      const rowOff = row * g.cols;
+      for (let col = entry.c0; col <= entry.c1; col++) {
+        g.blocked[rowOff + col] = this.baseBlocked[rowOff + col];
+      }
+    }
+
+    for (const other of this.doorEntries) {
+      if (other.isOpen) continue;
+      if (
+        other.c1 < entry.c0 ||
+        other.c0 > entry.c1 ||
+        other.r1 < entry.r0 ||
+        other.r0 > entry.r1
+      ) {
+        continue;
+      }
+      const rStart = Math.max(entry.r0, other.r0);
+      const rEnd = Math.min(entry.r1, other.r1);
+      const cStart = Math.max(entry.c0, other.c0);
+      const cEnd = Math.min(entry.c1, other.c1);
+      for (let row = rStart; row <= rEnd; row++) {
+        const cz = -g.halfD + (row + 0.5) * g.cellSize;
+        const rowOff = row * g.cols;
+        for (let col = cStart; col <= cEnd; col++) {
+          if (g.blocked[rowOff + col] === 1) continue;
+          const cx = -g.halfW + (col + 0.5) * g.cellSize;
+          if (circleIntersectsOBB(cx, cz, NAV_CLEARANCE_R, other.obb)) {
+            g.blocked[rowOff + col] = 1;
+          }
+        }
+      }
+    }
   }
 
   private heapPush(idx: number, f: number): void {
@@ -198,7 +322,7 @@ export class NavGrid {
     let bestH = startH;
 
     let iterations = 0;
-    const maxIterations = 1200;
+    const maxIterations = 2600;
 
     while (this.heapSize > 0 && iterations++ < maxIterations) {
       const currentIdx = this.heapPopIdx();

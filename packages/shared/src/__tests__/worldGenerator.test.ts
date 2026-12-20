@@ -5,6 +5,8 @@ import {
   MAP_ORIENTATIONS,
   OUTER_LAYER_MAP_SIZE_M,
   SKELETON_STYLES,
+  decodeDoorBits,
+  encodeDoorBits,
   generateOuterLayerMap,
   validateMap,
   type MapDefinition,
@@ -396,5 +398,71 @@ test('Priority 2 street block layouts populate DOWNTOWN, RESIDENTIAL, and INDUST
   assert.ok(
     seenCompoundVariants.size >= 4,
     `Expected >= 4 distinct compound variants across seeds; saw: ${Array.from(seenCompoundVariants).sort().join(', ')}`
+  );
+});
+
+test('Enterable 0F hot-spot buildings generate unified multi-room labyrinths, preserved upper shells, and valid sliding doors', () => {
+  const seeds = ['ent-alpha', 'ent-bravo', 'ent-charlie', 'ent-delta', 'ent-echo', 'ent-foxtrot'];
+  let sawCompoundHq = false;
+  let sawWarehouse = false;
+  let sawCivicPodium = false;
+  let totalDoors = 0;
+  let totalInitiallyOpen = 0;
+
+  for (let i = 0; i < seeds.length; i++) {
+    const corpTheme = CORP_THEMES[i % CORP_THEMES.length];
+    const map = generateOuterLayerMap({ seed: seeds[i], corpTheme });
+    const res = validateMap(map);
+    assert.equal(res.valid, true, `Seed ${seeds[i]} failed validation: ${res.errors.join('; ')}`);
+
+    const enterables = map.enterableBuildings ?? [];
+    const doors = map.doors ?? [];
+    assert.ok(
+      enterables.length >= 4 && enterables.length <= 9,
+      `Seed ${seeds[i]}: expected 4-9 enterable hot spots, got ${enterables.length}`
+    );
+    assert.ok(doors.length >= enterables.length * 4, `Seed ${seeds[i]}: expected multi-door interiors`);
+
+    const compounds = map.layout!.cityBlocks.filter((b) => b.archetype === 'COMPOUND');
+    const hqEnterables = enterables.filter((e) => e.role === 'COMPOUND_HQ');
+    assert.equal(
+      hqEnterables.length,
+      compounds.length,
+      `Seed ${seeds[i]}: every COMPOUND should have 1 flagship enterable HQ`
+    );
+
+    for (const eb of enterables) {
+      if (eb.role === 'COMPOUND_HQ') sawCompoundHq = true;
+      if (eb.role === 'WAREHOUSE') sawWarehouse = true;
+      if (eb.role === 'CIVIC_PODIUM') sawCivicPodium = true;
+
+      assert.ok(eb.floors.length >= 1 && eb.floors[0].floor === 0);
+      assert.ok(
+        eb.floors[0].rooms.length >= 5,
+        `Enterable '${eb.id}' expected >= 5 rooms/corridors, got ${eb.floors[0].rooms.length}`
+      );
+      assert.ok(eb.upperWings.length >= 1 && eb.upperWings.every((u) => u.baseY >= 3.6));
+
+      const myDoors = doors.filter((d) => d.buildingId === eb.id);
+      const extDoors = myDoors.filter((d) => d.isExterior);
+      assert.ok(extDoors.length >= 2, `Enterable '${eb.id}' must have >= 2 exterior doors`);
+      assert.ok(extDoors.some((d) => !d.initiallyOpen), `Enterable '${eb.id}' must keep >= 1 exterior door closed`);
+    }
+
+    const states = doors.map((d) => d.initiallyOpen);
+    const packed = encodeDoorBits(states);
+    assert.deepEqual(decodeDoorBits(packed, doors), states);
+
+    totalDoors += doors.length;
+    totalInitiallyOpen += doors.filter((d) => d.initiallyOpen).length;
+  }
+
+  assert.ok(sawCompoundHq, 'Expected COMPOUND_HQ enterable buildings');
+  assert.ok(sawWarehouse, 'Expected WAREHOUSE enterable buildings');
+  assert.ok(sawCivicPodium, 'Expected CIVIC_PODIUM enterable buildings');
+  const openRatio = totalInitiallyOpen / Math.max(1, totalDoors);
+  assert.ok(
+    openRatio >= 0.14 && openRatio <= 0.45,
+    `Expected ~28% initial open doors across seeds, got ${(openRatio * 100).toFixed(1)}%`
   );
 });

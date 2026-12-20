@@ -11,6 +11,7 @@ export interface InputControllerContext {
   isActiveRaid: () => boolean;
   isShowcaseMode: () => boolean;
   getPlayerPosition: () => { x: number; z: number };
+  onInteractDoorOrWorld: () => boolean;
   onToggleShowcaseFov: () => void;
   onExitShowcase: () => void;
 }
@@ -77,6 +78,8 @@ export class InputController {
         this.keys.add(e.code);
         if (e.code === 'KeyV') {
           this.ctx.onToggleShowcaseFov();
+        } else if (e.code === 'KeyF') {
+          this.ctx.onInteractDoorOrWorld();
         } else if (e.code === 'Escape') {
           this.ctx.onExitShowcase();
         }
@@ -119,6 +122,9 @@ export class InputController {
       } else if (code === 'KeyF') {
         if (hud.containerOpen) {
           hud.closeContainer();
+          return;
+        }
+        if (this.ctx.onInteractDoorOrWorld()) {
           return;
         }
         const playerPos = this.ctx.getPlayerPosition();

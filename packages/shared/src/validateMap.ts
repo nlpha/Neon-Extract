@@ -18,6 +18,7 @@ import {
   CORP_THEMES,
   OUTER_LAYER_MAP_SIZE_M,
   SKELETON_STYLES,
+  doorToColliderBlock,
   isAxisAlignedRotation,
   isOctantRotation,
   type MapDefinition,
@@ -53,9 +54,10 @@ export function gridToWorld(col: number, row: number, grid: RasterizedGrid): { x
 export function rasterizeNavGrid(
   map: MapDefinition,
   clearanceRadius: number,
-  includeLowCover = true
+  includeLowCover = true,
+  cellSizeOverride?: number
 ): RasterizedGrid {
-  const cellSize = map.navGridCellSize;
+  const cellSize = cellSizeOverride ?? map.navGridCellSize;
   const cols = Math.ceil(map.bounds.width / cellSize);
   const rows = Math.ceil(map.bounds.depth / cellSize);
   const halfW = map.bounds.width * 0.5;
@@ -404,6 +406,11 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
 
     const blockIdSet = new Set(map.blocks.map((b) => b.id));
+    for (const eb of map.enterableBuildings ?? []) {
+      for (const uw of eb.upperWings) {
+        blockIdSet.add(uw.id);
+      }
+    }
     for (const sb of layout.skybridges ?? []) {
       if (sb.elevationY <= 4.0) {
         errors.push(`Skybridge '${sb.id}' must have elevationY > 4.0m (got ${sb.elevationY})`);
@@ -515,8 +522,86 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
   }
 
-  // Connectivity BFS with 1.0m clearance radius (min 2.0m passage)
-  const navGrid = rasterizeNavGrid(map, 1.0, true);
+  // Enterable buildings & interactive doors validation
+  const ebById = new Map<string, NonNullable<MapDefinition['enterableBuildings']>[number]>();
+  if (map.enterableBuildings) {
+    for (const eb of map.enterableBuildings) {
+      if (ebById.has(eb.id)) {
+        errors.push(`Duplicate enterableBuilding id '${eb.id}'`);
+      }
+      ebById.set(eb.id, eb);
+      if (!(eb.width >= 10 && eb.depth >= 10 && eb.ceilingHeight >= 3.2) || !Number.isFinite(eb.rotationY)) {
+        errors.push(`EnterableBuilding '${eb.id}' has invalid footprint or ceilingHeight`);
+      }
+      if (eb.floors.length === 0) {
+        errors.push(`EnterableBuilding '${eb.id}' must define at least one floor plan`);
+      }
+      for (const uw of eb.upperWings) {
+        if (!(uw.width > 0 && uw.depth > 0 && uw.topY > uw.baseY && uw.baseY >= 3.2)) {
+          errors.push(`EnterableBuilding '${eb.id}' upperWing '${uw.id}' has invalid dimensions`);
+        }
+      }
+    }
+  }
+
+  const doorObbs: Array<{ id: string; aabb: AABB2D; obb: OBB2D }> = [];
+  const extDoorsPerBuilding = new Map<string, number>();
+  if (map.doors) {
+    const doorIds = new Set<string>();
+    for (const door of map.doors) {
+      if (doorIds.has(door.id)) {
+        errors.push(`Duplicate door id '${door.id}'`);
+      }
+      doorIds.add(door.id);
+      if (!ebById.has(door.buildingId)) {
+        errors.push(`Door '${door.id}' references unknown enterableBuilding '${door.buildingId}'`);
+      }
+      if (!(door.width >= 2.2 && door.depth >= 0.15 && door.visualHeight >= 2.4) || !Number.isFinite(door.rotationY)) {
+        errors.push(`Door '${door.id}' has invalid dimensions or rotationY`);
+      }
+      const asBlk = doorToColliderBlock(door);
+      const dAabb = getBlockAABB(asBlk);
+      const dObb = getBlockOBB(asBlk);
+      if (
+        dAabb.minX < -halfW - 1e-3 ||
+        dAabb.maxX > halfW + 1e-3 ||
+        dAabb.minZ < -halfD - 1e-3 ||
+        dAabb.maxZ > halfD + 1e-3
+      ) {
+        errors.push(`Door '${door.id}' lies outside map bounds`);
+      }
+      for (const fw of fullWalls) {
+        if (!aabbStrictOverlap(dAabb, fw.aabb)) continue;
+        if (obbsStrictOverlap(dObb, fw.obb, 2e-2)) {
+          errors.push(`Door '${door.id}' overlaps FULL_WALL '${fw.id}'`);
+        }
+      }
+      for (const prev of doorObbs) {
+        if (!aabbStrictOverlap(dAabb, prev.aabb)) continue;
+        if (obbsStrictOverlap(dObb, prev.obb, 2e-2)) {
+          errors.push(`Door '${door.id}' overlaps Door '${prev.id}'`);
+        }
+      }
+      doorObbs.push({ id: door.id, aabb: dAabb, obb: dObb });
+      if (door.isExterior) {
+        extDoorsPerBuilding.set(door.buildingId, (extDoorsPerBuilding.get(door.buildingId) ?? 0) + 1);
+      }
+    }
+  }
+
+  for (const eb of map.enterableBuildings ?? []) {
+    const extCount = extDoorsPerBuilding.get(eb.id) ?? 0;
+    if (extCount < 2) {
+      errors.push(`EnterableBuilding '${eb.id}' must have at least 2 exterior doors (got ${extCount})`);
+    }
+  }
+
+  // Connectivity BFS with 1.0m clearance radius (min 2.0m passage); sample at 1.0m cells when enterable interiors exist
+  const connectivityCellSize =
+    map.enterableBuildings && map.enterableBuildings.length > 0
+      ? Math.min(1.0, map.navGridCellSize)
+      : map.navGridCellSize;
+  const navGrid = rasterizeNavGrid(map, 1.0, true, connectivityCellSize);
   const totalCells = navGrid.cols * navGrid.rows;
   const compId = new Int32Array(totalCells);
   const queue = new Int32Array(totalCells);
@@ -670,6 +755,23 @@ export function validateMap(map: MapDefinition): MapValidationResult {
         errors.push(
           `CityBlock '${cb.id}' (${cb.archetype}) is isolated from primary walkable component`
         );
+      }
+    }
+  }
+
+  if (primaryComp !== 0 && map.enterableBuildings) {
+    const roomSearchCells = Math.max(3, Math.ceil(4.0 / connectivityCellSize));
+    for (const eb of map.enterableBuildings) {
+      for (const fl of eb.floors) {
+        if (fl.floor !== 0) continue;
+        for (const room of fl.rooms) {
+          const idx = findNearestWalkable(room.x, room.z, roomSearchCells);
+          if (idx === null || compId[idx] !== primaryComp) {
+            errors.push(
+              `EnterableBuilding '${eb.id}' room '${room.id}' is not reachable from primary walkable component`
+            );
+          }
+        }
       }
     }
   }

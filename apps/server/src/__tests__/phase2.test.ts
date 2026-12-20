@@ -371,10 +371,11 @@ test('Phase 2: Worker SQLite Stash, Overflow, Market, Vaults, Neural Cache, Deat
     sendAction(c1, { type: 'ACTION', action: 'TAKE_FROM_CONTAINER', fromSlot: 1 });
     await sleep(150);
 
-    // Move p1 to safe alcove behind b_n_1 so patrolling drones don't interrupt channel
-    p1.body.setTranslation({ x: -16, y: -57 }, true);
-    p1.x = -16;
-    p1.z = -57;
+    // Move p1 to a verified clear spawn airlock pad so patrolling drones don't interrupt channel
+    const safeZone = map.zones.find((z) => z.type === 'SPAWN_AIRLOCK')!;
+    p1.body.setTranslation({ x: safeZone.x, y: safeZone.z }, true);
+    p1.x = safeZone.x;
+    p1.z = safeZone.z;
     p1.hp = 60;
     await sleep(120);
 
@@ -443,9 +444,9 @@ test('Phase 2: Worker SQLite Stash, Overflow, Market, Vaults, Neural Cache, Deat
     const lingeringP1 = sim.getPlayer(c1.id);
     assert.ok(lingeringP1 && lingeringP1.alive && lingeringP1.combatLogLingerMs !== null, 'Disconnected Proxy lingers for 10s');
 
-    // Place p2 next to lingering p1 and kill p1
-    p2.body.setTranslation({ x: lingeringP1.x - 4, y: lingeringP1.z }, true);
-    p2.x = lingeringP1.x - 4;
+    // Place p2 2.2m next to lingering p1 inside the clear airlock radius and kill p1
+    p2.body.setTranslation({ x: lingeringP1.x - 2.2, y: lingeringP1.z }, true);
+    p2.x = lingeringP1.x - 2.2;
     p2.z = lingeringP1.z;
     lingeringP1.hp = 10;
     lingeringP1.shield = 0;
@@ -456,7 +457,7 @@ test('Phase 2: Worker SQLite Stash, Overflow, Market, Vaults, Neural Cache, Deat
       await sleep(60);
     }
     await sleep(250);
-    assert.equal(sim.getPlayer(c1.id), undefined, 'Killed lingering Proxy is removed');
+    assert.equal(sim.getPlayer(c1.id) === undefined, true, 'Killed lingering Proxy is removed');
 
     // Verify g1 kept Neural Cache item in Stash after death!
     const g1AfterDeathRes = await fetch(`${baseUrl}/api/profile`, {

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import {
   SpatialRaycastGrid,
+  doorToColliderBlock,
   getBlockAABB,
   type AABB2D,
   type CombatEventPacket,
   type IntelPingPacket,
   type MapDefinition,
+  type MapDoor,
 } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
 
@@ -188,6 +190,7 @@ export class VfxManager {
 
   private solidGrid: SpatialRaycastGrid | null = null;
   private blockById = new Map<string, AABB2D>();
+  private doors: readonly MapDoor[] = [];
 
   private readonly tracerPool = new RingPool<PooledTracer>();
   private readonly flashPool = new RingPool<PooledMuzzleFlash>();
@@ -220,6 +223,7 @@ export class VfxManager {
   public setMap(map: MapDefinition): void {
     const solidAABBs: AABB2D[] = [];
     this.blockById.clear();
+    this.doors = map.doors ?? [];
     for (const b of map.blocks) {
       if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
         const aabb = getBlockAABB(b);
@@ -227,7 +231,23 @@ export class VfxManager {
         if (aabb.id) this.blockById.set(aabb.id, aabb);
       }
     }
+    for (const d of this.doors) {
+      const aabb = getBlockAABB(doorToColliderBlock(d));
+      solidAABBs.push(aabb);
+      if (aabb.id) this.blockById.set(aabb.id, aabb);
+    }
     this.solidGrid = new SpatialRaycastGrid(solidAABBs, map.bounds, 8);
+    for (const d of this.doors) {
+      this.solidGrid.setItemEnabled(d.id, !d.initiallyOpen);
+    }
+  }
+
+  public syncDoorStates(openStates: readonly boolean[]): void {
+    if (!this.solidGrid) return;
+    const len = Math.min(this.doors.length, openStates.length);
+    for (let i = 0; i < len; i++) {
+      this.solidGrid.setItemEnabled(this.doors[i].id, !openStates[i]);
+    }
   }
 
   private initPools(): void {

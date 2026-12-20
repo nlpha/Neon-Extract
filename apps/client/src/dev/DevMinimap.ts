@@ -60,6 +60,7 @@ export interface MinimapOverlayState {
   playerPos: { x: number; z: number } | null;
   scaleRulerActive: boolean;
   nearestComplex: FusedBuildingComplex | null;
+  doorOpenStates?: readonly boolean[];
 }
 
 export class DevMinimap {
@@ -258,21 +259,49 @@ export class DevMinimap {
       }
     }
 
+    // Enterable Hot-Spot 0F Floorplates
+    for (const eb of mapDef.enterableBuildings ?? []) {
+      ctx.save();
+      ctx.translate(sx(eb.x), sz(eb.z));
+      ctx.rotate(-eb.rotationY);
+      const ew = Math.max(4, eb.width * scale);
+      const ed = Math.max(4, eb.depth * scale);
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.18)';
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(-ew * 0.5, -ed * 0.5, ew, ed);
+      ctx.strokeRect(-ew * 0.5, -ed * 0.5, ew, ed);
+      ctx.restore();
+    }
+
     for (const b of mapDef.blocks) {
       if (b.meshId === 'pit_void_barrier') continue;
       if (b.coverType === 'FULL_WALL') {
-        if (b.meshId.includes('wall') || b.meshId.includes('bulkhead') || b.meshId.includes('barrier')) continue;
+        const isEnterablePart = b.meshId.startsWith('enterable_');
+        if (
+          !isEnterablePart &&
+          (b.meshId.includes('wall') || b.meshId.includes('bulkhead') || b.meshId.includes('barrier'))
+        ) {
+          continue;
+        }
         ctx.save();
         ctx.translate(sx(b.x), sz(b.z));
         ctx.rotate(-b.rotationY);
-        const bw = Math.max(2.5, b.width * scale);
-        const bd = Math.max(2.5, b.depth * scale);
-        ctx.fillStyle =
-          b.visualHeight >= 42 ? '#94a3b8' : b.visualHeight >= 24 ? '#64748b' : '#475569';
+        const bw = Math.max(isEnterablePart ? 1.1 : 2.5, b.width * scale);
+        const bd = Math.max(isEnterablePart ? 1.1 : 2.5, b.depth * scale);
+        ctx.fillStyle = isEnterablePart
+          ? b.meshId.includes('core')
+            ? '#334155'
+            : '#cbd5e1'
+          : b.visualHeight >= 42
+            ? '#94a3b8'
+            : b.visualHeight >= 24
+              ? '#64748b'
+              : '#475569';
         ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 0.8;
+        ctx.lineWidth = isEnterablePart ? 0.4 : 0.8;
         ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
-        ctx.strokeRect(-bw * 0.5, -bd * 0.5, bw, bd);
+        if (!isEnterablePart) ctx.strokeRect(-bw * 0.5, -bd * 0.5, bw, bd);
         ctx.restore();
       } else if (b.coverType === 'MID_COVER' || b.coverType === 'LOW_COVER' || b.coverType === 'LOW_OBSTACLE') {
         ctx.save();
@@ -386,6 +415,20 @@ export class DevMinimap {
 
     const t = createMinimapTransform(mapDef);
     const { sx, sz, scale } = t;
+
+    const doors = mapDef.doors ?? [];
+    for (let i = 0; i < doors.length; i++) {
+      const door = doors[i];
+      const isOpen = state.doorOpenStates ? (state.doorOpenStates[i] ?? door.initiallyOpen) : door.initiallyOpen;
+      ctx.save();
+      ctx.translate(sx(door.x), sz(door.z));
+      ctx.rotate(-door.rotationY);
+      const dw = Math.max(2.0, door.width * scale);
+      const dd = Math.max(1.3, door.depth * scale * 2.2);
+      ctx.fillStyle = isOpen ? '#2dd4bf' : '#f59e0b';
+      ctx.fillRect(-dw * 0.5, -dd * 0.5, dw, dd);
+      ctx.restore();
+    }
 
     if (state.scaleRulerActive && mapDef.bounds.width > 550) {
       ctx.save();
