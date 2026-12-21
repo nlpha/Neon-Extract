@@ -24,6 +24,7 @@ import {
   dominantEdgeRotationY,
   findBestInscribedBuilding,
   findLargestInscribedRect,
+  makeFrame,
   placeBuildingConnectorCover,
   toLocal,
   type DensityTier,
@@ -187,10 +188,6 @@ function populateStreetBlock(
   populateStreetBlockGreedy(cb, density, innerPoly, frame, lb, rng, placed, commitBlock);
 }
 
-/**
- * Stage 7B: Populates STREET and COMPOUND cityBlocks with neighborhood-aware buildings,
- * connector cover, and structured road furniture.
- */
 export function populateCityBlocks(
   cityBlocks: readonly CityBlock[],
   arteries: readonly MapArtery[],
@@ -223,13 +220,7 @@ export function populateCityBlocks(
     const isCompound = cb.archetype === 'COMPOUND';
     const density = densities.get(cb.id) ?? 'MEDIUM';
     const rotY = dominantEdgeRotationY(cb.polygon);
-    const frame: LocalFrame = {
-      cx: cb.centroid.x,
-      cz: cb.centroid.z,
-      rotY,
-      cos: Math.cos(rotY),
-      sin: Math.sin(rotY),
-    };
+    const frame = makeFrame(cb.centroid.x, cb.centroid.z, rotY);
 
     const localRng = isCompound ? corpRng : rng;
 

@@ -1,802 +1,517 @@
 import * as THREE from 'three';
 import {
+  applyWeatheringErosion,
+  createCanvas2D,
   createSeededRng,
+  fillPixelNoise,
   finalizeLinearPixelTexture,
   finalizePixelTexture,
+  type PixelNoiseSpec,
 } from './textureUtils.js';
 
-/**
- * 128x128 brutalist poured-concrete formwork panels (#5a6676 base)
- * with recessed form seams (#3d4755), tie-rod dimples (#333c48), and dry dust grain.
- */
+interface ConcreteWallSpec {
+  base: string;
+  noise: PixelNoiseSpec;
+  seam: string;
+  dimple?: string;
+  linear: boolean;
+}
+
+function buildConcreteWallMap(spec: ConcreteWallSpec): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = createCanvas2D(size, size);
+
+  ctx.fillStyle = spec.base;
+  ctx.fillRect(0, 0, size, size);
+  fillPixelNoise(ctx, size, spec.noise);
+
+  ctx.fillStyle = spec.seam;
+  for (let i = 0; i < size; i += 32) {
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  if (spec.dimple) {
+    ctx.fillStyle = spec.dimple;
+    for (let py = 0; py < size; py += 32) {
+      for (let px = 0; px < size; px += 32) {
+        ctx.fillRect(px + 6, py + 6, 2, 2);
+        ctx.fillRect(px + 24, py + 6, 2, 2);
+        ctx.fillRect(px + 6, py + 24, 2, 2);
+        ctx.fillRect(px + 24, py + 24, 2, 2);
+      }
+    }
+  }
+
+  return spec.linear ? finalizeLinearPixelTexture(canvas) : finalizePixelTexture(canvas);
+}
+
 export function createConcreteWallTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09c04c1e);
-
-  ctx.fillStyle = '#5a6676';
-  ctx.fillRect(0, 0, size, size);
-
-  const dustPalette = ['#515d6c', '#637080'];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.24) {
-        ctx.fillStyle = dustPalette[Math.floor(rng() * dustPalette.length)];
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#3d4755';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  ctx.fillStyle = '#333c48';
-  for (let py = 0; py < size; py += 32) {
-    for (let px = 0; px < size; px += 32) {
-      ctx.fillRect(px + 6, py + 6, 2, 2);
-      ctx.fillRect(px + 24, py + 6, 2, 2);
-      ctx.fillRect(px + 6, py + 24, 2, 2);
-      ctx.fillRect(px + 24, py + 24, 2, 2);
-    }
-  }
-
-  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+  return buildConcreteWallMap({
+    base: '#5a6676',
+    noise: { seed: 0x09c04c1e, prob: 0.24, palette: ['#515d6c', '#637080'] },
+    seam: '#3d4755',
+    dimple: '#333c48',
+    linear: false,
+  });
 }
 
-/**
- * 128x128 NearestFilter bump map aligned to createConcreteWallTexture().
- */
 export function createConcreteWallBumpMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09c04c1e);
-
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  const dustHeights = ['#747474', '#8c8c8c'];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.24) {
-        ctx.fillStyle = dustHeights[Math.floor(rng() * dustHeights.length)];
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#202020';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  ctx.fillStyle = '#141414';
-  for (let py = 0; py < size; py += 32) {
-    for (let px = 0; px < size; px += 32) {
-      ctx.fillRect(px + 6, py + 6, 2, 2);
-      ctx.fillRect(px + 24, py + 6, 2, 2);
-      ctx.fillRect(px + 6, py + 24, 2, 2);
-      ctx.fillRect(px + 24, py + 24, 2, 2);
-    }
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildConcreteWallMap({
+    base: '#808080',
+    noise: { seed: 0x09c04c1e, prob: 0.24, palette: ['#747474', '#8c8c8c'] },
+    seam: '#202020',
+    dimple: '#141414',
+    linear: true,
+  });
 }
 
-/**
- * 128x128 NearestFilter dry matte roughness map aligned to createConcreteWallTexture().
- */
 export function createConcreteWallRoughnessMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09c04c1f);
+  return buildConcreteWallMap({
+    base: '#e2e2e2',
+    noise: { seed: 0x09c04c1f, prob: 0.28, palette: ['#d4d4d4', '#dedede', '#eeeeee'] },
+    seam: '#f8f8f8',
+    linear: true,
+  });
+}
 
-  ctx.fillStyle = '#e2e2e2';
+interface RoofDeckSpec {
+  base: string;
+  noise: PixelNoiseSpec;
+  seam?: string;
+  linear: boolean;
+}
+
+function buildRoofDeckMap(spec: RoofDeckSpec): THREE.CanvasTexture {
+  const size = 64;
+  const { canvas, ctx } = createCanvas2D(size, size);
+
+  ctx.fillStyle = spec.base;
   ctx.fillRect(0, 0, size, size);
+  fillPixelNoise(ctx, size, spec.noise);
 
-  const matteTones = ['#d4d4d4', '#dedede', '#eeeeee'];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.28) {
-        ctx.fillStyle = matteTones[Math.floor(rng() * matteTones.length)];
-        ctx.fillRect(x, y, 1, 1);
-      }
+  if (spec.seam) {
+    ctx.fillStyle = spec.seam;
+    for (let i = 0; i < size; i += 16) {
+      ctx.fillRect(0, i, size, 1);
+      ctx.fillRect(i, 0, 1, size);
     }
   }
 
-  ctx.fillStyle = '#f8f8f8';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return spec.linear ? finalizeLinearPixelTexture(canvas) : finalizePixelTexture(canvas);
 }
 
-/**
- * 64x64 NearestFilter dark brutalist tar/gravel roof slab (#3b4450) for recessed rooftops.
- */
 export function createRoofDeckTexture(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09400f09);
-
-  ctx.fillStyle = '#3b4450';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rng();
-      if (r < 0.35) {
-        ctx.fillStyle = r < 0.17 ? '#323a45' : '#444e5c';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#29303a';
-  for (let i = 0; i < size; i += 16) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+  return buildRoofDeckMap({
+    base: '#3b4450',
+    noise: { seed: 0x09400f09, prob: 0.35, palette: ['#323a45', '#444e5c'] },
+    seam: '#29303a',
+    linear: false,
+  });
 }
 
-/**
- * 64x64 NearestFilter bump map aligned to createRoofDeckTexture().
- */
 export function createRoofDeckBumpMap(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09400f09);
-
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rng();
-      if (r < 0.35) {
-        ctx.fillStyle = r < 0.17 ? '#6c6c6c' : '#949494';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#383838';
-  for (let i = 0; i < size; i += 16) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildRoofDeckMap({
+    base: '#808080',
+    noise: { seed: 0x09400f09, prob: 0.35, palette: ['#6c6c6c', '#949494'] },
+    seam: '#383838',
+    linear: true,
+  });
 }
 
-/**
- * 64x64 NearestFilter roughness map aligned to createRoofDeckTexture().
- */
 export function createRoofDeckRoughnessMap(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09400f0a);
+  return buildRoofDeckMap({
+    base: '#e8e8e8',
+    noise: { seed: 0x09400f0a, prob: 0.3, palette: ['#dedede', '#f2f2f2'] },
+    linear: true,
+  });
+}
 
-  ctx.fillStyle = '#e8e8e8';
+interface DarkSteelCladdingSpec {
+  base: string;
+  noise: PixelNoiseSpec;
+  seam: string;
+  bevel?: string;
+  rivet?: { fill: string; shadow?: string };
+  linear: boolean;
+}
+
+const STEEL_RIVET_OFFSETS: readonly [number, number][] = [
+  [4, 4],
+  [26, 4],
+  [4, 26],
+  [26, 26],
+];
+
+function buildDarkSteelCladdingMap(spec: DarkSteelCladdingSpec): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = createCanvas2D(size, size);
+
+  ctx.fillStyle = spec.base;
   ctx.fillRect(0, 0, size, size);
+  fillPixelNoise(ctx, size, spec.noise);
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.3) {
-        ctx.fillStyle = rng() < 0.5 ? '#dedede' : '#f2f2f2';
-        ctx.fillRect(x, y, 1, 1);
+  ctx.fillStyle = spec.seam;
+  for (let i = 0; i < size; i += 32) {
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  if (spec.bevel || spec.rivet) {
+    for (let py = 0; py < size; py += 32) {
+      for (let px = 0; px < size; px += 32) {
+        if (spec.bevel) {
+          ctx.fillStyle = spec.bevel;
+          ctx.fillRect(px + 1, py + 1, 30, 1);
+          ctx.fillRect(px + 1, py + 1, 1, 30);
+        }
+        if (spec.rivet) {
+          for (const [rx, ry] of STEEL_RIVET_OFFSETS) {
+            ctx.fillStyle = spec.rivet.fill;
+            ctx.fillRect(px + rx, py + ry, 2, 2);
+            if (spec.rivet.shadow) {
+              ctx.fillStyle = spec.rivet.shadow;
+              ctx.fillRect(px + rx + 1, py + ry + 1, 1, 1);
+            }
+          }
+        }
       }
     }
   }
 
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return spec.linear ? finalizeLinearPixelTexture(canvas) : finalizePixelTexture(canvas);
 }
 
-/**
- * 128x128 NearestFilter dark gunmetal bolted armor plates (#303946 base)
- * for brutalist monoliths and steel towers.
- */
 export function createDarkSteelCladdingTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09d4257e);
-
-  ctx.fillStyle = '#303946';
-  ctx.fillRect(0, 0, size, size);
-
-  // Brushed gunmetal grain
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rng();
-      if (r < 0.28) {
-        ctx.fillStyle = r < 0.14 ? '#2b333f' : '#36404e';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  // Armor plate seams (32x32 grid)
-  ctx.fillStyle = '#232a34';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  // Subtle beveled top/left highlights & corner rivets
-  for (let py = 0; py < size; py += 32) {
-    for (let px = 0; px < size; px += 32) {
-      ctx.fillStyle = '#404c5d';
-      ctx.fillRect(px + 1, py + 1, 30, 1);
-      ctx.fillRect(px + 1, py + 1, 1, 30);
-
-      for (const [rx, ry] of [
-        [4, 4],
-        [26, 4],
-        [4, 26],
-        [26, 26],
-      ]) {
-        ctx.fillStyle = '#404c5d';
-        ctx.fillRect(px + rx, py + ry, 2, 2);
-        ctx.fillStyle = '#1d232b';
-        ctx.fillRect(px + rx + 1, py + ry + 1, 1, 1);
-      }
-    }
-  }
-
-  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+  return buildDarkSteelCladdingMap({
+    base: '#303946',
+    noise: { seed: 0x09d4257e, prob: 0.28, palette: ['#2b333f', '#36404e'] },
+    seam: '#232a34',
+    bevel: '#404c5d',
+    rivet: { fill: '#404c5d', shadow: '#1d232b' },
+    linear: false,
+  });
 }
 
-/**
- * 128x128 NearestFilter linear bump map aligned to createDarkSteelCladdingTexture().
- */
 export function createDarkSteelCladdingBumpMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09d4257f);
-
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.2) {
-        ctx.fillStyle = rng() < 0.5 ? '#787878' : '#888888';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#383838';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  ctx.fillStyle = '#c4c4c4';
-  for (let py = 0; py < size; py += 32) {
-    for (let px = 0; px < size; px += 32) {
-      ctx.fillRect(px + 4, py + 4, 2, 2);
-      ctx.fillRect(px + 26, py + 4, 2, 2);
-      ctx.fillRect(px + 4, py + 26, 2, 2);
-      ctx.fillRect(px + 26, py + 26, 2, 2);
-    }
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildDarkSteelCladdingMap({
+    base: '#808080',
+    noise: { seed: 0x09d4257f, prob: 0.2, palette: ['#787878', '#888888'] },
+    seam: '#383838',
+    rivet: { fill: '#c4c4c4' },
+    linear: true,
+  });
 }
 
-/**
- * 128x128 NearestFilter linear roughness map (~0.68 avg) for dark gunmetal armor plates.
- */
 export function createDarkSteelCladdingRoughnessMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09d42580);
+  return buildDarkSteelCladdingMap({
+    base: '#aeaeae',
+    noise: { seed: 0x09d42580, prob: 0.25, palette: ['#a2a2a2', '#bcbcbc'] },
+    seam: '#d4d4d4',
+    linear: true,
+  });
+}
 
-  ctx.fillStyle = '#aeaeae';
+interface PrecastBoneConcreteSpec {
+  base: string;
+  noise: PixelNoiseSpec;
+  fluting?: readonly [string, string];
+  joint?: string;
+  linear: boolean;
+}
+
+function buildPrecastBoneConcreteMap(spec: PrecastBoneConcreteSpec): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = createCanvas2D(size, size);
+
+  ctx.fillStyle = spec.base;
   ctx.fillRect(0, 0, size, size);
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.25) {
-        ctx.fillStyle = rng() < 0.5 ? '#a2a2a2' : '#bcbcbc';
-        ctx.fillRect(x, y, 1, 1);
-      }
+  if (spec.fluting) {
+    const [dark, light] = spec.fluting;
+    for (let x = 0; x < size; x += 8) {
+      ctx.fillStyle = dark;
+      ctx.fillRect(x, 0, 1, size);
+      ctx.fillStyle = light;
+      ctx.fillRect(x + 1, 0, 1, size);
     }
   }
 
-  ctx.fillStyle = '#d4d4d4';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
+  fillPixelNoise(ctx, size, spec.noise);
+
+  if (spec.joint) {
+    ctx.fillStyle = spec.joint;
+    for (let y = 0; y < size; y += 32) {
+      ctx.fillRect(0, y, size, 2);
+    }
   }
 
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return spec.linear ? finalizeLinearPixelTexture(canvas) : finalizePixelTexture(canvas);
 }
 
-/**
- * 128x128 NearestFilter pale weathered precast bone-concrete (#7b8590 base)
- * with vertical fluted grooves and aggregate speckle.
- */
 export function createPrecastBoneConcreteTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09b04e10);
-
-  ctx.fillStyle = '#7b8590';
-  ctx.fillRect(0, 0, size, size);
-
-  // Subtle vertical precast fluting
-  for (let x = 0; x < size; x += 8) {
-    ctx.fillStyle = '#656f7b';
-    ctx.fillRect(x, 0, 1, size);
-    ctx.fillStyle = '#8a949f';
-    ctx.fillRect(x + 1, 0, 1, size);
-  }
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rng();
-      if (r < 0.26) {
-        ctx.fillStyle = r < 0.13 ? '#6f7984' : '#8a949f';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  // Horizontal precast panel joints
-  ctx.fillStyle = '#58626e';
-  for (let y = 0; y < size; y += 32) {
-    ctx.fillRect(0, y, size, 2);
-  }
-
-  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+  return buildPrecastBoneConcreteMap({
+    base: '#7b8590',
+    fluting: ['#656f7b', '#8a949f'],
+    noise: { seed: 0x09b04e10, prob: 0.26, palette: ['#6f7984', '#8a949f'] },
+    joint: '#58626e',
+    linear: false,
+  });
 }
 
-/**
- * 128x128 NearestFilter linear bump map aligned to createPrecastBoneConcreteTexture().
- */
 export function createPrecastBoneConcreteBumpMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09b04e11);
-
-  ctx.fillStyle = '#888888';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let x = 0; x < size; x += 8) {
-    ctx.fillStyle = '#565656';
-    ctx.fillRect(x, 0, 1, size);
-    ctx.fillStyle = '#9a9a9a';
-    ctx.fillRect(x + 1, 0, 1, size);
-  }
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.2) {
-        ctx.fillStyle = rng() < 0.5 ? '#7c7c7c' : '#949494';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#363636';
-  for (let y = 0; y < size; y += 32) {
-    ctx.fillRect(0, y, size, 2);
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildPrecastBoneConcreteMap({
+    base: '#888888',
+    fluting: ['#565656', '#9a9a9a'],
+    noise: { seed: 0x09b04e11, prob: 0.2, palette: ['#7c7c7c', '#949494'] },
+    joint: '#363636',
+    linear: true,
+  });
 }
 
-/**
- * 128x128 NearestFilter matte roughness map (~0.90 avg) for precast bone-concrete.
- */
 export function createPrecastBoneConcreteRoughnessMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09b04e12);
+  return buildPrecastBoneConcreteMap({
+    base: '#e4e4e4',
+    noise: { seed: 0x09b04e12, prob: 0.22, palette: ['#dcdcdc', '#efefef'] },
+    linear: true,
+  });
+}
 
-  ctx.fillStyle = '#e4e4e4';
+interface WeatheredRustAlloySpec {
+  base: string;
+  ribs?: readonly [string, string];
+  noise?: PixelNoiseSpec;
+  strap: string;
+  strapRivet?: string;
+  ventBg: string;
+  ventTrim?: string;
+  ventSlat?: string;
+  linear: boolean;
+}
+
+function buildWeatheredRustAlloyMap(spec: WeatheredRustAlloySpec): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = createCanvas2D(size, size);
+
+  ctx.fillStyle = spec.base;
   ctx.fillRect(0, 0, size, size);
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.22) {
-        ctx.fillStyle = rng() < 0.5 ? '#dcdcdc' : '#efefef';
-        ctx.fillRect(x, y, 1, 1);
+  if (spec.ribs) {
+    const [dark, light] = spec.ribs;
+    for (let x = 0; x < size; x += 4) {
+      ctx.fillStyle = dark;
+      ctx.fillRect(x, 0, 1, size);
+      ctx.fillStyle = light;
+      ctx.fillRect(x + 2, 0, 1, size);
+    }
+  }
+
+  if (spec.noise) fillPixelNoise(ctx, size, spec.noise);
+
+  for (const by of [0, 64]) {
+    ctx.fillStyle = spec.strap;
+    ctx.fillRect(0, by, size, 4);
+    if (spec.strapRivet) {
+      ctx.fillStyle = spec.strapRivet;
+      for (let x = 4; x < size; x += 12) {
+        ctx.fillRect(x, by + 1, 2, 2);
+      }
+    }
+
+    for (const vx of [12, 76]) {
+      ctx.fillStyle = spec.ventBg;
+      ctx.fillRect(vx, by + 14, 40, 22);
+      if (spec.ventTrim) {
+        ctx.fillStyle = spec.ventTrim;
+        ctx.fillRect(vx, by + 14, 40, 2);
+      }
+      if (spec.ventSlat) {
+        ctx.fillStyle = spec.ventSlat;
+        for (let sy = by + 19; sy < by + 34; sy += 4) {
+          ctx.fillRect(vx + 3, sy, 34, 2);
+        }
       }
     }
   }
 
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return spec.linear ? finalizeLinearPixelTexture(canvas) : finalizePixelTexture(canvas);
 }
 
-/**
- * 128x128 NearestFilter cold desaturated ribbed dark gunmetal cladding (#333c48 base)
- * with recessed dark vent/window bays (#181d25) — strict 90% dry monochrome.
- */
 export function createWeatheredRustAlloyTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x095157a0);
-
-  ctx.fillStyle = '#333c48';
-  ctx.fillRect(0, 0, size, size);
-
-  // Vertical ribbed gunmetal cladding
-  for (let x = 0; x < size; x += 4) {
-    ctx.fillStyle = '#242b35';
-    ctx.fillRect(x, 0, 1, size);
-    ctx.fillStyle = '#444f5e';
-    ctx.fillRect(x + 2, 0, 1, size);
-  }
-
-  // Subtle dry concrete/soot dust speckle (cold slate monochrome)
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rng();
-      if (r < 0.18) {
-        ctx.fillStyle = r < 0.09 ? '#29303b' : '#3d4756';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  // Horizontal steel strapping bands + recessed dark vent/window bays
-  for (const by of [0, 64]) {
-    ctx.fillStyle = '#4a5564';
-    ctx.fillRect(0, by, size, 4);
-    ctx.fillStyle = '#232a34';
-    for (let x = 4; x < size; x += 12) {
-      ctx.fillRect(x, by + 1, 2, 2);
-    }
-
-    // Recessed dark vent/window bays
-    for (const vx of [12, 76]) {
-      ctx.fillStyle = '#181d25';
-      ctx.fillRect(vx, by + 14, 40, 22);
-      ctx.fillStyle = '#485463';
-      ctx.fillRect(vx, by + 14, 40, 2);
-      ctx.fillStyle = '#252c36';
-      for (let sy = by + 19; sy < by + 34; sy += 4) {
-        ctx.fillRect(vx + 3, sy, 34, 2);
-      }
-    }
-  }
-
-  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+  return buildWeatheredRustAlloyMap({
+    base: '#333c48',
+    ribs: ['#242b35', '#444f5e'],
+    noise: { seed: 0x095157a0, prob: 0.18, palette: ['#29303b', '#3d4756'] },
+    strap: '#4a5564',
+    strapRivet: '#232a34',
+    ventBg: '#181d25',
+    ventTrim: '#485463',
+    ventSlat: '#252c36',
+    linear: false,
+  });
 }
 
-/**
- * 128x128 NearestFilter linear bump map aligned to ribbed gunmetal cladding.
- */
 export function createWeatheredRustAlloyBumpMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let x = 0; x < size; x += 4) {
-    ctx.fillStyle = '#484848';
-    ctx.fillRect(x, 0, 1, size);
-    ctx.fillStyle = '#acacac';
-    ctx.fillRect(x + 2, 0, 1, size);
-  }
-
-  for (const by of [0, 64]) {
-    ctx.fillStyle = '#c4c4c4';
-    ctx.fillRect(0, by, size, 4);
-    for (const vx of [12, 76]) {
-      ctx.fillStyle = '#202020';
-      ctx.fillRect(vx, by + 14, 40, 22);
-    }
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildWeatheredRustAlloyMap({
+    base: '#808080',
+    ribs: ['#484848', '#acacac'],
+    strap: '#c4c4c4',
+    ventBg: '#202020',
+    linear: true,
+  });
 }
 
-/**
- * 128x128 NearestFilter roughness map for ribbed dark gunmetal cladding.
- */
 export function createWeatheredRustAlloyRoughnessMap(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x095157a1);
+  return buildWeatheredRustAlloyMap({
+    base: '#c4c4c4',
+    noise: { seed: 0x095157a1, prob: 0.2, palette: ['#b6b6b6', '#d2d2d2'] },
+    strap: '#9a9a9a',
+    ventBg: '#ececec',
+    linear: true,
+  });
+}
 
-  ctx.fillStyle = '#c4c4c4';
+interface WeatheredAlloySpec {
+  base: string;
+  noise: PixelNoiseSpec;
+  seam: string;
+  bevel?: string;
+  rivet?: string;
+  linear: boolean;
+}
+
+function buildWeatheredAlloyMap(spec: WeatheredAlloySpec): THREE.CanvasTexture {
+  const size = 64;
+  const { canvas, ctx } = createCanvas2D(size, size);
+
+  ctx.fillStyle = spec.base;
   ctx.fillRect(0, 0, size, size);
+  fillPixelNoise(ctx, size, spec.noise);
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.2) {
-        ctx.fillStyle = rng() < 0.5 ? '#b6b6b6' : '#d2d2d2';
-        ctx.fillRect(x, y, 1, 1);
+  ctx.fillStyle = spec.seam;
+  for (let i = 0; i < size; i += 32) {
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  if (spec.bevel || spec.rivet) {
+    for (let py = 0; py < size; py += 32) {
+      for (let px = 0; px < size; px += 32) {
+        if (spec.bevel) {
+          ctx.fillStyle = spec.bevel;
+          ctx.fillRect(px + 1, py + 1, 29, 1);
+        }
+        if (spec.rivet) {
+          ctx.fillStyle = spec.rivet;
+          for (const [rx, ry] of STEEL_RIVET_OFFSETS) {
+            ctx.fillRect(px + rx, py + ry, 2, 2);
+          }
+        }
       }
     }
   }
 
-  for (const by of [0, 64]) {
-    ctx.fillStyle = '#9a9a9a';
-    ctx.fillRect(0, by, size, 4);
-    for (const vx of [12, 76]) {
-      ctx.fillStyle = '#ececec';
-      ctx.fillRect(vx, by + 14, 40, 22);
-    }
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return spec.linear ? finalizeLinearPixelTexture(canvas) : finalizePixelTexture(canvas);
 }
 
-/**
- * 64x64 NearestFilter mid-dark weathered structural alloy (#4c5866–#637080)
- * with brushed grain, panel seams, and corner rivets.
- */
 export function createWeatheredAlloyTexture(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09a110e1);
-
-  ctx.fillStyle = '#556272';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rng();
-      if (r < 0.28) {
-        ctx.fillStyle = r < 0.14 ? '#4c5866' : '#637080';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#36404d';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  ctx.fillStyle = '#687687';
-  for (let py = 0; py < size; py += 32) {
-    for (let px = 0; px < size; px += 32) {
-      ctx.fillRect(px + 1, py + 1, 29, 1);
-      ctx.fillStyle = '#313a46';
-      ctx.fillRect(px + 4, py + 4, 2, 2);
-      ctx.fillRect(px + 26, py + 4, 2, 2);
-      ctx.fillRect(px + 4, py + 26, 2, 2);
-      ctx.fillRect(px + 26, py + 26, 2, 2);
-      ctx.fillStyle = '#687687';
-    }
-  }
-
-  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+  return buildWeatheredAlloyMap({
+    base: '#556272',
+    noise: { seed: 0x09a110e1, prob: 0.28, palette: ['#4c5866', '#637080'] },
+    seam: '#36404d',
+    bevel: '#687687',
+    rivet: '#313a46',
+    linear: false,
+  });
 }
 
-/**
- * 64x64 NearestFilter bump map aligned to createWeatheredAlloyTexture().
- */
 export function createWeatheredAlloyBumpMap(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09a110e2);
-
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.22) {
-        ctx.fillStyle = rng() < 0.5 ? '#767676' : '#8a8a8a';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  ctx.fillStyle = '#2e2e2e';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  ctx.fillStyle = '#bdbdbd';
-  for (let py = 0; py < size; py += 32) {
-    for (let px = 0; px < size; px += 32) {
-      ctx.fillRect(px + 4, py + 4, 2, 2);
-      ctx.fillRect(px + 26, py + 4, 2, 2);
-      ctx.fillRect(px + 4, py + 26, 2, 2);
-      ctx.fillRect(px + 26, py + 26, 2, 2);
-    }
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildWeatheredAlloyMap({
+    base: '#808080',
+    noise: { seed: 0x09a110e2, prob: 0.22, palette: ['#767676', '#8a8a8a'] },
+    seam: '#2e2e2e',
+    rivet: '#bdbdbd',
+    linear: true,
+  });
 }
 
-/**
- * 64x64 NearestFilter roughness map aligned to createWeatheredAlloyTexture().
- */
 export function createWeatheredAlloyRoughnessMap(): THREE.CanvasTexture {
+  return buildWeatheredAlloyMap({
+    base: '#a4a4a4',
+    noise: { seed: 0x09a110e3, prob: 0.24, palette: ['#969696', '#b4b4b4'] },
+    seam: '#d8d8d8',
+    linear: true,
+  });
+}
+
+interface IndustrialPipeSpec {
+  base: string;
+  noise?: PixelNoiseSpec;
+  flangeEdge: string;
+  flangeCore: string;
+  flangeBolt?: string;
+  linear: boolean;
+}
+
+function buildIndustrialPipeMap(spec: IndustrialPipeSpec): THREE.CanvasTexture {
   const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09a110e3);
+  const { canvas, ctx } = createCanvas2D(size, size);
 
-  ctx.fillStyle = '#a4a4a4';
+  ctx.fillStyle = spec.base;
   ctx.fillRect(0, 0, size, size);
+  if (spec.noise) fillPixelNoise(ctx, size, spec.noise);
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (rng() < 0.24) {
-        ctx.fillStyle = rng() < 0.5 ? '#969696' : '#b4b4b4';
-        ctx.fillRect(x, y, 1, 1);
+  for (const fy of [0, 30]) {
+    ctx.fillStyle = spec.flangeEdge;
+    ctx.fillRect(0, fy, size, 1);
+    ctx.fillStyle = spec.flangeCore;
+    ctx.fillRect(0, fy + 1, size, 3);
+    ctx.fillStyle = spec.flangeEdge;
+    ctx.fillRect(0, fy + 4, size, 1);
+    if (spec.flangeBolt) {
+      ctx.fillStyle = spec.flangeBolt;
+      for (let x = 4; x < size; x += 12) {
+        ctx.fillRect(x, fy + 2, 2, 1);
       }
     }
   }
 
-  ctx.fillStyle = '#d8d8d8';
-  for (let i = 0; i < size; i += 32) {
-    ctx.fillRect(0, i, size, 1);
-    ctx.fillRect(i, 0, 1, size);
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return spec.linear ? finalizeLinearPixelTexture(canvas) : finalizePixelTexture(canvas);
 }
 
-/**
- * 64x64 NearestFilter machined dark industrial steel pipe/ducting (#45505e base)
- * with welded flange bands & seam rings.
- */
 export function createIndustrialPipeTexture(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rng = createSeededRng(0x09919e01);
-
-  ctx.fillStyle = '#45505e';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rng();
-      if (r < 0.24) {
-        ctx.fillStyle = r < 0.12 ? '#3d4754' : '#4e5b6b';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  for (const fy of [0, 30]) {
-    ctx.fillStyle = '#2d3540';
-    ctx.fillRect(0, fy, size, 1);
-    ctx.fillStyle = '#5c6978';
-    ctx.fillRect(0, fy + 1, size, 3);
-    ctx.fillStyle = '#2d3540';
-    ctx.fillRect(0, fy + 4, size, 1);
-    for (let x = 4; x < size; x += 12) {
-      ctx.fillRect(x, fy + 2, 2, 1);
-    }
-  }
-
-  return finalizePixelTexture(canvas, THREE.RepeatWrapping);
+  return buildIndustrialPipeMap({
+    base: '#45505e',
+    noise: { seed: 0x09919e01, prob: 0.24, palette: ['#3d4754', '#4e5b6b'] },
+    flangeEdge: '#2d3540',
+    flangeCore: '#5c6978',
+    flangeBolt: '#2d3540',
+    linear: false,
+  });
 }
 
-/**
- * 64x64 NearestFilter bump map aligned to createIndustrialPipeTexture().
- */
 export function createIndustrialPipeBumpMap(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  for (const fy of [0, 30]) {
-    ctx.fillStyle = '#2c2c2c';
-    ctx.fillRect(0, fy, size, 1);
-    ctx.fillStyle = '#c8c8c8';
-    ctx.fillRect(0, fy + 1, size, 3);
-    ctx.fillStyle = '#2c2c2c';
-    ctx.fillRect(0, fy + 4, size, 1);
-  }
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildIndustrialPipeMap({
+    base: '#808080',
+    flangeEdge: '#2c2c2c',
+    flangeCore: '#c8c8c8',
+    linear: true,
+  });
 }
 
-/**
- * 64x64 NearestFilter roughness map aligned to createIndustrialPipeTexture().
- */
 export function createIndustrialPipeRoughnessMap(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#9e9e9e';
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.fillStyle = '#c4c4c4';
-  ctx.fillRect(0, 0, size, 5);
-  ctx.fillRect(0, 30, size, 5);
-
-  return finalizeLinearPixelTexture(canvas, THREE.RepeatWrapping);
+  return buildIndustrialPipeMap({
+    base: '#9e9e9e',
+    flangeEdge: '#c4c4c4',
+    flangeCore: '#c4c4c4',
+    linear: true,
+  });
 }
 
-/**
- * 128x64 transparent bone-steel (#b8c4d0) industrial "SEC-09" asymmetric stencil decal
- * (no cartoonish picture-frame box).
- */
 export function createWallStencil09Texture(): THREE.CanvasTexture {
   const w = 128;
   const h = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
+  const { canvas, ctx } = createCanvas2D(w, h);
   const rng = createSeededRng(0x0957e001);
 
   ctx.clearRect(0, 0, w, h);
@@ -813,25 +528,15 @@ export function createWallStencil09Texture(): THREE.CanvasTexture {
   ctx.textBaseline = 'middle';
   ctx.fillText('SEC-09', 16, 32);
 
-  for (let y = 8; y < 56; y++) {
-    for (let x = 6; x < 120; x++) {
-      if (rng() < 0.16) ctx.clearRect(x, y, 1, 1);
-    }
-  }
+  applyWeatheringErosion(ctx, 114, 48, rng, 0.16, 6, 8);
 
   return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
 }
 
-/**
- * 128x64 transparent industrial "BLDG A-04" wing plate stencil decal.
- */
 export function createWallStencilBldgA04Texture(): THREE.CanvasTexture {
   const w = 128;
   const h = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
+  const { canvas, ctx } = createCanvas2D(w, h);
   const rng = createSeededRng(0x0957e002);
 
   ctx.clearRect(0, 0, w, h);
@@ -852,25 +557,15 @@ export function createWallStencilBldgA04Texture(): THREE.CanvasTexture {
   ctx.font = 'bold 10px monospace';
   ctx.fillText('LOGISTICS // BAY', 14, 41);
 
-  for (let y = 10; y < 52; y++) {
-    for (let x = 6; x < 122; x++) {
-      if (rng() < 0.14) ctx.clearRect(x, y, 1, 1);
-    }
-  }
+  applyWeatheringErosion(ctx, 116, 42, rng, 0.14, 6, 10);
 
   return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
 }
 
-/**
- * 128x64 transparent desaturated technical "R&D // 04" stencil decal.
- */
 export function createWallStencilRd04Texture(): THREE.CanvasTexture {
   const w = 128;
   const h = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
+  const { canvas, ctx } = createCanvas2D(w, h);
   const rng = createSeededRng(0x0957e003);
 
   ctx.clearRect(0, 0, w, h);
@@ -888,31 +583,19 @@ export function createWallStencilRd04Texture(): THREE.CanvasTexture {
   ctx.fillStyle = 'rgba(130, 145, 162, 0.45)';
   ctx.fillRect(20, 44, 68, 2);
 
-  for (let y = 12; y < 52; y++) {
-    for (let x = 8; x < 122; x++) {
-      if (rng() < 0.16) ctx.clearRect(x, y, 1, 1);
-    }
-  }
+  applyWeatheringErosion(ctx, 114, 40, rng, 0.16, 8, 12);
 
   return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
 }
 
-/**
- * 128x64 transparent industrial utility service door & recessed louver bay decal
- * with subtle weathered hazard chevron footer.
- */
 export function createWallStencilUtilityBayTexture(): THREE.CanvasTexture {
   const w = 128;
   const h = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
+  const { canvas, ctx } = createCanvas2D(w, h);
   const rng = createSeededRng(0x0957e004);
 
   ctx.clearRect(0, 0, w, h);
 
-  // Recessed armored service hatch & twin intake louver slots
   ctx.fillStyle = 'rgba(20, 25, 32, 0.85)';
   ctx.fillRect(10, 8, 46, 48);
   ctx.fillRect(64, 10, 52, 34);
@@ -922,27 +605,20 @@ export function createWallStencilUtilityBayTexture(): THREE.CanvasTexture {
   ctx.strokeRect(10, 8, 46, 48);
   ctx.strokeRect(64, 10, 52, 34);
 
-  // Door handle & seam
   ctx.fillStyle = 'rgba(99, 112, 128, 0.8)';
   ctx.fillRect(46, 30, 3, 7);
 
-  // Louver slats
   ctx.fillStyle = 'rgba(54, 64, 78, 0.85)';
   for (let y = 15; y < 40; y += 5) {
     ctx.fillRect(69, y, 42, 2);
   }
 
-  // Subtle weathered hazard chevron footer below vents
   ctx.fillStyle = 'rgba(201, 125, 50, 0.56)';
   for (let x = 66; x < 112; x += 10) {
     ctx.fillRect(x, 48, 5, 5);
   }
 
-  for (let y = 8; y < 56; y++) {
-    for (let x = 10; x < 116; x++) {
-      if (rng() < 0.08) ctx.clearRect(x, y, 1, 1);
-    }
-  }
+  applyWeatheringErosion(ctx, 106, 48, rng, 0.08, 10, 8);
 
   return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
 }

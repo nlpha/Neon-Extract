@@ -45,7 +45,10 @@ export function getBlockExtents(block: MapColliderBlock): { halfW: number; halfD
   };
 }
 
-export function getBlockOBB(block: MapColliderBlock): OBB2D {
+export function getBlockOBB(
+  block: Pick<MapColliderBlock, 'x' | 'z' | 'width' | 'depth' | 'rotationY'> &
+    Partial<Pick<MapColliderBlock, 'id' | 'coverType'>>
+): OBB2D {
   return {
     id: block.id,
     coverType: block.coverType,
@@ -57,6 +60,76 @@ export function getBlockOBB(block: MapColliderBlock): OBB2D {
     cos: Math.cos(block.rotationY),
     sin: Math.sin(block.rotationY),
   };
+}
+
+export function makeSegmentOBB(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  thickness: number,
+  minLen = 0.4,
+  shrinkEnds = 0
+): OBB2D | null {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const effLen = Math.hypot(dx, dz) - shrinkEnds * 2;
+  if (effLen <= minLen) return null;
+  const rotationY = Math.atan2(-dz, dx);
+  return {
+    cx: (ax + bx) * 0.5,
+    cz: (az + bz) * 0.5,
+    halfW: effLen * 0.5,
+    halfD: thickness * 0.5,
+    rotationY,
+    cos: Math.cos(rotationY),
+    sin: Math.sin(rotationY),
+  };
+}
+
+export function obbWithinMapBounds(obb: OBB2D, halfSize: number, margin = 0): boolean {
+  const limit = halfSize - margin;
+  const corners = getBlockCorners2D({
+    x: obb.cx,
+    z: obb.cz,
+    width: obb.halfW * 2,
+    depth: obb.halfD * 2,
+    rotationY: obb.rotationY,
+  });
+  for (const c of corners) {
+    if (c.x < -limit || c.x > limit || c.z < -limit || c.z > limit) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function findNearestWalkableCell(
+  navGrid: Uint8Array,
+  gridSize: number,
+  startGx: number,
+  startGz: number,
+  maxRadius = 3
+): { gx: number; gz: number } | null {
+  const cols = gridSize;
+  const rows = Math.floor(navGrid.length / cols);
+  if (startGx >= 0 && startGx < cols && startGz >= 0 && startGz < rows) {
+    if (navGrid[startGz * cols + startGx] === 0) {
+      return { gx: startGx, gz: startGz };
+    }
+  }
+  for (let r = 1; r <= maxRadius; r++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const gx = startGx + dx;
+        const gz = startGz + dz;
+        if (gx >= 0 && gx < cols && gz >= 0 && gz < rows && navGrid[gz * cols + gx] === 0) {
+          return { gx, gz };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /**

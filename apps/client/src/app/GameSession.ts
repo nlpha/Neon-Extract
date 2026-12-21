@@ -6,6 +6,7 @@ import {
   OUTER_LAYER_MAP_SIZE_M,
   decodeDoorBits,
   dirToYaw,
+  findNearestWalkableCell,
   floorToElevationY,
   formatFloorLabel,
   generateOuterLayerMap,
@@ -15,6 +16,7 @@ import {
   type EnterableTransitShaft,
   type InventorySyncPacket,
   type MapDefinition,
+  type MapDoor,
   type MapZone,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
@@ -350,24 +352,17 @@ export class GameSession {
     }
     const nav = this.cachedWalkNav.nav;
     const start = worldToGrid(wx, wz, nav);
-    const inBounds = (c: number, r: number): boolean =>
-      c >= 1 && c < nav.cols - 1 && r >= 1 && r < nav.rows - 1;
-    if (inBounds(start.col, start.row) && nav.blocked[start.row * nav.cols + start.col] === 0) {
+    if (
+      start.col >= 1 &&
+      start.col < nav.cols - 1 &&
+      start.row >= 1 &&
+      start.row < nav.rows - 1 &&
+      nav.blocked[start.row * nav.cols + start.col] === 0
+    ) {
       return { x: wx, z: wz };
     }
-    for (let rad = 1; rad <= 28; rad++) {
-      for (let dr = -rad; dr <= rad; dr++) {
-        for (let dc = -rad; dc <= rad; dc++) {
-          if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
-          const nc = start.col + dc;
-          const nr = start.row + dr;
-          if (inBounds(nc, nr) && nav.blocked[nr * nav.cols + nc] === 0) {
-            return gridToWorld(nc, nr, nav);
-          }
-        }
-      }
-    }
-    return { x: wx, z: wz };
+    const cell = findNearestWalkableCell(nav.blocked, nav.cols, start.col, start.row, 28);
+    return cell ? gridToWorld(cell.gx, cell.gz, nav) : { x: wx, z: wz };
   }
 
   private async enterLocalWalkMode(spawnAt?: { x: number; z: number }): Promise<void> {
@@ -604,7 +599,23 @@ export class GameSession {
     };
   }
 
-  private updateRaidFrame(dtMs: number, dtSec: number, now: number, snap: ServerSnapshotPacket): void {
+  private syncFrameVisuals(opts: {
+    dtMs: number;
+    dtSec: number;
+    sendInput: (mx: number, mz: number) => number;
+    updateAudioListener: boolean;
+    fullBright: boolean;
+    fovDeg: number;
+    spawnProtect: boolean;
+    sandeActive: boolean;
+  }): {
+    activeFloor: number;
+    freeCam: boolean;
+    updatedPos: { x: number; z: number };
+    focusX: number;
+    focusZ: number;
+    renderCursor: { x: number; z: number };
+  } {
     const { camCtrl } = this.pipeline;
     const freeCam = this.devTools?.freeCamActive ?? false;
     let moveX = 0;
@@ -615,10 +626,10 @@ export class GameSession {
     const elevY = floorToElevationY(activeFloor);
     this.visibility.setActiveFloor(activeFloor);
     this.vfx.setActiveFloor(activeFloor);
-    this.pipeline.camCtrl.setAimElevationY(elevY);
+    camCtrl.setAimElevationY(elevY);
 
     if (!freeCam) {
-      this.input.applyCameraRotation(dtSec);
+      this.input.applyCameraRotation(opts.dtSec);
       ({ moveX, moveZ } = this.input.getMovementVector());
 
       const playerPos = this.prediction.getInterpolatedPosition();
@@ -626,52 +637,86 @@ export class GameSession {
       this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
     }
 
-    this.prediction.advanceFrame(dtMs, moveX, moveZ, (mx, mz) =>
-      this.net.sendInput(mx, mz, this.lastAimYaw)
-    );
+    this.prediction.advanceFrame(opts.dtMs, moveX, moveZ, opts.sendInput);
 
     const updatedPos = this.prediction.getInterpolatedPosition();
-    const sandeActive = snap.self.statusEffects.includes('SANDEVISTAN');
-    const spawnProtect = snap.self.statusEffects.includes('SPAWN_PROTECT');
-
     let focusX = updatedPos.x;
     let focusZ = updatedPos.z;
     let renderCursor = cursor;
 
     if (freeCam && this.devTools) {
-      const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
+      const fc = this.devTools.updateFreeCam(opts.dtSec, this.input.getHeldKeys());
       focusX = fc.x;
       focusZ = fc.z;
       this.pipeline.updateShadowFocus(focusX, focusZ, 0);
-      this.audio.updateListener(focusX, focusZ, camCtrl.yaw);
+      if (opts.updateAudioListener) {
+        this.audio.updateListener(focusX, focusZ, camCtrl.yaw);
+      }
       this.visibility.setFullBright();
       this.sharedUniforms.uFovHalfSize.value = -1;
       this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
     } else {
-      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z, elevY);
+      camCtrl.update(opts.dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z, elevY);
       this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z, elevY);
       renderCursor = this.input.getAimCursor();
       this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
-      this.audio.updateListener(updatedPos.x, updatedPos.z, camCtrl.yaw);
+      if (opts.updateAudioListener) {
+        this.audio.updateListener(updatedPos.x, updatedPos.z, camCtrl.yaw);
+      }
 
-      const hasWideLens = this.currentInv?.loadout.implants.optics?.itemId === 'wide_angle_lens';
-      const fovDeg = DEFAULT_FOV_DEG + (hasWideLens ? 25 : 0);
-      this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, fovDeg, DEFAULT_FOV_RANGE_M);
-      this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      if (opts.fullBright) {
+        this.visibility.setFullBright();
+        this.sharedUniforms.uFovHalfSize.value = -1;
+      } else {
+        this.visibility.update(
+          updatedPos.x,
+          updatedPos.z,
+          this.lastAimYaw,
+          opts.fovDeg,
+          DEFAULT_FOV_RANGE_M
+        );
+        this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
+      }
       this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
     }
 
     this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
     this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, elevY + 1.0, updatedPos.z);
-
     this.entityRenderer.updateLocal(
       updatedPos.x,
       updatedPos.z,
       this.lastAimYaw,
-      spawnProtect,
-      sandeActive,
+      opts.spawnProtect,
+      opts.sandeActive,
       elevY
     );
+
+    return { activeFloor, freeCam, updatedPos, focusX, focusZ, renderCursor };
+  }
+
+  private formatDoorPrompt(door: MapDoor, isOpen: boolean): string {
+    const label = door.kind === 'CARGO_DOOR' ? 'CARGO DOOR' : 'BLAST DOOR';
+    return `[F] ${isOpen ? 'CLOSE' : 'OPEN'} ${label}`;
+  }
+
+  private updateRaidFrame(dtMs: number, dtSec: number, now: number, snap: ServerSnapshotPacket): void {
+    const { camCtrl } = this.pipeline;
+    const sandeActive = snap.self.statusEffects.includes('SANDEVISTAN');
+    const spawnProtect = snap.self.statusEffects.includes('SPAWN_PROTECT');
+    const hasWideLens = this.currentInv?.loadout.implants.optics?.itemId === 'wide_angle_lens';
+
+    const { activeFloor, freeCam, updatedPos, focusX, focusZ, renderCursor } =
+      this.syncFrameVisuals({
+        dtMs,
+        dtSec,
+        sendInput: (mx, mz) => this.net.sendInput(mx, mz, this.lastAimYaw),
+        updateAudioListener: true,
+        fullBright: false,
+        fovDeg: DEFAULT_FOV_DEG + (hasWideLens ? 25 : 0),
+        spawnProtect,
+        sandeActive,
+      });
+
     if (sandeActive) {
       this.vfx.spawnSandevistanGhost(dtSec, updatedPos.x, updatedPos.z, this.lastAimYaw);
     }
@@ -715,16 +760,14 @@ export class GameSession {
     if (transitPrompt) {
       promptText = transitPrompt;
     } else if (nearDoor && doorDist <= Math.min(contDist, lootDist)) {
-      const label = nearDoor.kind === 'CARGO_DOOR' ? 'CARGO DOOR' : 'BLAST DOOR';
-      promptText = `[F] ${nearDoorOpen ? 'CLOSE' : 'OPEN'} ${label}`;
+      promptText = this.formatDoorPrompt(nearDoor, nearDoorOpen);
     } else if (nearCont) {
       promptText =
         nearCont.itemId === 'VAULT' ? '[F] INSPECT R&D VAULT' : '[F] INSPECT DEATH BOX';
     } else if (nearLoot) {
       promptText = '[F] PICK UP LOOT';
     } else if (nearDoor) {
-      const label = nearDoor.kind === 'CARGO_DOOR' ? 'CARGO DOOR' : 'BLAST DOOR';
-      promptText = `[F] ${nearDoorOpen ? 'CLOSE' : 'OPEN'} ${label}`;
+      promptText = this.formatDoorPrompt(nearDoor, nearDoorOpen);
     }
 
     this.mapRenderer.updateExtractionZones(snap.extractionZones, now * 0.001);
@@ -769,12 +812,7 @@ export class GameSession {
     data: Pick<ShowcaseSceneData, 'map' | 'sampleEntities' | 'labels'>
   ): void {
     const { camCtrl } = this.pipeline;
-    const freeCam = this.devTools?.freeCamActive ?? false;
-    let moveX = 0;
-    let moveZ = 0;
-    let cursor = { x: 0, z: 0 };
 
-    // Step local elevator / stairwell transit timer in offline LOCAL_WALK & SHOWCASE modes
     if (this.localTransit) {
       const curPos = this.prediction.getInterpolatedPosition();
       const inside = this.prediction.findActiveTransitAt(curPos.x, curPos.z, 0.4);
@@ -792,55 +830,18 @@ export class GameSession {
       }
     }
 
-    const activeFloor = this.prediction.getFloor();
-    const elevY = floorToElevationY(activeFloor);
-    this.visibility.setActiveFloor(activeFloor);
-    this.vfx.setActiveFloor(activeFloor);
-    this.pipeline.camCtrl.setAimElevationY(elevY);
+    const { activeFloor, freeCam, updatedPos, focusX, focusZ, renderCursor } =
+      this.syncFrameVisuals({
+        dtMs,
+        dtSec,
+        sendInput: () => 0,
+        updateAudioListener: false,
+        fullBright: this.showcaseFullBright,
+        fovDeg: DEFAULT_FOV_DEG,
+        spawnProtect: false,
+        sandeActive: false,
+      });
 
-    if (!freeCam) {
-      this.input.applyCameraRotation(dtSec);
-      ({ moveX, moveZ } = this.input.getMovementVector());
-
-      const playerPos = this.prediction.getInterpolatedPosition();
-      cursor = this.input.getAimCursor();
-      this.lastAimYaw = dirToYaw(cursor.x - playerPos.x, cursor.z - playerPos.z);
-    }
-    this.prediction.advanceFrame(dtMs, moveX, moveZ, () => 0);
-
-    const updatedPos = this.prediction.getInterpolatedPosition();
-    let focusX = updatedPos.x;
-    let focusZ = updatedPos.z;
-    let renderCursor = cursor;
-
-    if (freeCam && this.devTools) {
-      const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
-      focusX = fc.x;
-      focusZ = fc.z;
-      this.pipeline.updateShadowFocus(focusX, focusZ, 0);
-      this.visibility.setFullBright();
-      this.sharedUniforms.uFovHalfSize.value = -1;
-      this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
-    } else {
-      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z, elevY);
-      this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z, elevY);
-      renderCursor = this.input.getAimCursor();
-      this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
-
-      if (this.showcaseFullBright) {
-        this.visibility.setFullBright();
-        this.sharedUniforms.uFovHalfSize.value = -1;
-      } else {
-        this.visibility.update(updatedPos.x, updatedPos.z, this.lastAimYaw, DEFAULT_FOV_DEG, DEFAULT_FOV_RANGE_M);
-        this.sharedUniforms.uFovHalfSize.value = this.visibility.maskHalfSize;
-      }
-      this.sharedUniforms.uFovCenter.value.set(updatedPos.x, updatedPos.z);
-    }
-
-    this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
-    this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, elevY + 1.0, updatedPos.z);
-
-    this.entityRenderer.updateLocal(updatedPos.x, updatedPos.z, this.lastAimYaw, false, false, elevY);
     this.entityRenderer.updateRemoteEntities(
       data.sampleEntities.filter((e) => (e.floor ?? 0) === activeFloor),
       (ex, ez) => freeCam || this.showcaseFullBright || this.visibility.isPointInVisualFov(ex, ez),

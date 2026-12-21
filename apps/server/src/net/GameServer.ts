@@ -126,36 +126,23 @@ export class GameServer {
 
       for (const step of results) {
         for (const [playerId, invSync] of step.inventorySyncs) {
-          const client = this.clientsByPlayerId.get(playerId);
-          if (client && client.ws.readyState === WebSocket.OPEN) {
-            this.sendPacket(client.ws, invSync);
-          }
+          this.sendToPlayer(playerId, invSync);
         }
 
         for (const [playerId, contSync] of step.containerSyncs) {
-          const client = this.clientsByPlayerId.get(playerId);
-          if (client && client.ws.readyState === WebSocket.OPEN) {
-            this.sendPacket(client.ws, contSync);
-          }
+          this.sendToPlayer(playerId, contSync);
         }
 
         for (const [playerId, snapshot] of step.snapshots) {
-          const client = this.clientsByPlayerId.get(playerId);
-          if (client && client.ws.readyState === WebSocket.OPEN) {
-            this.sendPacket(client.ws, snapshot);
-          }
+          this.sendToPlayer(playerId, snapshot);
         }
 
         for (const [playerId, events] of step.lifecycleEvents) {
-          const client = this.clientsByPlayerId.get(playerId);
-          if (client && client.ws.readyState === WebSocket.OPEN) {
-            for (const ev of events) {
-              this.sendPacket(client.ws, ev);
-            }
+          for (const ev of events) {
+            this.sendToPlayer(playerId, ev);
           }
         }
 
-        // Persist extractions to worker SQLite before sending EXTRACT_SUCCESS
         for (const ext of step.extractedPlayers) {
           const client = this.clientsByPlayerId.get(ext.playerId);
           void this.db
@@ -227,7 +214,6 @@ export class GameServer {
         }
       }
 
-      // Expire unclaimed raid tickets and refund committed NEW_SPAWN gear
       const ticketCutoff = now - TICKET_TTL_MS;
       for (const [ticketId, ticket] of this.tickets) {
         if (ticket.createdAt >= ticketCutoff) continue;
@@ -248,12 +234,17 @@ export class GameServer {
     }, PING_INTERVAL_MS);
   }
 
-  private supersedeGuestConnection(guestId: string): void {
+  private supersedeGuestConnection(
+    guestId: string,
+    reason = 'Session superseded by new tab',
+    excludeWs?: WebSocket
+  ): void {
     const priorClient = this.clientsByGuestId.get(guestId);
-    if (priorClient && priorClient.ws.readyState === WebSocket.OPEN) {
-      priorClient.playerId = null;
-      priorClient.guestId = null;
-      priorClient.ws.close(4002, 'Session superseded by new tab');
+    if (!priorClient || priorClient.ws === excludeWs) return;
+    priorClient.playerId = null;
+    priorClient.guestId = null;
+    if (priorClient.ws.readyState === WebSocket.OPEN) {
+      priorClient.ws.close(4002, reason);
     }
   }
 
@@ -271,6 +262,13 @@ export class GameServer {
 
   private sendPacket(ws: WebSocket, packet: ServerPacket): void {
     ws.send(encode(packet));
+  }
+
+  private sendToPlayer(playerId: string, packet: ServerPacket): void {
+    const client = this.clientsByPlayerId.get(playerId);
+    if (client && client.ws.readyState === WebSocket.OPEN) {
+      this.sendPacket(client.ws, packet);
+    }
   }
 
   private handleWsConnection(ws: WebSocket): void {
@@ -323,15 +321,7 @@ export class GameServer {
             return;
           }
 
-          // Kick any existing WS mapped to this guestId
-          const prior = this.clientsByGuestId.get(ticket.guestId);
-          if (prior && prior.ws !== ws) {
-            prior.playerId = null;
-            prior.guestId = null;
-            if (prior.ws.readyState === WebSocket.OPEN) {
-              prior.ws.close(4002, 'Duplicate session');
-            }
-          }
+          this.supersedeGuestConnection(ticket.guestId, 'Duplicate session', ws);
 
           let session;
           if (ticket.mode === 'RECONNECT') {

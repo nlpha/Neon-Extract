@@ -75,17 +75,7 @@ export class PredictionEngine {
       map.transits ?? (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
     this.transits = allTransits.map((shaft) => ({
       shaft,
-      obb: getBlockOBB({
-        id: shaft.id,
-        meshId: 'transit',
-        x: shaft.x,
-        z: shaft.z,
-        width: shaft.width,
-        depth: shaft.depth,
-        visualHeight: 3.8,
-        rotationY: shaft.rotationY,
-        coverType: 'DECOR_ONLY',
-      }),
+      obb: getBlockOBB(shaft),
     }));
 
     const plane0 = this.getPlane(0);

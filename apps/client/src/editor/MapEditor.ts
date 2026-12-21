@@ -5,6 +5,7 @@ import {
   OCTANT_ROTATIONS,
   dirToYaw,
   findDistrictAt,
+  findNearestWalkableCell,
   getBlockAABB,
   getBlockCorners2D,
   pointInBox,
@@ -415,27 +416,16 @@ export class MapEditor {
       this.setView('3d');
     }
 
-    // Find nearest walkable cell to current camera position
     const nav = rasterizeNavGrid(this.map, 0.6, true);
     const gStart = worldToGrid(this.camX, this.camZ, nav);
     let spawnX = this.camX;
     let spawnZ = this.camZ;
     if (nav.blocked[gStart.row * nav.cols + gStart.col] === 1) {
-      outer: for (let r = 1; r <= 20; r++) {
-        for (let dr = -r; dr <= r; dr++) {
-          for (let dc = -r; dc <= r; dc++) {
-            const nc = gStart.col + dc;
-            const nr = gStart.row + dr;
-            if (nc >= 0 && nc < nav.cols && nr >= 0 && nr < nav.rows) {
-              if (nav.blocked[nr * nav.cols + nc] === 0) {
-                const w = gridToWorld(nc, nr, nav);
-                spawnX = w.x;
-                spawnZ = w.z;
-                break outer;
-              }
-            }
-          }
-        }
+      const cell = findNearestWalkableCell(nav.blocked, nav.cols, gStart.col, gStart.row, 20);
+      if (cell) {
+        const w = gridToWorld(cell.gx, cell.gz, nav);
+        spawnX = w.x;
+        spawnZ = w.z;
       }
     }
 

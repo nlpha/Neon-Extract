@@ -7,12 +7,21 @@ import {
   getItemDef,
   insertIntoGridBackpack,
   isLoadoutEmpty,
-  normalizeGridBackpack,
   stripGridPlacement,
   type EquippedLoadout,
   type InventoryItemInstance,
+  type PlayerProfileDTO,
 } from '@neon-extract/shared';
 import { DbRpcError, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
+
+function bankItemToStash(profile: PlayerProfileDTO, item: InventoryItemInstance): boolean {
+  const clean = stripGridPlacement(item);
+  if (insertIntoSlots(profile.stash, clean)) {
+    return true;
+  }
+  profile.stashOverflow.push(clean);
+  return false;
+}
 
 export function createRaidTx(repo: ProfileRepo) {
   const { tx, requireProfile, saveProfile } = repo;
@@ -28,11 +37,7 @@ export function createRaidTx(repo: ProfileRepo) {
     }
 
     let loadout = p.loadout;
-    const backpack = normalizeGridBackpack(
-      p.raidBackpack,
-      BACKPACK_GRID_COLS,
-      BACKPACK_GRID_ROWS
-    );
+    const backpack = p.raidBackpack;
 
     if (isLoadoutEmpty(loadout)) {
       const starter = createStarterKit(() => crypto.randomUUID());
@@ -42,7 +47,6 @@ export function createRaidTx(repo: ProfileRepo) {
       }
     }
 
-    // Commit gear into active raid (clear persisted loadout & raidBackpack atomically)
     p.loadout = createEmptyLoadout();
     p.raidBackpack = [];
     saveProfile(p);
@@ -58,12 +62,8 @@ export function createRaidTx(repo: ProfileRepo) {
     ) => {
       const p = requireProfile(guestId);
 
-      const pushToStashOrOverflow = (item: InventoryItemInstance) => {
-        if (item.starterBound) return;
-        const clean = stripGridPlacement(item);
-        if (!insertIntoSlots(p.stash, clean)) {
-          p.stashOverflow.push(clean);
-        }
+      const bankIfOwned = (item: InventoryItemInstance) => {
+        if (!item.starterBound) bankItemToStash(p, item);
       };
 
       if (isLoadoutEmpty(p.loadout)) {
@@ -83,21 +83,23 @@ export function createRaidTx(repo: ProfileRepo) {
         p.loadout = restored;
       } else {
         for (const w of loadout.weapons) {
-          if (w) pushToStashOrOverflow(w);
+          if (w) bankIfOwned(w);
         }
         for (const imp of Object.values(loadout.implants)) {
-          if (imp) pushToStashOrOverflow(imp);
+          if (imp) bankIfOwned(imp);
         }
       }
 
-      const nextBp = normalizeGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS);
       for (const item of backpack) {
         if (!item || item.starterBound) continue;
-        if (!insertIntoGridBackpack(nextBp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...item })) {
-          pushToStashOrOverflow(item);
+        if (
+          !insertIntoGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, {
+            ...item,
+          })
+        ) {
+          bankIfOwned(item);
         }
       }
-      p.raidBackpack = nextBp;
 
       saveProfile(p);
       return p;
@@ -129,32 +131,24 @@ export function createRaidTx(repo: ProfileRepo) {
             leftoverStarterConsumables.push(item);
           }
         } else {
-          itemsToBank.push(stripGridPlacement(item));
+          itemsToBank.push(item);
         }
       }
 
       if (neuralCache && !neuralCache.starterBound) {
-        itemsToBank.push(stripGridPlacement(neuralCache));
+        itemsToBank.push(neuralCache);
       }
 
       let overflowCount = 0;
       for (const item of itemsToBank) {
-        const copy = { ...item };
-        if (!insertIntoSlots(p.stash, copy)) {
-          p.stashOverflow.push(copy);
+        if (!bankItemToStash(p, item)) {
           overflowCount++;
         }
       }
 
-      const nextBp = normalizeGridBackpack(
-        p.raidBackpack,
-        BACKPACK_GRID_COLS,
-        BACKPACK_GRID_ROWS
-      );
       for (const c of leftoverStarterConsumables) {
-        insertIntoGridBackpack(nextBp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...c });
+        insertIntoGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...c });
       }
-      p.raidBackpack = nextBp;
 
       saveProfile(p);
       return {
@@ -170,10 +164,7 @@ export function createRaidTx(repo: ProfileRepo) {
     (guestId: string, neuralCache: InventoryItemInstance | null) => {
       const p = requireProfile(guestId);
       if (neuralCache && !neuralCache.starterBound) {
-        const copy = stripGridPlacement(neuralCache);
-        if (!insertIntoSlots(p.stash, copy)) {
-          p.stashOverflow.push(copy);
-        }
+        bankItemToStash(p, neuralCache);
       }
       saveProfile(p);
       return p;

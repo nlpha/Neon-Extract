@@ -31,20 +31,24 @@ interface ProfileRow {
   updated_at: number;
 }
 
+export interface StoredPlayerProfile extends PlayerProfileDTO {
+  raidBackpack: InventoryItemInstance[];
+}
+
 export interface ProfileRepo {
   readonly db: Database.Database;
   tx<TArgs extends unknown[], TRes>(fn: (...args: TArgs) => TRes): (...args: TArgs) => TRes;
-  getOrCreateProfile(guestId: string): PlayerProfileDTO;
-  requireProfile(guestId: string): PlayerProfileDTO;
+  getOrCreateProfile(guestId: string): StoredPlayerProfile;
+  requireProfile(guestId: string): StoredPlayerProfile;
   saveProfile(profile: PlayerProfileDTO): void;
-  txAuthGuest(guestId: string): PlayerProfileDTO;
+  txAuthGuest(guestId: string): StoredPlayerProfile;
 }
 
 function emptyArray<T>(len: number): Array<T | null> {
   return Array.from({ length: len }, () => null);
 }
 
-function rowToProfile(row: ProfileRow): PlayerProfileDTO {
+function rowToProfile(row: ProfileRow): StoredPlayerProfile {
   const rawBp = JSON.parse(row.raid_backpack_json) as Array<InventoryItemInstance | null>;
   return {
     guestId: row.guest_id,
@@ -102,11 +106,11 @@ export function createProfileRepo(db: Database.Database): ProfileRepo {
     );
   }
 
-  function getOrCreateProfile(guestId: string): PlayerProfileDTO {
+  function getOrCreateProfile(guestId: string): StoredPlayerProfile {
     const row = stmtGet.get(guestId) as ProfileRow | undefined;
     if (row) return rowToProfile(row);
 
-    const profile: PlayerProfileDTO = {
+    const profile: StoredPlayerProfile = {
       guestId,
       credits: 0,
       stash: emptyArray(STASH_SIZE),
@@ -118,7 +122,7 @@ export function createProfileRepo(db: Database.Database): ProfileRepo {
     return profile;
   }
 
-  function requireProfile(guestId: string): PlayerProfileDTO {
+  function requireProfile(guestId: string): StoredPlayerProfile {
     const row = stmtGet.get(guestId) as ProfileRow | undefined;
     if (!row) throw new DbRpcError(404, 'PROFILE_NOT_FOUND', 'Guest profile not found');
     return rowToProfile(row);
@@ -164,7 +168,6 @@ export function insertIntoSlots(
     return false;
   }
 
-  // Try stacking first
   if (maxStack > 1) {
     for (let i = 0; i < slots.length; i++) {
       const existing = slots[i];
@@ -184,7 +187,6 @@ export function insertIntoSlots(
     }
   }
 
-  // Find empty slot
   for (let i = 0; i < slots.length; i++) {
     if (!slots[i]) {
       slots[i] = { ...item };

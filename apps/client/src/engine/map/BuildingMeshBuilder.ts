@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getBlockAABB,
   type AABB2D,
@@ -16,12 +15,14 @@ import type { MapTextureSet } from './MapTextureSet.js';
 import {
   applyCylinderWorldUVs,
   applyWorldBoxProjectedUVs,
+  buildMergedBucketMesh,
   BUILDING_SHADE_PALETTE,
   clusterBuildingWings,
   extractGLBMetrics,
   getPoolMetersPerTile,
   hashBlockId,
   mapGlbMaterialToPool,
+  mergeAndAdd,
   normalizeForMerge,
   POOL_ACCENT_AMBER,
   POOL_ACCENT_CRIMSON,
@@ -297,7 +298,6 @@ export function composeBuildingParts(
       pushBox(POOL_ACCENT_CRIMSON, 0, h * 0.82, 0, w - 0.1, 0.28, d + 0.08, false, false);
     }
   } else if (!isShowcase || arch === 'demo_building' || arch === 'demo_hq') {
-    // Phase 4B gray-box building massing with human-scale architectural datum (y = 0..12m+)
     // Strictly bounded within [w x d] so physics OBB colliders and 0.12m wing seams never clip or z-fight.
     const isHq = arch === 'demo_hq';
     const bodyPool = isHq ? POOL_DARK_STEEL : POOL_CONCRETE;
@@ -306,8 +306,6 @@ export function composeBuildingParts(
     const minSide = Math.min(w, d);
 
     if (h >= 12.0 && minSide >= 5.5) {
-      // Multi-story skyscraper / megablock:
-      // 1. Ground-floor lobby/concourse plinth (0..4.6m) + structural cornice belt (4.6..4.88m)
       const plinthH = 4.6;
       const corniceH = 0.28;
       const plinthTop = plinthH + corniceH;
@@ -887,7 +885,6 @@ export function composeBuildingParts(
     stencilMaxY = Math.min(bodyH * 0.25, 2.2);
   }
 
-  // Place varied asymmetric stencils only in Showcase mode (Phase 4B uses clean demo grayboxes)
   const isLandmark =
     isShowcase &&
     !isWallArchetype &&
@@ -918,6 +915,121 @@ export function composeBuildingParts(
   return parts;
 }
 
+type PoolTextureKey = Exclude<keyof MapTextureSet, 'wallDecals'>;
+
+interface PoolMaterialConfig {
+  texKey?: PoolTextureKey;
+  bumpScale?: number;
+  color?: number;
+  useShade?: boolean;
+  emissive?: number;
+  emissiveIntensity?: number;
+  roughness: number;
+  metalness: number;
+  topSideContrast?: boolean;
+  contactAO?: boolean;
+  fovDimFactor: number;
+}
+
+const POOL_MATERIAL_CONFIGS: Record<number, PoolMaterialConfig> = {
+  [POOL_CONCRETE]: {
+    texKey: 'concrete',
+    bumpScale: 0.045,
+    useShade: true,
+    roughness: 1.0,
+    metalness: 0.12,
+    topSideContrast: true,
+    contactAO: true,
+    fovDimFactor: 0.36,
+  },
+  [POOL_ROOF]: {
+    texKey: 'roof',
+    bumpScale: 0.035,
+    roughness: 1.0,
+    metalness: 0.06,
+    contactAO: true,
+    fovDimFactor: 0.36,
+  },
+  [POOL_ALLOY]: {
+    texKey: 'alloy',
+    bumpScale: 0.035,
+    roughness: 1.0,
+    metalness: 0.36,
+    topSideContrast: true,
+    contactAO: true,
+    fovDimFactor: 0.37,
+  },
+  [POOL_LOUVER]: {
+    texKey: 'gen',
+    bumpScale: 0.04,
+    roughness: 1.0,
+    metalness: 0.25,
+    topSideContrast: true,
+    contactAO: true,
+    fovDimFactor: 0.36,
+  },
+  [POOL_PIPE]: {
+    texKey: 'pipe',
+    bumpScale: 0.04,
+    roughness: 1.0,
+    metalness: 0.42,
+    contactAO: true,
+    fovDimFactor: 0.37,
+  },
+  [POOL_DARK_STEEL]: {
+    texKey: 'darkSteel',
+    bumpScale: 0.045,
+    roughness: 1.0,
+    metalness: 0.38,
+    topSideContrast: true,
+    contactAO: true,
+    fovDimFactor: 0.38,
+  },
+  [POOL_BONE_CONCRETE]: {
+    texKey: 'bone',
+    bumpScale: 0.045,
+    roughness: 1.0,
+    metalness: 0.08,
+    topSideContrast: true,
+    contactAO: true,
+    fovDimFactor: 0.36,
+  },
+  [POOL_RUST_ALLOY]: {
+    texKey: 'rust',
+    bumpScale: 0.045,
+    roughness: 1.0,
+    metalness: 0.28,
+    topSideContrast: true,
+    contactAO: true,
+    fovDimFactor: 0.36,
+  },
+  [POOL_ACCENT_AMBER]: {
+    color: 0xff9633,
+    emissive: 0xff9633,
+    emissiveIntensity: 0.5,
+    roughness: 0.45,
+    metalness: 0.2,
+    fovDimFactor: 0.42,
+  },
+  [POOL_ACCENT_TEAL]: {
+    color: 0x38bdf8,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.48,
+    roughness: 0.42,
+    metalness: 0.22,
+    fovDimFactor: 0.42,
+  },
+};
+
+const DEFAULT_POOL_MATERIAL_CONFIG: PoolMaterialConfig = {
+  color: 0xff2e4c,
+  emissive: 0xff2e4c,
+  emissiveIntensity: 0.58,
+  roughness: 0.38,
+  metalness: 0.2,
+  fovDimFactor: 0.42,
+};
+
 export function buildFullWallBuildings(
   ctx: BuildingMeshBuilderContext,
   map: MapDefinition,
@@ -929,17 +1041,7 @@ export function buildFullWallBuildings(
   unitPlane: THREE.PlaneGeometry,
   textures: MapTextureSet
 ): void {
-  const {
-    concrete: { map: concreteTex, bump: concreteBump, rough: concreteRough },
-    darkSteel: { map: darkSteelTex, bump: darkSteelBump, rough: darkSteelRough },
-    bone: { map: boneTex, bump: boneBump, rough: boneRough },
-    rust: { map: rustTex, bump: rustBump, rough: rustRough },
-    alloy: { map: alloyTex, bump: alloyBump, rough: alloyRough },
-    pipe: { map: pipeTex, bump: pipeBump, rough: pipeRough },
-    gen: { map: genTex, bump: genBump, rough: genRough },
-    roof: { map: roofTex, bump: roofBump, rough: roofRough },
-    wallDecals: wallDecalTextures,
-  } = textures;
+  const { wallDecals: wallDecalTextures } = textures;
   const fullWalls = map.blocks.filter(
     (b) => b.coverType === 'FULL_WALL' && !b.meshId.startsWith('enterable_')
   );
@@ -949,193 +1051,29 @@ export function buildFullWallBuildings(
     shadeIdx: number,
     transparent: boolean
   ): THREE.Material => {
-    const shadeColor = shadeIdx >= 0 ? BUILDING_SHADE_PALETTE[shadeIdx] : 0xffffff;
-    let mat: THREE.Material;
-    if (poolIdx === POOL_CONCRETE) {
-      mat = createCyberpunkWorldMaterial({
-        color: shadeColor,
-        map: concreteTex,
-        bumpMap: concreteBump,
-        bumpScale: 0.045,
-        roughnessMap: concreteRough,
-        roughness: 1.0,
-        metalness: 0.12,
-        topSideContrast: true,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_ROOF) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xffffff,
-        map: roofTex,
-        bumpMap: roofBump,
-        bumpScale: 0.035,
-        roughnessMap: roofRough,
-        roughness: 1.0,
-        metalness: 0.06,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_ALLOY) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xffffff,
-        map: alloyTex,
-        bumpMap: alloyBump,
-        bumpScale: 0.035,
-        roughnessMap: alloyRough,
-        roughness: 1.0,
-        metalness: 0.36,
-        topSideContrast: true,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.37,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_LOUVER) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xffffff,
-        map: genTex,
-        bumpMap: genBump,
-        bumpScale: 0.04,
-        roughnessMap: genRough,
-        roughness: 1.0,
-        metalness: 0.25,
-        topSideContrast: true,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_PIPE) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xffffff,
-        map: pipeTex,
-        bumpMap: pipeBump,
-        bumpScale: 0.04,
-        roughnessMap: pipeRough,
-        roughness: 1.0,
-        metalness: 0.42,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.37,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_DARK_STEEL) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xffffff,
-        map: darkSteelTex,
-        bumpMap: darkSteelBump,
-        bumpScale: 0.045,
-        roughnessMap: darkSteelRough,
-        roughness: 1.0,
-        metalness: 0.38,
-        topSideContrast: true,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.38,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_BONE_CONCRETE) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xffffff,
-        map: boneTex,
-        bumpMap: boneBump,
-        bumpScale: 0.045,
-        roughnessMap: boneRough,
-        roughness: 1.0,
-        metalness: 0.08,
-        topSideContrast: true,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_RUST_ALLOY) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xffffff,
-        map: rustTex,
-        bumpMap: rustBump,
-        bumpScale: 0.045,
-        roughnessMap: rustRough,
-        roughness: 1.0,
-        metalness: 0.28,
-        topSideContrast: true,
-        contactAO: true,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_ACCENT_AMBER) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xff9633,
-        emissive: 0xff9633,
-        emissiveIntensity: 0.5,
-        roughness: 0.45,
-        metalness: 0.2,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.42,
-        sharedUniforms,
-      });
-    } else if (poolIdx === POOL_ACCENT_TEAL) {
-      mat = createCyberpunkWorldMaterial({
-        color: 0x38bdf8,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.48,
-        roughness: 0.42,
-        metalness: 0.22,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.42,
-        sharedUniforms,
-      });
-    } else {
-      mat = createCyberpunkWorldMaterial({
-        color: 0xff2e4c,
-        emissive: 0xff2e4c,
-        emissiveIntensity: 0.58,
-        roughness: 0.38,
-        metalness: 0.2,
-        transparent,
-        opacity: 1.0,
-        depthWrite: !transparent,
-        side: THREE.FrontSide,
-        fovDimFactor: 0.42,
-        sharedUniforms,
-      });
-    }
+    const cfg = POOL_MATERIAL_CONFIGS[poolIdx] ?? DEFAULT_POOL_MATERIAL_CONFIG;
+    const pbr = cfg.texKey ? textures[cfg.texKey] : undefined;
+    const shadeColor =
+      cfg.useShade && shadeIdx >= 0 ? BUILDING_SHADE_PALETTE[shadeIdx] : (cfg.color ?? 0xffffff);
+    const mat = createCyberpunkWorldMaterial({
+      color: shadeColor,
+      map: pbr?.map,
+      bumpMap: pbr?.bump,
+      bumpScale: cfg.bumpScale,
+      roughnessMap: pbr?.rough,
+      emissive: cfg.emissive,
+      emissiveIntensity: cfg.emissiveIntensity,
+      roughness: cfg.roughness,
+      metalness: cfg.metalness,
+      topSideContrast: cfg.topSideContrast,
+      contactAO: cfg.contactAO,
+      transparent,
+      opacity: 1.0,
+      depthWrite: !transparent,
+      side: THREE.FrontSide,
+      fovDimFactor: cfg.fovDimFactor,
+      sharedUniforms,
+    });
     mat.depthFunc = THREE.LessEqualDepth;
     return ctx.tracker.trackMat(mat);
   };
@@ -1236,20 +1174,10 @@ export function buildFullWallBuildings(
   buildShadowProxyInst(unitCylinder, shadowCylMatrices);
   buildShadowProxyInst(unitOctagon, shadowOctMatrices);
 
-  if (shadowCustomGeos.length > 0) {
-    const mergedCustomShadow =
-      shadowCustomGeos.length === 1 ? shadowCustomGeos[0] : mergeGeometries(shadowCustomGeos, false);
-    if (shadowCustomGeos.length > 1) {
-      for (const g of shadowCustomGeos) g.dispose();
-    }
-    if (mergedCustomShadow) {
-      ctx.tracker.trackGeo(mergedCustomShadow);
-      const m = new THREE.Mesh(mergedCustomShadow, shadowProxyMat);
-      m.castShadow = true;
-      m.receiveShadow = false;
-      ctx.group.add(m);
-    }
-  }
+  mergeAndAdd(shadowCustomGeos, shadowProxyMat, ctx.group, ctx.tracker, {
+    castShadow: true,
+    receiveShadow: false,
+  });
 
   // Group flush-touching compound FULL_WALL wings via union-find (legacy axis-aligned maps only;
   // organic 540m rotated OBB maps keep per-block cutaway granularity so rotated AABBs don't falsely merge).
@@ -1382,42 +1310,29 @@ export function buildFullWallBuildings(
       }
     }
 
-    const bucketMergedGeos: THREE.BufferGeometry[] = [];
+    const bucketGeos: THREE.BufferGeometry[][] = [];
     const opaqueMats: THREE.Material[] = [];
     const poolKeys: Array<{ poolIdx: number; shadeIdx: number }> = [];
 
     for (const bucket of buckets.values()) {
-      const mergedBucket =
-        bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
-      if (bucket.geos.length > 1) {
-        for (const g of bucket.geos) g.dispose();
-      }
-      if (!mergedBucket) {
-        throw new Error('Failed to merge building material bucket geometries');
-      }
-      bucketMergedGeos.push(mergedBucket);
+      if (bucket.geos.length === 0) continue;
+      bucketGeos.push(bucket.geos);
       opaqueMats.push(getOpaqueMat(bucket.poolIdx, bucket.shadeIdx));
       poolKeys.push({ poolIdx: bucket.poolIdx, shadeIdx: bucket.shadeIdx });
     }
 
-    const solidGeo =
-      bucketMergedGeos.length === 1
-        ? bucketMergedGeos[0]
-        : mergeGeometries(bucketMergedGeos, true);
-    if (bucketMergedGeos.length > 1) {
-      for (const g of bucketMergedGeos) g.dispose();
-    }
-    if (!solidGeo) {
+    const built = buildMergedBucketMesh(bucketGeos, opaqueMats, ctx.tracker, {
+      castShadow: false,
+      receiveShadow: true,
+      renderOrder: 0,
+    });
+    if (!built) {
       throw new Error('Failed to merge building solid geometry');
     }
-    ctx.tracker.trackGeo(solidGeo);
 
-    const solidMesh = new THREE.Mesh(solidGeo, opaqueMats);
-    solidMesh.castShadow = false;
-    solidMesh.receiveShadow = true;
-    solidMesh.renderOrder = 0;
+    const solidMesh = built.mesh;
 
-    const prepassMesh = new THREE.Mesh(solidGeo, depthPrepassMat);
+    const prepassMesh = new THREE.Mesh(built.geo, depthPrepassMat);
     prepassMesh.castShadow = false;
     prepassMesh.receiveShadow = false;
     prepassMesh.renderOrder = 8;
@@ -1425,18 +1340,14 @@ export function buildFullWallBuildings(
 
     const stencilMeshes: Array<{ mesh: THREE.Mesh; texIdx: number }> = [];
     for (const [texIdx, sGeos] of stencilBuckets.entries()) {
-      const mergedStencil = sGeos.length === 1 ? sGeos[0] : mergeGeometries(sGeos, false);
-      if (sGeos.length > 1) for (const g of sGeos) g.dispose();
-      if (mergedStencil) {
-        ctx.tracker.trackGeo(mergedStencil);
-        const stencilMesh = new THREE.Mesh(
-          mergedStencil,
-          ctx.cutaway.sharedStencilMats[texIdx % ctx.cutaway.sharedStencilMats.length]
-        );
-        stencilMesh.castShadow = false;
-        stencilMesh.receiveShadow = true;
-        stencilMesh.renderOrder = 1;
-        ctx.group.add(stencilMesh);
+      const stencilMesh = mergeAndAdd(
+        sGeos,
+        ctx.cutaway.sharedStencilMats[texIdx % ctx.cutaway.sharedStencilMats.length],
+        ctx.group,
+        ctx.tracker,
+        { castShadow: false, receiveShadow: true, renderOrder: 1 }
+      );
+      if (stencilMesh) {
         stencilMeshes.push({ mesh: stencilMesh, texIdx });
       }
     }

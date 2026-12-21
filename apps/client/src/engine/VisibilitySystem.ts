@@ -2,9 +2,7 @@ import * as THREE from 'three';
 import {
   DEFAULT_FOV_DEG,
   DEFAULT_FOV_RANGE_M,
-  SpatialRaycastGrid,
   angleDiff,
-  collectMapFloors,
   doorToColliderBlock,
   getBlockAABB,
   getBlockCorners2D,
@@ -14,6 +12,7 @@ import {
   type MapDefinition,
   type MapDoor,
 } from '@neon-extract/shared';
+import { FloorRaycastGridSet } from './FloorRaycastGridSet.js';
 
 interface Segment2D {
   ax: number;
@@ -61,7 +60,7 @@ export class VisibilitySystem {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly midCoverEntries: MidCoverEntry[] = [];
-  private readonly fullWallGrids = new Map<number, SpatialRaycastGrid>();
+  private readonly fullWallGrids: FloorRaycastGridSet;
   private readonly wallSegments: Segment2D[] = [];
   private readonly wallCorners: Corner2D[] = [];
   private readonly doors: readonly MapDoor[];
@@ -126,21 +125,10 @@ export class VisibilitySystem {
     this.midCells = Array.from({ length: totalCells }, () => []);
 
     const padM = 0.08;
-    const aabbsByFloor = new Map<number, AABB2D[]>();
-    for (const fl of collectMapFloors(map)) {
-      aabbsByFloor.set(fl, []);
-    }
-
     for (const block of map.blocks) {
       if (block.coverType !== 'FULL_WALL' && block.coverType !== 'MID_COVER') continue;
       const fl = block.floor ?? 0;
       const b = getBlockAABB(block);
-      let flList = aabbsByFloor.get(fl);
-      if (!flList) {
-        flList = [];
-        aabbsByFloor.set(fl, flList);
-      }
-      flList.push(b);
 
       const corners = getBlockCorners2D(block);
       if (block.coverType === 'MID_COVER') {
@@ -185,12 +173,6 @@ export class VisibilitySystem {
     for (let dIdx = 0; dIdx < this.doors.length; dIdx++) {
       const door = this.doors[dIdx];
       const asBlk = doorToColliderBlock(door);
-      let flList = aabbsByFloor.get(door.floor);
-      if (!flList) {
-        flList = [];
-        aabbsByFloor.set(door.floor, flList);
-      }
-      flList.push(getBlockAABB(asBlk));
       const corners = getBlockCorners2D(asBlk);
       for (let k = 0; k < 4; k++) {
         const p0 = corners[k];
@@ -249,13 +231,11 @@ export class VisibilitySystem {
 
     this.segStamp = new Uint32Array(this.wallSegments.length);
     this.midStamp = new Uint32Array(this.midCoverEntries.length);
-    for (const [fl, aabbs] of aabbsByFloor) {
-      this.fullWallGrids.set(fl, new SpatialRaycastGrid(aabbs, map.bounds, 8));
-    }
-    for (let dIdx = 0; dIdx < this.doors.length; dIdx++) {
-      const d = this.doors[dIdx];
-      this.fullWallGrids.get(d.floor)?.setItemEnabled(d.id, !this.doorOpenStates[dIdx]);
-    }
+    this.fullWallGrids = new FloorRaycastGridSet(
+      map,
+      (b) => b.coverType === 'FULL_WALL' || b.coverType === 'MID_COVER',
+      8
+    );
   }
 
   public setActiveFloor(floor: number): void {
@@ -269,10 +249,6 @@ export class VisibilitySystem {
     return this.activeFloor;
   }
 
-  private getActiveWallGrid(): SpatialRaycastGrid {
-    return this.fullWallGrids.get(this.activeFloor) ?? this.fullWallGrids.get(0)!;
-  }
-
   public syncDoorStates(openStates: readonly boolean[]): void {
     let changed = false;
     const len = Math.min(this.doors.length, openStates.length);
@@ -280,11 +256,10 @@ export class VisibilitySystem {
       const next = openStates[i];
       if (this.doorOpenStates[i] !== next) {
         this.doorOpenStates[i] = next;
-        const d = this.doors[i];
-        this.fullWallGrids.get(d.floor)?.setItemEnabled(d.id, !next);
-        if (d.floor === this.activeFloor) changed = true;
+        if (this.doors[i].floor === this.activeFloor) changed = true;
       }
     }
+    this.fullWallGrids.syncDoorStates(openStates);
     if (changed) {
       this.hasRendered = false;
     }
@@ -604,7 +579,7 @@ export class VisibilitySystem {
     ) {
       return false;
     }
-    return this.getActiveWallGrid().hasEntityLOS(
+    return this.fullWallGrids.getGrid(this.activeFloor).hasEntityLOS(
       this.lastOriginX,
       this.lastOriginZ,
       wx,
@@ -614,7 +589,7 @@ export class VisibilitySystem {
   }
 
   public hasWallLOS(x1: number, z1: number, x2: number, z2: number): boolean {
-    return this.getActiveWallGrid().hasLineOfSight(x1, z1, x2, z2);
+    return this.fullWallGrids.getGrid(this.activeFloor).hasLineOfSight(x1, z1, x2, z2);
   }
 
   public getRelativeBearing(wx: number, wz: number): number {

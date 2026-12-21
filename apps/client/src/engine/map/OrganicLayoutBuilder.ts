@@ -1,16 +1,18 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CORP_ACCENT_INT, distancePointToSegment, type MapDefinition } from '@neon-extract/shared';
 import { createCyberpunkWorldMaterial, type SharedShaderUniforms } from '../Shaders.js';
 import type { AtmosphereController } from './AtmosphereController.js';
 import type { MapTextureSet } from './MapTextureSet.js';
 import {
   applyWorldBoxProjectedUVs,
+  mergeAndAdd,
   METERS_PER_TILE_128,
   METERS_PER_TILE_64,
   normalizeForMerge,
   type MapResourceTracker,
 } from './MeshGeometryUtils.js';
+
+type MapLayoutData = NonNullable<MapDefinition['layout']>;
 
 export interface OrganicLayoutBuilderContext {
   group: THREE.Group;
@@ -118,49 +120,15 @@ function appendPolygonCurbGeos(
   }
 }
 
-function mergeAndAdd(
+function buildPlinthsLayer(
   ctx: OrganicLayoutBuilderContext,
-  geos: THREE.BufferGeometry[],
-  mat: THREE.Material,
-  receiveShadow = true,
-  castShadow = false
-): void {
-  if (geos.length === 0) return;
-  const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
-  if (geos.length > 1) {
-    for (const g of geos) g.dispose();
-  }
-  if (!merged) return;
-  ctx.tracker.trackGeo(merged);
-  const mesh = new THREE.Mesh(merged, mat);
-  mesh.receiveShadow = receiveShadow;
-  mesh.castShadow = castShadow;
-  ctx.group.add(mesh);
-}
-
-/**
- * Phase 4B placeholder 3D layer for Phase 4A organic layout features:
- * - CityBlock sidewalk / compound plinths & gate thresholds
- * - At-grade HIGHWAY roadbeds + lane dashes & FREIGHT_RAIL ballast + rails/ties
- * - CITY_UTILITIES recessed pits/shafts, turbine blades, incinerator grates & yard pads
- * - Visual-only Overhead Industrial Pipe Runs (y > 4m)
- * - Reserved Objective Anchor ground markers
- */
-export function buildOrganicLayoutLayer(
-  ctx: OrganicLayoutBuilderContext,
-  map: MapDefinition,
+  layout: MapLayoutData,
+  corpTint: number,
   sharedUniforms: SharedShaderUniforms,
   textures: MapTextureSet
-): void {
+): THREE.Material {
   const { map: sidewalkTex, bump: sidewalkBump, rough: sidewalkRough } = textures.sidewalk;
-  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
-  const { map: pipeTex, bump: pipeBump, rough: pipeRough } = textures.pipe;
-  const layout = map.layout;
-  if (!layout) return;
 
-  const corpTint = CORP_TINT[layout.corpTheme];
-
-  // 1. CityBlock Sidewalk & Compound Courtyard Plinths
   const streetPlinthMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
       color: 0xd8dde4,
@@ -215,8 +183,8 @@ export function buildOrganicLayoutLayer(
     }
   }
 
-  mergeAndAdd(ctx, streetGeos, streetPlinthMat, true, false);
-  mergeAndAdd(ctx, compoundGeos, compoundPlinthMat, true, false);
+  mergeAndAdd(streetGeos, streetPlinthMat, ctx.group, ctx.tracker);
+  mergeAndAdd(compoundGeos, compoundPlinthMat, ctx.group, ctx.tracker);
   if (curbWallGeos.length > 0) {
     const curbMat = ctx.tracker.trackMat(
       createCyberpunkWorldMaterial({
@@ -227,10 +195,9 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, curbWallGeos, curbMat, true, false);
+    mergeAndAdd(curbWallGeos, curbMat, ctx.group, ctx.tracker);
   }
 
-  // 1b. Open Civic Plazas (flat gray-box paved plaza aprons + subtle trim rings)
   const plazaApronGeos: THREE.BufferGeometry[] = [];
   const plazaRingGeos: THREE.BufferGeometry[] = [];
   for (const plaza of layout.plazas ?? []) {
@@ -257,7 +224,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, plazaApronGeos, plazaMat, true, false);
+    mergeAndAdd(plazaApronGeos, plazaMat, ctx.group, ctx.tracker);
   }
   if (plazaRingGeos.length > 0) {
     const plazaTrimMat = ctx.tracker.trackMat(
@@ -269,7 +236,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, plazaRingGeos, plazaTrimMat, true, false);
+    mergeAndAdd(plazaRingGeos, plazaTrimMat, ctx.group, ctx.tracker);
   }
 
   if (gateThresholdGeos.length > 0) {
@@ -284,7 +251,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, gateThresholdGeos, gateMat, true, false);
+    mergeAndAdd(gateThresholdGeos, gateMat, ctx.group, ctx.tracker);
   }
   if (breachThresholdGeos.length > 0) {
     const breachMat = ctx.tracker.trackMat(
@@ -298,10 +265,20 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, breachThresholdGeos, breachMat, true, false);
+    mergeAndAdd(breachThresholdGeos, breachMat, ctx.group, ctx.tracker);
   }
 
-  // 2. At-Grade Arteries (HIGHWAY roadbed + dashes, FREIGHT_RAIL ballast + rails), Boulevards & Local Street Hierarchy
+  return compoundPlinthMat;
+}
+
+function buildArteriesAndStreetsLayer(
+  ctx: OrganicLayoutBuilderContext,
+  layout: MapLayoutData,
+  sharedUniforms: SharedShaderUniforms,
+  textures: MapTextureSet
+): void {
+  const { map: sidewalkTex, bump: sidewalkBump, rough: sidewalkRough } = textures.sidewalk;
+  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
   const localStreetBedGeos: THREE.BufferGeometry[] = [];
   const localStreetMarkGeos: THREE.BufferGeometry[] = [];
   const collectorBedGeos: THREE.BufferGeometry[] = [];
@@ -860,8 +837,6 @@ export function buildOrganicLayoutLayer(
     }
   }
 
-  // Unified smooth car-road asphalt tone across Highway, Boulevard, Collector & Local Street
-  // so valid T-junctions & intersections merge seamlessly (tiers read via width + lane markings)
   const UNIFIED_ASPHALT_COLOR = 0x363e49;
   if (localStreetBedGeos.length > 0) {
     const localStreetMat = ctx.tracker.trackMat(
@@ -873,7 +848,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, localStreetBedGeos, localStreetMat, true, false);
+    mergeAndAdd(localStreetBedGeos, localStreetMat, ctx.group, ctx.tracker);
   }
   if (localStreetMarkGeos.length > 0) {
     const localMarkMat = ctx.tracker.trackMat(
@@ -885,7 +860,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, localStreetMarkGeos, localMarkMat, true, false);
+    mergeAndAdd(localStreetMarkGeos, localMarkMat, ctx.group, ctx.tracker);
   }
   if (collectorBedGeos.length > 0) {
     const collectorMat = ctx.tracker.trackMat(
@@ -897,7 +872,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, collectorBedGeos, collectorMat, true, false);
+    mergeAndAdd(collectorBedGeos, collectorMat, ctx.group, ctx.tracker);
   }
   if (collectorDashGeos.length > 0) {
     const colDashMat = ctx.tracker.trackMat(
@@ -909,7 +884,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, collectorDashGeos, colDashMat, true, false);
+    mergeAndAdd(collectorDashGeos, colDashMat, ctx.group, ctx.tracker);
   }
   if (crosswalkGeos.length > 0) {
     const cwMat = ctx.tracker.trackMat(
@@ -921,7 +896,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, crosswalkGeos, cwMat, true, false);
+    mergeAndAdd(crosswalkGeos, cwMat, ctx.group, ctx.tracker);
   }
   if (pedestrianAlleyGeos.length > 0) {
     const pedMat = ctx.tracker.trackMat(
@@ -937,7 +912,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, pedestrianAlleyGeos, pedMat, true, false);
+    mergeAndAdd(pedestrianAlleyGeos, pedMat, ctx.group, ctx.tracker);
   }
   if (bollardGeos.length > 0) {
     const bollardMat = ctx.tracker.trackMat(
@@ -949,7 +924,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, bollardGeos, bollardMat, true, true);
+    mergeAndAdd(bollardGeos, bollardMat, ctx.group, ctx.tracker, { castShadow: true });
   }
   if (railBarrierConcreteGeos.length > 0) {
     const railBarrierMat = ctx.tracker.trackMat(
@@ -961,7 +936,9 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, railBarrierConcreteGeos, railBarrierMat, true, true);
+    mergeAndAdd(railBarrierConcreteGeos, railBarrierMat, ctx.group, ctx.tracker, {
+      castShadow: true,
+    });
   }
   if (railBarrierBeamGeos.length > 0) {
     const railBeamMat = ctx.tracker.trackMat(
@@ -975,7 +952,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, railBarrierBeamGeos, railBeamMat, true, true);
+    mergeAndAdd(railBarrierBeamGeos, railBeamMat, ctx.group, ctx.tracker, { castShadow: true });
   }
   if (gradeCrossingDeckGeos.length > 0) {
     const crossingDeckMat = ctx.tracker.trackMat(
@@ -991,7 +968,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, gradeCrossingDeckGeos, crossingDeckMat, true, false);
+    mergeAndAdd(gradeCrossingDeckGeos, crossingDeckMat, ctx.group, ctx.tracker);
   }
   if (gradeCrossingHazardGeos.length > 0) {
     const crossingHazardMat = ctx.tracker.trackMat(
@@ -1005,7 +982,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, gradeCrossingHazardGeos, crossingHazardMat, true, false);
+    mergeAndAdd(gradeCrossingHazardGeos, crossingHazardMat, ctx.group, ctx.tracker);
   }
   if (boulevardBedGeos.length > 0) {
     const blvdMat = ctx.tracker.trackMat(
@@ -1017,7 +994,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, boulevardBedGeos, blvdMat, true, false);
+    mergeAndAdd(boulevardBedGeos, blvdMat, ctx.group, ctx.tracker);
   }
   if (boulevardDashGeos.length > 0) {
     const blvdDashMat = ctx.tracker.trackMat(
@@ -1029,7 +1006,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, boulevardDashGeos, blvdDashMat, true, false);
+    mergeAndAdd(boulevardDashGeos, blvdDashMat, ctx.group, ctx.tracker);
   }
   if (highwayBedGeos.length > 0) {
     const hwyMat = ctx.tracker.trackMat(
@@ -1041,7 +1018,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, highwayBedGeos, hwyMat, true, false);
+    mergeAndAdd(highwayBedGeos, hwyMat, ctx.group, ctx.tracker);
   }
   if (highwayDashGeos.length > 0) {
     const dashMat = ctx.tracker.trackMat(
@@ -1055,7 +1032,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, highwayDashGeos, dashMat, true, false);
+    mergeAndAdd(highwayDashGeos, dashMat, ctx.group, ctx.tracker);
   }
   if (railBedGeos.length > 0) {
     const ballastMat = ctx.tracker.trackMat(
@@ -1067,7 +1044,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, railBedGeos, ballastMat, true, false);
+    mergeAndAdd(railBedGeos, ballastMat, ctx.group, ctx.tracker);
   }
   if (railSteelGeos.length > 0) {
     const steelMat = ctx.tracker.trackMat(
@@ -1083,10 +1060,18 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, railSteelGeos, steelMat, true, false);
+    mergeAndAdd(railSteelGeos, steelMat, ctx.group, ctx.tracker);
   }
+}
 
-  // 3. CITY_UTILITIES (recessed pits/shafts + at-grade industrial yards)
+function buildUtilitiesLayer(
+  ctx: OrganicLayoutBuilderContext,
+  layout: MapLayoutData,
+  compoundPlinthMat: THREE.Material,
+  sharedUniforms: SharedShaderUniforms,
+  textures: MapTextureSet
+): void {
+  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
   const utilApronGeos: THREE.BufferGeometry[] = [];
   const utilVoidGeos: THREE.BufferGeometry[] = [];
   const utilRimGeos: THREE.BufferGeometry[] = [];
@@ -1137,7 +1122,7 @@ export function buildOrganicLayoutLayer(
     }
   }
 
-  mergeAndAdd(ctx, utilApronGeos, compoundPlinthMat, true, false);
+  mergeAndAdd(utilApronGeos, compoundPlinthMat, ctx.group, ctx.tracker);
   if (utilVoidGeos.length > 0) {
     const voidMat = ctx.tracker.trackMat(
       createCyberpunkWorldMaterial({
@@ -1148,7 +1133,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, utilVoidGeos, voidMat, false, false);
+    mergeAndAdd(utilVoidGeos, voidMat, ctx.group, ctx.tracker, { receiveShadow: false });
   }
   if (utilRimGeos.length > 0) {
     const rimMat = ctx.tracker.trackMat(
@@ -1164,7 +1149,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, utilRimGeos, rimMat, true, false);
+    mergeAndAdd(utilRimGeos, rimMat, ctx.group, ctx.tracker);
   }
   if (utilGlowGeos.length > 0) {
     const glowMat = ctx.tracker.trackMat(
@@ -1178,10 +1163,18 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, utilGlowGeos, glowMat, false, false);
+    mergeAndAdd(utilGlowGeos, glowMat, ctx.group, ctx.tracker, { receiveShadow: false });
   }
+}
 
-  // 4. Overhead Industrial Pipe Runs (y > 4m visual-only elevated conduits)
+function buildOverheadPipesLayer(
+  ctx: OrganicLayoutBuilderContext,
+  layout: MapLayoutData,
+  sharedUniforms: SharedShaderUniforms,
+  textures: MapTextureSet
+): void {
+  const { map: alloyTex, bump: alloyBump, rough: alloyRough } = textures.alloy;
+  const { map: pipeTex, bump: pipeBump, rough: pipeRough } = textures.pipe;
   const pipeGeos: THREE.BufferGeometry[] = [];
   for (const pipe of layout.overheadPipes) {
     const rad = Math.max(0.45, Math.min(1.2, pipe.width * 0.28));
@@ -1194,7 +1187,6 @@ export function buildOrganicLayoutLayer(
       if (len < 0.5) continue;
       const rotY = Math.atan2(-dz, dx);
 
-      // Horizontal cylinder along segment at y = pipe.elevationY
       const cyl = new THREE.CylinderGeometry(rad, rad, len, 10);
       cyl.rotateZ(Math.PI / 2);
       cyl.rotateY(rotY);
@@ -1217,21 +1209,22 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, pipeGeos, pipeMat, false, true);
+    mergeAndAdd(pipeGeos, pipeMat, ctx.group, ctx.tracker, {
+      receiveShadow: false,
+      castShadow: true,
+    });
   }
 
-  // 4b. Overhead Tower-to-Tower Skybridges (y > 4m gray-box beams + side parapets, castShadow = true)
   const skybridgeDeckGeos: THREE.BufferGeometry[] = [];
   const skybridgeParapetGeos: THREE.BufferGeometry[] = [];
   for (const sb of layout.skybridges ?? []) {
-    if (sb.walkable) continue; // Walkable high-altitude skybridges are built with dollhouse roof cutaway in EnterableBuildingBuilder
+    if (sb.walkable) continue;
     const deck = new THREE.BoxGeometry(sb.length, sb.thickness, sb.width);
     deck.rotateY(sb.rotationY);
     deck.translate(sb.x, sb.elevationY, sb.z);
     applyWorldBoxProjectedUVs(deck, METERS_PER_TILE_64);
     skybridgeDeckGeos.push(normalizeForMerge(deck));
 
-    // Side structural parapets / girder flanges along top & bottom edges
     const sideOff = sb.width * 0.5 + 0.14;
     const ux = Math.cos(sb.rotationY);
     const uz = -Math.sin(sb.rotationY);
@@ -1263,7 +1256,7 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, skybridgeDeckGeos, skybridgeMat, true, true);
+    mergeAndAdd(skybridgeDeckGeos, skybridgeMat, ctx.group, ctx.tracker, { castShadow: true });
   }
   if (skybridgeParapetGeos.length > 0) {
     const parapetMat = ctx.tracker.trackMat(
@@ -1279,10 +1272,15 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, skybridgeParapetGeos, parapetMat, true, true);
+    mergeAndAdd(skybridgeParapetGeos, parapetMat, ctx.group, ctx.tracker, { castShadow: true });
   }
+}
 
-  // 5. Reserved Objective Anchor floor rings
+function buildObjectiveAnchorsLayer(
+  ctx: OrganicLayoutBuilderContext,
+  layout: MapLayoutData,
+  sharedUniforms: SharedShaderUniforms
+): void {
   const anchorGeos: THREE.BufferGeometry[] = [];
   for (const anc of layout.objectiveAnchors) {
     const ring = new THREE.RingGeometry(Math.max(1.5, anc.radius - 0.55), anc.radius, 24);
@@ -1302,10 +1300,16 @@ export function buildOrganicLayoutLayer(
         sharedUniforms,
       })
     );
-    mergeAndAdd(ctx, anchorGeos, ancMat, false, false);
+    mergeAndAdd(anchorGeos, ancMat, ctx.group, ctx.tracker, { receiveShadow: false });
   }
+}
 
-  // 6. Lightweight Pooled Street, Gate, Plaza & Utility Lights (restores depth & contrast on 540m maps)
+function buildPooledLightsLayer(
+  ctx: OrganicLayoutBuilderContext,
+  map: MapDefinition,
+  layout: MapLayoutData,
+  corpTint: number
+): void {
   for (const plaza of layout.plazas ?? []) {
     ctx.atmosphere.sodiumAnchors.push({ x: plaza.x, y: 7.5, z: plaza.z });
     ctx.atmosphere.vaultAnchors.push({ x: plaza.x, y: 6.5, z: plaza.z });
@@ -1349,4 +1353,22 @@ export function buildOrganicLayoutLayer(
     ctx.group.add(pt);
     ctx.atmosphere.vaultLightPool.push(pt);
   }
+}
+
+export function buildOrganicLayoutLayer(
+  ctx: OrganicLayoutBuilderContext,
+  map: MapDefinition,
+  sharedUniforms: SharedShaderUniforms,
+  textures: MapTextureSet
+): void {
+  const layout = map.layout;
+  if (!layout) return;
+
+  const corpTint = CORP_TINT[layout.corpTheme];
+  const compoundPlinthMat = buildPlinthsLayer(ctx, layout, corpTint, sharedUniforms, textures);
+  buildArteriesAndStreetsLayer(ctx, layout, sharedUniforms, textures);
+  buildUtilitiesLayer(ctx, layout, compoundPlinthMat, sharedUniforms, textures);
+  buildOverheadPipesLayer(ctx, layout, sharedUniforms, textures);
+  buildObjectiveAnchorsLayer(ctx, layout, sharedUniforms);
+  buildPooledLightsLayer(ctx, map, layout, corpTint);
 }

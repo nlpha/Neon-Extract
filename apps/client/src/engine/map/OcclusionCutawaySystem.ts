@@ -24,6 +24,8 @@ export class OcclusionCutawaySystem {
 
   private readonly tmpAimLook = new THREE.Vector3();
   private readonly tmpCursorPoint = new THREE.Vector3();
+  private readonly scratchOccupiedBuildings = new Set<string>();
+  private readonly scratchSkybridgeBuildings = new Set<string>();
 
   public syncDoorStates(openStates: readonly boolean[]): void {
     const len = openStates.length;
@@ -332,6 +334,34 @@ export class OcclusionCutawaySystem {
     }
   }
 
+  private hasOccludingWing(
+    entry: MergedBuildingEntry,
+    baseY: number,
+    cameraPos: THREE.Vector3,
+    playerPos: THREE.Vector3,
+    aimLookPtr?: THREE.Vector3,
+    cursorPtr?: THREE.Vector3
+  ): boolean {
+    for (let w = 0; w < entry.wings.length; w++) {
+      const wing = entry.wings[w];
+      if (
+        this.evaluateStrictOcclusion(
+          cameraPos,
+          playerPos,
+          wing.aabb,
+          baseY,
+          wing.height,
+          entry.fadeFactor,
+          aimLookPtr,
+          cursorPtr
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public updateCutaway(
     dtSec: number,
     cameraPos: THREE.Vector3,
@@ -345,7 +375,6 @@ export class OcclusionCutawaySystem {
     const doorDamp = 1 - Math.exp(-16.0 * dtSec);
     const playerElevY = floorToElevationY(playerFloor);
 
-    // 1. Smooth sliding pocket-door animation at each door's true baseY
     for (let i = 0; i < this.doorVisuals.length; i++) {
       const dv = this.doorVisuals[i];
       const target = dv.isOpen ? 1 : 0;
@@ -386,34 +415,23 @@ export class OcclusionCutawaySystem {
     const aimLookPtr = hasAimLook ? this.tmpAimLook : undefined;
     const cursorPtr = hasCursorTarget ? this.tmpCursorPoint : undefined;
 
-    // 2. Non-enterable merged buildings whole-building ghost fade
     for (let i = 0; i < this.mergedBuildings.length; i++) {
       const entry = this.mergedBuildings[i];
-      let occludes = false;
-      for (let w = 0; w < entry.wings.length; w++) {
-        const wing = entry.wings[w];
-        if (
-          this.evaluateStrictOcclusion(
-            cameraPos,
-            playerPos,
-            wing.aabb,
-            0,
-            wing.height,
-            entry.fadeFactor,
-            aimLookPtr,
-            cursorPtr
-          )
-        ) {
-          occludes = true;
-          break;
-        }
-      }
+      const occludes = this.hasOccludingWing(
+        entry,
+        0,
+        cameraPos,
+        playerPos,
+        aimLookPtr,
+        cursorPtr
+      );
       this.applyMergedBuildingFade(entry, occludes, dtSec, dampIn, dampOut);
     }
 
-    // 3. Determine active multi-floor dollhouse slice across enterable buildings & connected walkable skybridges
-    const directlyOccupiedBuildingIds = new Set<string>();
-    const activeSkybridgeBuildingIds = new Set<string>();
+    const directlyOccupiedBuildingIds = this.scratchOccupiedBuildings;
+    const activeSkybridgeBuildingIds = this.scratchSkybridgeBuildings;
+    directlyOccupiedBuildingIds.clear();
+    activeSkybridgeBuildingIds.clear();
 
     if (playerFloor > 0) {
       for (const eb of this.enterableBuildings) {
@@ -516,35 +534,22 @@ export class OcclusionCutawaySystem {
           seg.shell.solidMesh.visible = true;
           if (seg.shadowMesh) seg.shadowMesh.visible = true;
           if (sliceFloor !== null) {
-            // Supporting shaft directly underneath player's upper floor stays 100% solid
             this.applyMergedBuildingFade(seg.shell, false, dtSec, dampIn, dampOut);
           } else {
-            let occludes = false;
-            for (let w = 0; w < seg.shell.wings.length; w++) {
-              const wing = seg.shell.wings[w];
-              if (
-                this.evaluateStrictOcclusion(
-                  cameraPos,
-                  playerPos,
-                  wing.aabb,
-                  seg.baseY,
-                  wing.height,
-                  seg.shell.fadeFactor,
-                  aimLookPtr,
-                  cursorPtr
-                )
-              ) {
-                occludes = true;
-                break;
-              }
-            }
+            const occludes = this.hasOccludingWing(
+              seg.shell,
+              seg.baseY,
+              cameraPos,
+              playerPos,
+              aimLookPtr,
+              cursorPtr
+            );
             this.applyMergedBuildingFade(seg.shell, occludes, dtSec, dampIn, dampOut);
           }
         }
       }
     }
 
-    // 4. Walkable High-Altitude Skybridges roof canopy & camera-facing parapet trimming
     for (const wsb of this.walkableSkybridges) {
       const sliceBridge =
         playerFloor === wsb.floor &&
@@ -568,7 +573,6 @@ export class OcclusionCutawaySystem {
       this.updateWallStubs(wsb.wallEntries, playerNearBridge, cameraPos, playerPos);
     }
 
-    // 5. Perimeter border walls
     for (const entry of this.borderWallEntries) {
       const occludes = this.evaluateStrictOcclusion(
         cameraPos,

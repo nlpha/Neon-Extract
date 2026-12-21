@@ -198,12 +198,19 @@ export class NavGrid {
     return this.getPlane(floor).walkableGrid;
   }
 
-  private stampClosedDoor(plane: FloorNavPlane, entry: NavDoorEntry): void {
+  private stampClosedDoor(
+    plane: FloorNavPlane,
+    entry: NavDoorEntry,
+    rStart = entry.r0,
+    rEnd = entry.r1,
+    cStart = entry.c0,
+    cEnd = entry.c1
+  ): void {
     const g = plane.walkableGrid;
-    for (let row = entry.r0; row <= entry.r1; row++) {
+    for (let row = rStart; row <= rEnd; row++) {
       const cz = -g.halfD + (row + 0.5) * g.cellSize;
       const rowOff = row * g.cols;
-      for (let col = entry.c0; col <= entry.c1; col++) {
+      for (let col = cStart; col <= cEnd; col++) {
         if (g.blocked[rowOff + col] === 1) continue;
         const cx = -g.halfW + (col + 0.5) * g.cellSize;
         if (circleIntersectsOBB(cx, cz, NAV_CLEARANCE_R, entry.obb)) {
@@ -239,21 +246,14 @@ export class NavGrid {
       ) {
         continue;
       }
-      const rStart = Math.max(entry.r0, other.r0);
-      const rEnd = Math.min(entry.r1, other.r1);
-      const cStart = Math.max(entry.c0, other.c0);
-      const cEnd = Math.min(entry.c1, other.c1);
-      for (let row = rStart; row <= rEnd; row++) {
-        const cz = -g.halfD + (row + 0.5) * g.cellSize;
-        const rowOff = row * g.cols;
-        for (let col = cStart; col <= cEnd; col++) {
-          if (g.blocked[rowOff + col] === 1) continue;
-          const cx = -g.halfW + (col + 0.5) * g.cellSize;
-          if (circleIntersectsOBB(cx, cz, NAV_CLEARANCE_R, other.obb)) {
-            g.blocked[rowOff + col] = 1;
-          }
-        }
-      }
+      this.stampClosedDoor(
+        plane,
+        other,
+        Math.max(entry.r0, other.r0),
+        Math.min(entry.r1, other.r1),
+        Math.max(entry.c0, other.c0),
+        Math.min(entry.c1, other.c1)
+      );
     }
   }
 

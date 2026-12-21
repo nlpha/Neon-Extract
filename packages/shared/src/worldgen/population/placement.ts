@@ -132,6 +132,16 @@ export function dominantEdgeRotationY(poly: readonly Vec2[]): number {
   return round2(rotY);
 }
 
+export function makeFrame(cx: number, cz: number, rotY: number): LocalFrame {
+  return {
+    cx,
+    cz,
+    rotY,
+    cos: Math.cos(rotY),
+    sin: Math.sin(rotY),
+  };
+}
+
 export function toWorld(frame: LocalFrame, lx: number, lz: number): Vec2 {
   return {
     x: round2(frame.cx + lx * frame.cos + lz * frame.sin),
@@ -211,15 +221,7 @@ export function isClearOfGates(
   minClearance: number
 ): boolean {
   if (!gates || gates.length === 0 || minClearance <= 0) return true;
-  const obb: OBB2D = {
-    cx: x,
-    cz: z,
-    halfW: width * 0.5,
-    halfD: depth * 0.5,
-    rotationY,
-    cos: Math.cos(rotationY),
-    sin: Math.sin(rotationY),
-  };
+  const obb = getBlockOBB({ x, z, width, depth, rotationY });
   for (const g of gates) {
     if (circleIntersectsOBB(g.x, g.z, minClearance, obb)) return false;
   }
@@ -359,15 +361,14 @@ export function orientInscribedRect(
   depth: number
 ): InscribedRect {
   if (depth > width) {
-    const r = round2(rotY + Math.PI * 0.5);
     return {
-      frame: { cx, cz, rotY: r, cos: Math.cos(r), sin: Math.sin(r) },
+      frame: makeFrame(cx, cz, round2(rotY + Math.PI * 0.5)),
       spanU: depth,
       spanV: width,
     };
   }
   return {
-    frame: { cx, cz, rotY, cos: Math.cos(rotY), sin: Math.sin(rotY) },
+    frame: makeFrame(cx, cz, rotY),
     spanU: width,
     spanV: depth,
   };
@@ -548,8 +549,7 @@ export function placeBuildingConnectorCover(
 
   for (let i = 0; i < localBuildings.length && placedCount < maxCount; i++) {
     const b = localBuildings[i];
-    const cos = Math.cos(b.rotationY);
-    const sin = Math.sin(b.rotationY);
+    const bFrame = makeFrame(b.x, b.z, b.rotationY);
     const sideOffsets: Array<[number, number, number]> = [
       [0, b.depth * 0.5 + 2.6, b.rotationY],
       [0, -(b.depth * 0.5 + 2.6), b.rotationY],
@@ -560,11 +560,12 @@ export function placeBuildingConnectorCover(
       if (placedCount >= maxCount) break;
       if (rng() > 0.55) continue;
       const tmpl = pick(templates, rng);
+      const wp = toWorld(bFrame, lx, lz);
       const cand: MapColliderBlock = {
         id: `${blockId}_cov_${coverSeq}`,
         meshId: tmpl.meshId,
-        x: round2(b.x + lx * cos + lz * sin),
-        z: round2(b.z - lx * sin + lz * cos),
+        x: wp.x,
+        z: wp.z,
         width: tmpl.width,
         depth: tmpl.depth,
         visualHeight: tmpl.visualHeight,

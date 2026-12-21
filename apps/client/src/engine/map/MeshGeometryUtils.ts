@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getBlockAABB,
   getBlockOBB,
@@ -233,6 +234,74 @@ export function getPoolMetersPerTile(poolIdx: number): number {
     return METERS_PER_TILE_64;
   }
   return METERS_PER_TILE_128;
+}
+
+export interface MergeMeshOptions {
+  receiveShadow?: boolean;
+  castShadow?: boolean;
+  renderOrder?: number;
+}
+
+export function mergeAndAdd(
+  geos: THREE.BufferGeometry[],
+  material: THREE.Material,
+  parent: THREE.Object3D,
+  tracker: MapResourceTracker,
+  options?: MergeMeshOptions
+): THREE.Mesh | null {
+  if (geos.length === 0) return null;
+  const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+  if (geos.length > 1) {
+    for (const g of geos) g.dispose();
+  }
+  if (!merged) return null;
+  tracker.trackGeo(merged);
+  const mesh = new THREE.Mesh(merged, material);
+  mesh.receiveShadow = options?.receiveShadow ?? true;
+  mesh.castShadow = options?.castShadow ?? false;
+  if (options?.renderOrder !== undefined) {
+    mesh.renderOrder = options.renderOrder;
+  }
+  parent.add(mesh);
+  return mesh;
+}
+
+export function buildMergedBucketMesh(
+  buckets: ReadonlyArray<readonly THREE.BufferGeometry[]>,
+  materials: readonly THREE.Material[],
+  tracker: MapResourceTracker,
+  options?: MergeMeshOptions
+): { geo: THREE.BufferGeometry; mesh: THREE.Mesh; materials: THREE.Material[] } | null {
+  const bucketMerged: THREE.BufferGeometry[] = [];
+  const usedMaterials: THREE.Material[] = [];
+
+  for (let i = 0; i < buckets.length; i++) {
+    const geos = buckets[i];
+    if (geos.length === 0) continue;
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos as THREE.BufferGeometry[], false);
+    if (geos.length > 1) {
+      for (const g of geos) g.dispose();
+    }
+    if (!merged) continue;
+    bucketMerged.push(merged);
+    usedMaterials.push(materials[i]);
+  }
+
+  if (bucketMerged.length === 0) return null;
+  const geo = bucketMerged.length === 1 ? bucketMerged[0] : mergeGeometries(bucketMerged, true);
+  if (bucketMerged.length > 1) {
+    for (const g of bucketMerged) g.dispose();
+  }
+  if (!geo) return null;
+  tracker.trackGeo(geo);
+
+  const mesh = new THREE.Mesh(geo, usedMaterials);
+  mesh.receiveShadow = options?.receiveShadow ?? true;
+  mesh.castShadow = options?.castShadow ?? false;
+  if (options?.renderOrder !== undefined) {
+    mesh.renderOrder = options.renderOrder;
+  }
+  return { geo, mesh, materials: usedMaterials };
 }
 
 export function normalizeForMerge(src: THREE.BufferGeometry): THREE.BufferGeometry {

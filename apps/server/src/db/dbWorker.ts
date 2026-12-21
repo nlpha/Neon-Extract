@@ -60,7 +60,10 @@ function handleRequest(req: DbRpcRequest): unknown {
     case 'MOVE_TO_STASH':
       return inventoryTx.txMoveToStash(
         p.guestId as string,
-        (p.instanceId as string | undefined) ?? (p.backpackSlot as number),
+        {
+          backpackSlot: p.backpackSlot as number | undefined,
+          instanceId: p.instanceId as string | undefined,
+        },
         p.stashSlot as number | undefined
       );
     case 'STASH_SELL':

@@ -29,6 +29,7 @@ import {
   isClearOfBlocks,
   isClearOfReservedPads,
   isClearOfZones,
+  mergeAndAdd,
   METERS_PER_TILE_128,
   METERS_PER_TILE_64,
   normalizeForMerge,
@@ -328,40 +329,18 @@ export function buildSidewalkPlinths(
     foundationGeos.push(pad);
   }
 
-  if (deckGeos.length > 0) {
-    const mergedDeck = deckGeos.length === 1 ? deckGeos[0] : mergeGeometries(deckGeos, false);
-    if (deckGeos.length > 1) for (const g of deckGeos) g.dispose();
-    if (mergedDeck) {
-      ctx.tracker.trackGeo(mergedDeck);
-      const m = new THREE.Mesh(mergedDeck, sidewalkMat);
-      m.receiveShadow = true;
-      m.castShadow = false;
-      ctx.group.add(m);
-    }
-  }
-  if (curbGeos.length > 0) {
-    const mergedCurb = curbGeos.length === 1 ? curbGeos[0] : mergeGeometries(curbGeos, false);
-    if (curbGeos.length > 1) for (const g of curbGeos) g.dispose();
-    if (mergedCurb) {
-      ctx.tracker.trackGeo(mergedCurb);
-      const m = new THREE.Mesh(mergedCurb, curbMat);
-      m.receiveShadow = true;
-      m.castShadow = false;
-      ctx.group.add(m);
-    }
-  }
-  if (foundationGeos.length > 0) {
-    const mergedFoundation =
-      foundationGeos.length === 1 ? foundationGeos[0] : mergeGeometries(foundationGeos, false);
-    if (foundationGeos.length > 1) for (const g of foundationGeos) g.dispose();
-    if (mergedFoundation) {
-      ctx.tracker.trackGeo(mergedFoundation);
-      const m = new THREE.Mesh(mergedFoundation, interiorFoundationMat);
-      m.receiveShadow = false;
-      m.castShadow = false;
-      ctx.group.add(m);
-    }
-  }
+  mergeAndAdd(deckGeos, sidewalkMat, ctx.group, ctx.tracker, {
+    receiveShadow: true,
+    castShadow: false,
+  });
+  mergeAndAdd(curbGeos, curbMat, ctx.group, ctx.tracker, {
+    receiveShadow: true,
+    castShadow: false,
+  });
+  mergeAndAdd(foundationGeos, interiorFoundationMat, ctx.group, ctx.tracker, {
+    receiveShadow: false,
+    castShadow: false,
+  });
 }
 
 export function buildReservedPads(

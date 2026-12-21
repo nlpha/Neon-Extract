@@ -4,6 +4,7 @@ import {
   getBlockCorners2D,
   getBlockOBB,
   obbsStrictOverlap,
+  obbWithinMapBounds,
   pointInPolygon,
   type OBB2D,
 } from '../geometry.js';
@@ -26,7 +27,12 @@ import {
   segmentRotationY,
   type Rng,
 } from './primitives.js';
-import { isClearOfGates as isObbClearOfGates, type PlacedEntry } from './population/placement.js';
+import {
+  isClearOfGates as isObbClearOfGates,
+  makeFrame,
+  toWorld,
+  type PlacedEntry,
+} from './population/placement.js';
 
 interface CoverSpec {
   meshId: string;
@@ -47,28 +53,6 @@ const CURB_COMPANION_SPECS: readonly CoverSpec[] = [
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.8, depth: 1.2, visualHeight: 1.15 },
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 2.6, depth: 1.7, visualHeight: 1.95 },
 ];
-
-function obbWithinMapBounds(
-  x: number,
-  z: number,
-  width: number,
-  depth: number,
-  rotationY: number,
-  margin = 11.0
-): boolean {
-  const corners = getBlockCorners2D({ x, z, width, depth, rotationY });
-  for (const c of corners) {
-    if (
-      c.x < -HALF_SIZE + margin ||
-      c.x > HALF_SIZE - margin ||
-      c.z < -HALF_SIZE + margin ||
-      c.z > HALF_SIZE - margin
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
 
 function isInsideReservedParcel(
   cand: MapColliderBlock,
@@ -185,7 +169,7 @@ export function placeStructuredRoadFurniture(
     clusterPrefix?: string,
     clusterClearance = 0.85
   ): boolean => {
-    if (!obbWithinMapBounds(cand.x, cand.z, cand.width, cand.depth, cand.rotationY, 11.0)) {
+    if (!obbWithinMapBounds(getBlockOBB(cand), HALF_SIZE, 11.0)) {
       return false;
     }
     if (!isObbClearOfGates(cand.x, cand.z, cand.width, cand.depth, cand.rotationY, allGates, 7.5)) return false;
@@ -217,12 +201,7 @@ export function placeStructuredRoadFurniture(
           hwy.points[i + 1].z - hwy.points[i].z
         );
         const clusterPrefix = `int_pileup_${seq}_`;
-        const cos = Math.cos(baseRot);
-        const sin = Math.sin(baseRot);
-        const toW = (lx: number, lz: number): Vec2 => ({
-          x: round2(hit.x + lx * cos + lz * sin),
-          z: round2(hit.z - lx * sin + lz * cos),
-        });
+        const hitFrame = makeFrame(hit.x, hit.z, baseRot);
 
         const v1 = pick(VEHICLE_SPECS, rng);
         const v2 = pick(VEHICLE_SPECS, rng);
@@ -245,7 +224,7 @@ export function placeStructuredRoadFurniture(
 
         let placedAny = false;
         pieces.forEach((pc, idx) => {
-          const wp = toW(pc.lx, pc.lz);
+          const wp = toWorld(hitFrame, pc.lx, pc.lz);
           const cand: MapColliderBlock = {
             id: `${clusterPrefix}${idx + 1}`,
             meshId: pc.spec.meshId,

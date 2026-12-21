@@ -145,7 +145,6 @@ export interface SimulationStepOutput {
 export interface SimState {
   readonly map: MapDefinition;
   readonly navGrid: NavGrid;
-  readonly world: RAPIER.World;
   readonly players: Map<string, PlayerSession>;
   readonly drones: Map<string, AIDrone>;
   readonly loots: Map<string, FloorLoot>;

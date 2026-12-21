@@ -94,24 +94,15 @@ export function rollVaultLoot(): { credits: number; items: Array<InventoryItemIn
   };
 }
 
-export function spawnInitialVaultContainers(sim: SimState): void {
-  for (const vz of sim.vaultZones) {
-    const id = `vault_${vz.id}`;
-    const rolled = rollVaultLoot();
-    sim.containers.set(id, {
-      id,
-      kind: 'VAULT',
-      x: vz.x,
-      z: vz.z,
-      floor: 0,
-      credits: rolled.credits,
-      items: rolled.items,
-      dirtyForViewers: false,
-    });
-  }
-}
+const CONSUMABLE_CHANNELS: Record<
+  string,
+  { channel: 'MED_STIM' | 'SHIELD_CELL'; durationSec: number }
+> = {
+  med_stim: { channel: 'MED_STIM', durationSec: MED_STIM_CHANNEL_SEC },
+  shield_cell: { channel: 'SHIELD_CELL', durationSec: SHIELD_CELL_CHANNEL_SEC },
+};
 
-export function restockVaultContainers(sim: SimState): void {
+export function populateVaultContainers(sim: SimState, dirtyForViewers: boolean): void {
   for (const vz of sim.vaultZones) {
     const id = `vault_${vz.id}`;
     const rolled = rollVaultLoot();
@@ -123,7 +114,7 @@ export function restockVaultContainers(sim: SimState): void {
       floor: 0,
       credits: rolled.credits,
       items: rolled.items,
-      dirtyForViewers: true,
+      dirtyForViewers,
     });
   }
 }
@@ -183,15 +174,10 @@ export function setPlayerLoadoutSlot(
   item: InventoryItemInstance | null
 ): void {
   setLoadoutSlot(p.loadout, slot, item);
-  if (slot === 'weapon0') {
-    p.weaponRuntimes[0] = buildWeaponRuntime(item);
-    if (p.activeWeaponSlot === 0) {
-      p.reloading = false;
-      p.reloadRemainingMs = 0;
-    }
-  } else if (slot === 'weapon1') {
-    p.weaponRuntimes[1] = buildWeaponRuntime(item);
-    if (p.activeWeaponSlot === 1) {
+  if (slot === 'weapon0' || slot === 'weapon1') {
+    const weaponIdx = slot === 'weapon0' ? 0 : 1;
+    p.weaponRuntimes[weaponIdx] = buildWeaponRuntime(item);
+    if (p.activeWeaponSlot === weaponIdx) {
       p.reloading = false;
       p.reloadRemainingMs = 0;
     }
@@ -199,8 +185,31 @@ export function setPlayerLoadoutSlot(
     const newMax = getSubdermalMaxShield(p.loadout);
     p.maxShield = newMax;
     p.shield = Math.min(p.shield, newMax);
-    p.timeSinceDamageMs = 0; // Reset 5s regen delay
+    p.timeSinceDamageMs = 0;
   }
+  p.inventoryDirty = true;
+}
+
+function extractTargetPos(
+  action: ClientActionPacket
+): { gridX: number; gridY: number; rotated: boolean } | undefined {
+  return action.gridX !== undefined && action.gridY !== undefined
+    ? { gridX: action.gridX, gridY: action.gridY, rotated: Boolean(action.rotated) }
+    : undefined;
+}
+
+function consumeAndApply(
+  p: PlayerSession,
+  expectedItemId: 'med_stim' | 'shield_cell',
+  applyEffect: () => void
+): void {
+  if (p.pendingConsumableId === null) return;
+  const idx = p.backpack.findIndex((i) => i.instanceId === p.pendingConsumableId);
+  const item = idx !== -1 ? p.backpack[idx] : undefined;
+  if (!item || item.itemId !== expectedItemId) return;
+  applyEffect();
+  item.quantity--;
+  if (item.quantity <= 0) p.backpack.splice(idx, 1);
   p.inventoryDirty = true;
 }
 
@@ -238,24 +247,14 @@ function findBackpackIndex(
 
 export function completePlayerChannel(sim: SimState, p: PlayerSession): void {
   const type = p.channelType;
-  if (type === 'MED_STIM' && p.pendingConsumableId !== null) {
-    const idx = p.backpack.findIndex((i) => i.instanceId === p.pendingConsumableId);
-    const item = idx !== -1 ? p.backpack[idx] : undefined;
-    if (item && item.itemId === 'med_stim') {
+  if (type === 'MED_STIM') {
+    consumeAndApply(p, 'med_stim', () => {
       p.hp = Math.min(p.maxHp, p.hp + MED_STIM_HEAL_HP);
-      item.quantity--;
-      if (item.quantity <= 0) p.backpack.splice(idx, 1);
-      p.inventoryDirty = true;
-    }
-  } else if (type === 'SHIELD_CELL' && p.pendingConsumableId !== null) {
-    const idx = p.backpack.findIndex((i) => i.instanceId === p.pendingConsumableId);
-    const item = idx !== -1 ? p.backpack[idx] : undefined;
-    if (item && item.itemId === 'shield_cell') {
+    });
+  } else if (type === 'SHIELD_CELL') {
+    consumeAndApply(p, 'shield_cell', () => {
       p.shield = Math.min(p.maxShield, p.shield + SHIELD_CELL_RESTORE);
-      item.quantity--;
-      if (item.quantity <= 0) p.backpack.splice(idx, 1);
-      p.inventoryDirty = true;
-    }
+    });
   } else if (type === 'NEURAL_CACHE' && p.pendingCacheItemId !== null) {
     const idx = p.backpack.findIndex((i) => i.instanceId === p.pendingCacheItemId);
     const item = idx !== -1 ? p.backpack[idx] : undefined;
@@ -263,19 +262,16 @@ export function completePlayerChannel(sim: SimState, p: PlayerSession): void {
       const prev = p.neuralCache;
       p.backpack.splice(idx, 1);
       p.neuralCache = stripGridPlacement(item);
-      if (prev) {
-        if (!insertItemIntoBackpack(p.backpack, { ...prev })) {
-          // Put swapped-out cache item on floor if grid full
-          const lootId = sim.nextEntityId('loot');
-          sim.loots.set(lootId, {
-            id: lootId,
-            item: { ...prev },
-            credits: 0,
-            x: p.x,
-            z: p.z,
-            floor: p.floor,
-          });
-        }
+      if (prev && !insertItemIntoBackpack(p.backpack, { ...prev })) {
+        const lootId = sim.nextEntityId('loot');
+        sim.loots.set(lootId, {
+          id: lootId,
+          item: { ...prev },
+          credits: 0,
+          x: p.x,
+          z: p.z,
+          floor: p.floor,
+        });
       }
       p.inventoryDirty = true;
     }
@@ -308,7 +304,7 @@ export function handlePlayerAction(
       if (targetLoot) {
         if (targetLoot.item) {
           if (!insertItemIntoBackpack(p.backpack, { ...targetLoot.item })) {
-            return; // Backpack full
+            return;
           }
           p.inventoryDirty = true;
         }
@@ -360,11 +356,7 @@ export function handlePlayerAction(
       if (!Number.isInteger(idx) || idx < 0 || idx >= c.items.length) return;
       const item = c.items[idx];
       if (!item) return;
-      const targetPos =
-        packet.gridX !== undefined && packet.gridY !== undefined
-          ? { gridX: packet.gridX, gridY: packet.gridY, rotated: Boolean(packet.rotated) }
-          : undefined;
-      if (insertItemIntoBackpack(p.backpack, { ...item }, targetPos)) {
+      if (insertItemIntoBackpack(p.backpack, { ...item }, extractTargetPos(packet))) {
         c.items[idx] = null;
         c.dirtyForViewers = true;
         p.inventoryDirty = true;
@@ -405,14 +397,10 @@ export function handlePlayerAction(
       }
       if (idx === -1) return;
       const item = p.backpack[idx];
-      if (item.itemId === 'med_stim') {
-        p.channelType = 'MED_STIM';
-        p.channelTotalMs = MED_STIM_CHANNEL_SEC * 1000;
-        p.channelRemainingMs = p.channelTotalMs;
-        p.pendingConsumableId = item.instanceId;
-      } else if (item.itemId === 'shield_cell') {
-        p.channelType = 'SHIELD_CELL';
-        p.channelTotalMs = SHIELD_CELL_CHANNEL_SEC * 1000;
+      const cfg = CONSUMABLE_CHANNELS[item.itemId];
+      if (cfg) {
+        p.channelType = cfg.channel;
+        p.channelTotalMs = cfg.durationSec * 1000;
         p.channelRemainingMs = p.channelTotalMs;
         p.pendingConsumableId = item.instanceId;
       }
@@ -428,12 +416,9 @@ export function handlePlayerAction(
 
       const prior = getLoadoutSlot(p.loadout, target);
       p.backpack.splice(idx, 1);
-      if (prior) {
-        if (!insertItemIntoBackpack(p.backpack, stripGridPlacement(prior))) {
-          // Revert if swapped item cannot fit in remaining grid space
-          p.backpack.push(item);
-          return;
-        }
+      if (prior && !insertItemIntoBackpack(p.backpack, stripGridPlacement(prior))) {
+        p.backpack.push(item);
+        return;
       }
       setPlayerLoadoutSlot(p, target, stripGridPlacement(item));
       break;
@@ -444,11 +429,7 @@ export function handlePlayerAction(
       if (!target) return;
       const current = getLoadoutSlot(p.loadout, target);
       if (!current) return;
-      const targetPos =
-        packet.gridX !== undefined && packet.gridY !== undefined
-          ? { gridX: packet.gridX, gridY: packet.gridY, rotated: Boolean(packet.rotated) }
-          : undefined;
-      if (!insertItemIntoBackpack(p.backpack, { ...current }, targetPos)) return;
+      if (!insertItemIntoBackpack(p.backpack, { ...current }, extractTargetPos(packet))) return;
       setPlayerLoadoutSlot(p, target, null);
       break;
     }
@@ -457,7 +438,6 @@ export function handlePlayerAction(
       const idx = findBackpackIndex(p.backpack, packet);
       if (idx === -1) return;
       const item = p.backpack[idx];
-      // Locked anti-cheese rule: weapons cannot be placed in Neural Cache
       if (isWeaponItem(item.itemId)) return;
       if (p.channelType !== 'NONE') return;
 
@@ -470,11 +450,9 @@ export function handlePlayerAction(
 
     case 'REMOVE_FROM_CACHE': {
       if (!p.neuralCache) return;
-      const targetPos =
-        packet.gridX !== undefined && packet.gridY !== undefined
-          ? { gridX: packet.gridX, gridY: packet.gridY, rotated: Boolean(packet.rotated) }
-          : undefined;
-      if (!insertItemIntoBackpack(p.backpack, { ...p.neuralCache }, targetPos)) return;
+      if (!insertItemIntoBackpack(p.backpack, { ...p.neuralCache }, extractTargetPos(packet))) {
+        return;
+      }
       p.neuralCache = null;
       p.inventoryDirty = true;
       break;

@@ -1,17 +1,13 @@
 import * as THREE from 'three';
 import {
   SpatialRaycastGrid,
-  collectMapFloors,
-  doorToColliderBlock,
   floorToElevationY,
-  getBlockAABB,
-  type AABB2D,
   type CombatEventPacket,
   type IntelPingPacket,
   type MapDefinition,
-  type MapDoor,
 } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
+import { FloorRaycastGridSet } from './FloorRaycastGridSet.js';
 
 interface PooledTracer {
   active: boolean;
@@ -191,10 +187,8 @@ export class VfxManager {
   public readonly group = new THREE.Group();
 
   private solidGrid: SpatialRaycastGrid | null = null;
-  private readonly solidGrids = new Map<number, SpatialRaycastGrid>();
+  private gridSet: FloorRaycastGridSet | null = null;
   private activeFloor = 0;
-  private blockById = new Map<string, AABB2D>();
-  private doors: readonly MapDoor[] = [];
 
   private readonly tracerPool = new RingPool<PooledTracer>();
   private readonly flashPool = new RingPool<PooledMuzzleFlash>();
@@ -225,51 +219,18 @@ export class VfxManager {
   }
 
   public setMap(map: MapDefinition): void {
-    this.solidGrids.clear();
-    this.blockById.clear();
-    this.doors = map.doors ?? [];
-    const aabbsByFloor = new Map<number, AABB2D[]>();
-    for (const fl of collectMapFloors(map)) {
-      aabbsByFloor.set(fl, []);
-    }
-    for (const b of map.blocks) {
-      if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
-        const fl = b.floor ?? 0;
-        const aabb = getBlockAABB(b);
-        const list = aabbsByFloor.get(fl) ?? [];
-        list.push(aabb);
-        aabbsByFloor.set(fl, list);
-        if (aabb.id) this.blockById.set(aabb.id, aabb);
-      }
-    }
-    for (const d of this.doors) {
-      const aabb = getBlockAABB(doorToColliderBlock(d));
-      const list = aabbsByFloor.get(d.floor) ?? [];
-      list.push(aabb);
-      aabbsByFloor.set(d.floor, list);
-      if (aabb.id) this.blockById.set(aabb.id, aabb);
-    }
-    for (const [fl, aabbs] of aabbsByFloor) {
-      this.solidGrids.set(fl, new SpatialRaycastGrid(aabbs, map.bounds, 8));
-    }
-    for (const d of this.doors) {
-      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !d.initiallyOpen);
-    }
-    this.solidGrid = this.solidGrids.get(this.activeFloor) ?? this.solidGrids.get(0) ?? null;
+    this.gridSet = new FloorRaycastGridSet(map);
+    this.solidGrid = this.gridSet.getGrid(this.activeFloor);
   }
 
   public setActiveFloor(floor: number): void {
     this.activeFloor = floor;
     this.group.position.y = floorToElevationY(floor);
-    this.solidGrid = this.solidGrids.get(floor) ?? this.solidGrids.get(0) ?? null;
+    this.solidGrid = this.gridSet ? this.gridSet.getGrid(floor) : null;
   }
 
   public syncDoorStates(openStates: readonly boolean[]): void {
-    const len = Math.min(this.doors.length, openStates.length);
-    for (let i = 0; i < len; i++) {
-      const d = this.doors[i];
-      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !openStates[i]);
-    }
+    this.gridSet?.syncDoorStates(openStates);
   }
 
   private initPools(): void {
@@ -538,7 +499,7 @@ export class VfxManager {
     fallbackNx: number,
     fallbackNz: number
   ): { nx: number; nz: number } {
-    const aabb = blockId ? this.blockById.get(blockId) : undefined;
+    const aabb = blockId ? this.gridSet?.blockById.get(blockId) : undefined;
     if (!aabb) return { nx: fallbackNx, nz: fallbackNz };
 
     const dMinX = Math.abs(hitX - aabb.minX);
@@ -881,6 +842,54 @@ export class VfxManager {
     }
   }
 
+  private spawnRadialSparkShards(opts: {
+    x: number;
+    y: number;
+    z: number;
+    count: number;
+    uniformSpread: boolean;
+    speedMin: number;
+    speedRange: number;
+    lifeMin: number;
+    lifeRange: number;
+    vyMin: number;
+    vyRange: number;
+    gravity: number;
+    drag: number;
+    lenMin: number;
+    lenRange: number;
+    width: number;
+    evenColorHex: number;
+    oddColorHex: number;
+  }): void {
+    for (let i = 0; i < opts.count; i++) {
+      const sp = this.acquireSpark();
+      const angle = opts.uniformSpread
+        ? (i / opts.count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4
+        : Math.random() * Math.PI * 2;
+      const speed = opts.speedMin + Math.random() * opts.speedRange;
+      const life = opts.lifeMin + Math.random() * opts.lifeRange;
+
+      sp.active = true;
+      sp.lifeSec = life;
+      sp.maxLifeSec = life;
+      sp.vx = Math.cos(angle) * speed;
+      sp.vy = opts.vyMin + Math.random() * opts.vyRange;
+      sp.vz = Math.sin(angle) * speed;
+      sp.gravity = opts.gravity;
+      sp.drag = opts.drag;
+      sp.baseLen = opts.lenMin + Math.random() * opts.lenRange;
+      sp.baseWidth = opts.width;
+
+      sp.mat.color.setHex(i % 2 === 0 ? opts.evenColorHex : opts.oddColorHex);
+      sp.mat.opacity = 1.0;
+      sp.mesh.position.set(opts.x, opts.y, opts.z);
+      sp.mesh.rotation.set(0, -angle, 0);
+      sp.mesh.scale.set(sp.baseLen, 1, sp.baseWidth);
+      sp.mesh.visible = true;
+    }
+  }
+
   private spawnShieldCrack(x: number, z: number): void {
     this.spawnBurst({
       geometry: SHIELD_HEX_GEO,
@@ -909,32 +918,26 @@ export class VfxManager {
       expandRate: 3.5,
     });
 
-    // 3. Radial electric arc shards
-    const shardCount = 7;
-    for (let i = 0; i < shardCount; i++) {
-      const sp = this.acquireSpark();
-      const angle = (i / shardCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
-      const speed = 3.6 + Math.random() * 2.8;
-      const life = 0.13 + Math.random() * 0.06;
-
-      sp.active = true;
-      sp.lifeSec = life;
-      sp.maxLifeSec = life;
-      sp.vx = Math.cos(angle) * speed;
-      sp.vy = 0.6 + Math.random() * 1.1;
-      sp.vz = Math.sin(angle) * speed;
-      sp.gravity = -3.0;
-      sp.drag = 6.5;
-      sp.baseLen = 0.3 + Math.random() * 0.14;
-      sp.baseWidth = 0.048;
-
-      sp.mat.color.setHex(i % 2 === 0 ? 0xa5f3fc : 0x38bdf8);
-      sp.mat.opacity = 1.0;
-      sp.mesh.position.set(x, AIM_PLANE_Y + 0.02, z);
-      sp.mesh.rotation.set(0, -angle, 0);
-      sp.mesh.scale.set(sp.baseLen, 1, sp.baseWidth);
-      sp.mesh.visible = true;
-    }
+    this.spawnRadialSparkShards({
+      x,
+      y: AIM_PLANE_Y + 0.02,
+      z,
+      count: 7,
+      uniformSpread: true,
+      speedMin: 3.6,
+      speedRange: 2.8,
+      lifeMin: 0.13,
+      lifeRange: 0.06,
+      vyMin: 0.6,
+      vyRange: 1.1,
+      gravity: -3.0,
+      drag: 6.5,
+      lenMin: 0.3,
+      lenRange: 0.14,
+      width: 0.048,
+      evenColorHex: 0xa5f3fc,
+      oddColorHex: 0x38bdf8,
+    });
   }
 
   private spawnHpImpact(x: number, z: number, isLocalDamage: boolean): void {
@@ -953,32 +956,26 @@ export class VfxManager {
       expandRate: 4.4,
     });
 
-    // 2. Sharp crimson/orange kinetic shards
-    const shardCount = 6;
-    for (let i = 0; i < shardCount; i++) {
-      const sp = this.acquireSpark();
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 2.8 + Math.random() * 3.4;
-      const life = 0.13 + Math.random() * 0.08;
-
-      sp.active = true;
-      sp.lifeSec = life;
-      sp.maxLifeSec = life;
-      sp.vx = Math.cos(angle) * speed;
-      sp.vy = 1.2 + Math.random() * 1.8;
-      sp.vz = Math.sin(angle) * speed;
-      sp.gravity = -11.5;
-      sp.drag = 5.0;
-      sp.baseLen = 0.24 + Math.random() * 0.12;
-      sp.baseWidth = 0.052;
-
-      sp.mat.color.setHex(i % 2 === 0 ? 0xff2e4c : 0xff8c33);
-      sp.mat.opacity = 1.0;
-      sp.mesh.position.set(x, AIM_PLANE_Y, z);
-      sp.mesh.rotation.set(0, -angle, 0);
-      sp.mesh.scale.set(sp.baseLen, 1, sp.baseWidth);
-      sp.mesh.visible = true;
-    }
+    this.spawnRadialSparkShards({
+      x,
+      y: AIM_PLANE_Y,
+      z,
+      count: 6,
+      uniformSpread: false,
+      speedMin: 2.8,
+      speedRange: 3.4,
+      lifeMin: 0.13,
+      lifeRange: 0.08,
+      vyMin: 1.2,
+      vyRange: 1.8,
+      gravity: -11.5,
+      drag: 5.0,
+      lenMin: 0.24,
+      lenRange: 0.12,
+      width: 0.052,
+      evenColorHex: 0xff2e4c,
+      oddColorHex: 0xff8c33,
+    });
   }
 
   public syncIntelPings(pings: IntelPingPacket[], nowServerTime: number): void {

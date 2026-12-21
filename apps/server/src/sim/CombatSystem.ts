@@ -13,8 +13,48 @@ import {
 } from '@neon-extract/shared';
 import type { AIDrone } from './AIDrone.js';
 import { cancelPlayerChannel, createDeathBox } from './LootSystem.js';
-import type { RewindEntityState } from './RewindHistory.js';
 import type { DiedPlayerPayload, PlayerSession, SimState, TickContext } from './SimTypes.js';
+
+interface HitscanTarget {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+}
+
+function absorbShieldFirst(target: { hp: number; shield: number }, amount: number): boolean {
+  let remaining = amount;
+  let isShieldHit = false;
+  if (target.shield > 0) {
+    isShieldHit = true;
+    const absorbed = Math.min(target.shield, remaining);
+    target.shield -= absorbed;
+    remaining -= absorbed;
+  }
+  if (remaining > 0) {
+    target.hp = Math.max(0, target.hp - remaining);
+  }
+  return isShieldHit;
+}
+
+function pushHitConfirm(
+  attacker: PlayerSession | undefined,
+  attackerId: string,
+  hitX: number,
+  hitZ: number,
+  damage: number,
+  isShieldHit: boolean
+): void {
+  if (!attacker) return;
+  attacker.pendingCombatEvents.push({
+    kind: 'HIT_CONFIRM',
+    sourceId: attackerId,
+    fromX: hitX,
+    fromZ: hitZ,
+    damage,
+    isShieldHit,
+  });
+}
 
 export function killPlayer(
   sim: SimState,
@@ -26,7 +66,6 @@ export function killPlayer(
   victim.alive = false;
   sim.removeBodyFromFloor(victim.body, victim.floor);
 
-  // Spawn Death Box holding all equipped gear, backpack items & credits (never Neural Cache)
   const droppedItems: Array<InventoryItemInstance | null> = [];
   for (const w of victim.loadout.weapons) {
     if (w) droppedItems.push({ ...w });
@@ -69,34 +108,14 @@ export function applyDamage(
   const attackerPlayer = sim.players.get(attackerId);
   const victimPlayer = sim.players.get(victimId);
   if (victimPlayer && victimPlayer.alive) {
-    // Taking damage cancels NEURAL_CACHE channel
     if (victimPlayer.channelType === 'NEURAL_CACHE') {
       cancelPlayerChannel(victimPlayer);
     }
 
-    let remaining = amount;
-    let isShieldHit = false;
-    if (victimPlayer.shield > 0) {
-      isShieldHit = true;
-      const absorbed = Math.min(victimPlayer.shield, remaining);
-      victimPlayer.shield -= absorbed;
-      remaining -= absorbed;
-    }
-    if (remaining > 0) {
-      victimPlayer.hp = Math.max(0, victimPlayer.hp - remaining);
-    }
+    const isShieldHit = absorbShieldFirst(victimPlayer, amount);
     victimPlayer.timeSinceDamageMs = 0;
 
-    if (attackerPlayer) {
-      attackerPlayer.pendingCombatEvents.push({
-        kind: 'HIT_CONFIRM',
-        sourceId: attackerId,
-        fromX: hitX,
-        fromZ: hitZ,
-        damage: amount,
-        isShieldHit,
-      });
-    }
+    pushHitConfirm(attackerPlayer, attackerId, hitX, hitZ, amount, isShieldHit);
     victimPlayer.pendingCombatEvents.push({
       kind: 'DAMAGE_TAKEN',
       sourceId: attackerId,
@@ -115,29 +134,12 @@ export function applyDamage(
 
   const victimDrone = sim.drones.get(victimId);
   if (victimDrone && victimDrone.alive) {
-    let remaining = amount;
-    let isShieldHit = false;
-    if (victimDrone.shield > 0) {
-      isShieldHit = true;
-      const absorbed = Math.min(victimDrone.shield, remaining);
-      victimDrone.shield -= absorbed;
-      remaining -= absorbed;
-    }
-    if (remaining > 0) {
-      victimDrone.hp = Math.max(0, victimDrone.hp - remaining);
-    }
+    const isShieldHit = absorbShieldFirst(victimDrone, amount);
     victimDrone.timeSinceDamageSec = 0;
 
     if (attackerPlayer) {
       victimDrone.alertSound(attackerPlayer.x, attackerPlayer.z, 100 * 100);
-      attackerPlayer.pendingCombatEvents.push({
-        kind: 'HIT_CONFIRM',
-        sourceId: attackerId,
-        fromX: hitX,
-        fromZ: hitZ,
-        damage: amount,
-        isShieldHit,
-      });
+      pushHitConfirm(attackerPlayer, attackerId, hitX, hitZ, amount, isShieldHit);
     }
 
     if (victimDrone.hp <= 0) {
@@ -195,38 +197,127 @@ export function resolveMeleeSlash(
   let hitX = shooter.x + fx * rangeM;
   let hitZ = shooter.z + fz * rangeM;
 
-  for (const other of sim.players.values()) {
-    if (!other.alive || other.id === shooter.id || other.spawnProtectMs > 0 || other.floor !== shooter.floor) continue;
-    const d = Math.hypot(other.x - shooter.x, other.z - shooter.z);
+  const scanTarget = (id: string, x: number, z: number) => {
+    const d = Math.hypot(x - shooter.x, z - shooter.z);
     if (
       d <= bestDist &&
-      isAngleWithinFov(shooter.x, shooter.z, shooter.aimYaw, halfCone, other.x, other.z) &&
-      sim.navGrid.hasWallLOS(shooter.x, shooter.z, other.x, other.z, shooter.floor)
+      isAngleWithinFov(shooter.x, shooter.z, shooter.aimYaw, halfCone, x, z) &&
+      sim.navGrid.hasWallLOS(shooter.x, shooter.z, x, z, shooter.floor)
     ) {
       bestDist = d;
-      bestId = other.id;
-      hitX = other.x;
-      hitZ = other.z;
+      bestId = id;
+      hitX = x;
+      hitZ = z;
     }
+  };
+
+  for (const other of sim.players.values()) {
+    if (!other.alive || other.id === shooter.id || other.spawnProtectMs > 0 || other.floor !== shooter.floor) {
+      continue;
+    }
+    scanTarget(other.id, other.x, other.z);
   }
 
   for (const drone of sim.drones.values()) {
     if (!drone.alive || drone.floor !== shooter.floor) continue;
-    const d = Math.hypot(drone.x - shooter.x, drone.z - shooter.z);
-    if (
-      d <= bestDist &&
-      isAngleWithinFov(shooter.x, shooter.z, shooter.aimYaw, halfCone, drone.x, drone.z) &&
-      sim.navGrid.hasWallLOS(shooter.x, shooter.z, drone.x, drone.z, shooter.floor)
-    ) {
-      bestDist = d;
-      bestId = drone.id;
-      hitX = drone.x;
-      hitZ = drone.z;
-    }
+    scanTarget(drone.id, drone.x, drone.z);
   }
 
   if (bestId) {
     applyDamage(sim, shooter.id, bestId, damage, hitX, hitZ, diedPlayers);
+  }
+}
+
+function fireHitscanVolley(
+  ctx: TickContext,
+  opts: {
+    sourceId: string;
+    originX: number;
+    originZ: number;
+    floor: number;
+    aimYaw: number;
+    muzzleOffset: number;
+    weaponId: string;
+    damage: number;
+    effRangeM: number;
+    spreadRad: number;
+    pellets: number;
+    targets: readonly HitscanTarget[];
+  }
+): void {
+  const { sim, combatEvents, soundEvents, diedPlayers } = ctx;
+  const solidGrid = sim.navGrid.getSolidGrid(opts.floor);
+  const baseDx = Math.cos(opts.aimYaw);
+  const baseDz = Math.sin(opts.aimYaw);
+  const muzzleBlock = solidGrid.castBulletRay(
+    opts.originX,
+    opts.originZ,
+    baseDx,
+    baseDz,
+    opts.muzzleOffset
+  );
+  const startX = muzzleBlock
+    ? muzzleBlock.x - baseDx * 0.05
+    : opts.originX + baseDx * opts.muzzleOffset;
+  const startZ = muzzleBlock
+    ? muzzleBlock.z - baseDz * 0.05
+    : opts.originZ + baseDz * opts.muzzleOffset;
+  const maxRange = opts.effRangeM * FALLOFF_MAX_MULTIPLIER;
+
+  soundEvents.push({
+    x: opts.originX,
+    z: opts.originZ,
+    floor: opts.floor,
+    type: 'GUNSHOT',
+    weaponId: opts.weaponId,
+  });
+
+  for (let i = 0; i < opts.pellets; i++) {
+    const yaw = opts.aimYaw + (Math.random() - 0.5) * 2 * opts.spreadRad;
+    const dx = Math.cos(yaw);
+    const dz = Math.sin(yaw);
+
+    const coverHit = solidGrid.castBulletRay(startX, startZ, dx, dz, maxRange);
+    let bestDist = coverHit ? coverHit.dist : maxRange;
+    let hitTargetId: string | null = null;
+
+    for (const target of opts.targets) {
+      const hitDist = rayIntersectCircle(
+        startX,
+        startZ,
+        dx,
+        dz,
+        bestDist,
+        target.x,
+        target.z,
+        target.radius
+      );
+      if (hitDist !== null && hitDist < bestDist) {
+        bestDist = hitDist;
+        hitTargetId = target.id;
+      }
+    }
+
+    const endX = startX + dx * bestDist;
+    const endZ = startZ + dz * bestDist;
+
+    combatEvents.push({
+      kind: 'TRACER',
+      sourceId: opts.sourceId,
+      fromX: startX,
+      fromZ: startZ,
+      toX: endX,
+      toZ: endZ,
+      weaponId: opts.weaponId,
+      floor: opts.floor,
+    });
+
+    if (hitTargetId) {
+      const finalDmg = computeFalloffDamage(opts.damage, bestDist, opts.effRangeM);
+      if (finalDmg > 0) {
+        applyDamage(sim, opts.sourceId, hitTargetId, finalDmg, endX, endZ, diedPlayers);
+      }
+    }
   }
 }
 
@@ -240,7 +331,7 @@ export function resolvePlayerShot(
   spreadRad: number,
   pellets: number
 ): void {
-  const { sim, combatEvents: globalCombatEvents, soundEvents: globalSoundEvents, diedPlayers } = ctx;
+  const { sim } = ctx;
   const tick = sim.getTick();
   const safeRenderedTick = Number.isFinite(renderedTick) ? renderedTick : tick;
   const maxAllowedRewindMs = Math.min(
@@ -252,89 +343,33 @@ export function resolvePlayerShot(
   const sampleTick = Math.max(1, tick - clampedRewindMs / SIM_TICK_MS);
   const rewound = sim.rewindHistory.sampleAtTick(sampleTick);
 
-  const baseDx = Math.cos(shooter.aimYaw);
-  const baseDz = Math.sin(shooter.aimYaw);
-  const solidGrid = sim.navGrid.getSolidGrid(shooter.floor);
-
-  const muzzleBlock = solidGrid.castBulletRay(
-    shooter.x,
-    shooter.z,
-    baseDx,
-    baseDz,
-    WEAPON_MUZZLE_OFFSET_M
-  );
-  const startX = muzzleBlock
-    ? muzzleBlock.x - baseDx * 0.05
-    : shooter.x + baseDx * WEAPON_MUZZLE_OFFSET_M;
-  const startZ = muzzleBlock
-    ? muzzleBlock.z - baseDz * 0.05
-    : shooter.z + baseDz * WEAPON_MUZZLE_OFFSET_M;
-
-  const maxRange = effRangeM * FALLOFF_MAX_MULTIPLIER;
-
-  globalSoundEvents.push({
-    x: shooter.x,
-    z: shooter.z,
-    floor: shooter.floor,
-    type: 'GUNSHOT',
-    weaponId,
-  });
-
-  for (let i = 0; i < pellets; i++) {
-    const yaw = shooter.aimYaw + (Math.random() - 0.5) * 2 * spreadRad;
-    const dx = Math.cos(yaw);
-    const dz = Math.sin(yaw);
-
-    const coverHit = solidGrid.castBulletRay(startX, startZ, dx, dz, maxRange);
-    let bestDist = coverHit ? coverHit.dist : maxRange;
-    let hitTarget: RewindEntityState | null = null;
-
-    for (const candidate of rewound.values()) {
-      if (
-        !candidate.alive ||
-        candidate.id === shooter.id ||
-        candidate.spawnProtected ||
-        candidate.floor !== shooter.floor
-      ) {
-        continue;
-      }
-      const hitDist = rayIntersectCircle(
-        startX,
-        startZ,
-        dx,
-        dz,
-        bestDist,
-        candidate.x,
-        candidate.z,
-        candidate.radius
-      );
-      if (hitDist !== null && hitDist < bestDist) {
-        bestDist = hitDist;
-        hitTarget = candidate;
-      }
+  const targets: HitscanTarget[] = [];
+  for (const candidate of rewound.values()) {
+    if (
+      !candidate.alive ||
+      candidate.id === shooter.id ||
+      candidate.spawnProtected ||
+      candidate.floor !== shooter.floor
+    ) {
+      continue;
     }
-
-    const endX = startX + dx * bestDist;
-    const endZ = startZ + dz * bestDist;
-
-    globalCombatEvents.push({
-      kind: 'TRACER',
-      sourceId: shooter.id,
-      fromX: startX,
-      fromZ: startZ,
-      toX: endX,
-      toZ: endZ,
-      weaponId,
-      floor: shooter.floor,
-    });
-
-    if (hitTarget) {
-      const finalDmg = computeFalloffDamage(damage, bestDist, effRangeM);
-      if (finalDmg > 0) {
-        applyDamage(sim, shooter.id, hitTarget.id, finalDmg, endX, endZ, diedPlayers);
-      }
-    }
+    targets.push(candidate);
   }
+
+  fireHitscanVolley(ctx, {
+    sourceId: shooter.id,
+    originX: shooter.x,
+    originZ: shooter.z,
+    floor: shooter.floor,
+    aimYaw: shooter.aimYaw,
+    muzzleOffset: WEAPON_MUZZLE_OFFSET_M,
+    weaponId,
+    damage,
+    effRangeM,
+    spreadRad,
+    pellets,
+    targets,
+  });
 }
 
 export function resolveDroneShot(
@@ -345,62 +380,24 @@ export function resolveDroneShot(
   damage: number,
   effRangeM: number
 ): void {
-  const { sim, combatEvents: globalCombatEvents, soundEvents: globalSoundEvents, diedPlayers } = ctx;
-  const yaw = aimYaw + (Math.random() - 0.5) * 2 * spreadRad;
-  const dx = Math.cos(yaw);
-  const dz = Math.sin(yaw);
-  const muzzleOffset = 0.45;
-  const solidGrid = sim.navGrid.getSolidGrid(drone.floor);
-  const muzzleBlock = solidGrid.castBulletRay(
-    drone.x,
-    drone.z,
-    dx,
-    dz,
-    muzzleOffset
-  );
-  const startX = muzzleBlock ? muzzleBlock.x - dx * 0.05 : drone.x + dx * muzzleOffset;
-  const startZ = muzzleBlock ? muzzleBlock.z - dz * 0.05 : drone.z + dz * muzzleOffset;
-  const maxRange = effRangeM * FALLOFF_MAX_MULTIPLIER;
-
-  const coverHit = solidGrid.castBulletRay(startX, startZ, dx, dz, maxRange);
-  let bestDist = coverHit ? coverHit.dist : maxRange;
-  let hitPlayer: PlayerSession | null = null;
-
-  for (const p of sim.players.values()) {
+  const targets: HitscanTarget[] = [];
+  for (const p of ctx.sim.players.values()) {
     if (!p.alive || p.spawnProtectMs > 0 || p.floor !== drone.floor) continue;
-    const d = rayIntersectCircle(startX, startZ, dx, dz, bestDist, p.x, p.z, PLAYER_RADIUS_M);
-    if (d !== null && d < bestDist) {
-      bestDist = d;
-      hitPlayer = p;
-    }
+    targets.push({ id: p.id, x: p.x, z: p.z, radius: PLAYER_RADIUS_M });
   }
 
-  const endX = startX + dx * bestDist;
-  const endZ = startZ + dz * bestDist;
-
-  globalSoundEvents.push({
-    x: drone.x,
-    z: drone.z,
-    floor: drone.floor,
-    type: 'GUNSHOT',
-    weaponId: 'drone_pulse',
-  });
-
-  globalCombatEvents.push({
-    kind: 'TRACER',
+  fireHitscanVolley(ctx, {
     sourceId: drone.id,
-    fromX: startX,
-    fromZ: startZ,
-    toX: endX,
-    toZ: endZ,
-    weaponId: 'drone_pulse',
+    originX: drone.x,
+    originZ: drone.z,
     floor: drone.floor,
+    aimYaw,
+    muzzleOffset: 0.45,
+    weaponId: 'drone_pulse',
+    damage,
+    effRangeM,
+    spreadRad,
+    pellets: 1,
+    targets,
   });
-
-  if (hitPlayer) {
-    const dmg = computeFalloffDamage(damage, bestDist, effRangeM);
-    if (dmg > 0) {
-      applyDamage(sim, drone.id, hitPlayer.id, dmg, endX, endZ, diedPlayers);
-    }
-  }
 }

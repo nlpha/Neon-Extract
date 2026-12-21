@@ -129,13 +129,13 @@ export class DbWorkerClient {
 
   public moveToStash(
     guestId: string,
-    backpackSlotOrId: number | string,
+    source: { backpackSlot?: number; instanceId?: string },
     stashSlot?: number
   ): Promise<PlayerProfileDTO> {
     return this.call('MOVE_TO_STASH', {
       guestId,
-      backpackSlot: typeof backpackSlotOrId === 'number' ? backpackSlotOrId : undefined,
-      instanceId: typeof backpackSlotOrId === 'string' ? backpackSlotOrId : undefined,
+      backpackSlot: source.backpackSlot,
+      instanceId: source.instanceId,
       stashSlot,
     });
   }

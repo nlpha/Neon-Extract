@@ -43,9 +43,8 @@ import {
   buildWeaponRuntime,
   getSubdermalMaxShield,
   handlePlayerAction,
+  populateVaultContainers,
   pruneEmptyDeathBoxes,
-  restockVaultContainers,
-  spawnInitialVaultContainers,
 } from './LootSystem.js';
 import { NavGrid } from './NavGrid.js';
 import { stepPlayers } from './PlayerTickSystem.js';
@@ -58,6 +57,7 @@ import {
   type PlayerSession,
   type SimState,
   type SimulationStepOutput,
+  type TickContext,
 } from './SimTypes.js';
 import { buildPlayerSnapshot } from './SnapshotBuilder.js';
 
@@ -83,8 +83,6 @@ export class SimulationWorld {
   public readonly instanceId: string;
   public readonly navGrid: NavGrid;
 
-  private readonly world: RAPIER.World;
-  private readonly charController: RAPIER.KinematicCharacterController;
   private readonly floorPlanes = new Map<number, FloorPhysicsPlane>();
   private readonly rewindHistory = new RewindHistory(32);
 
@@ -131,16 +129,9 @@ export class SimulationWorld {
     this.instanceId = instanceId;
     this.navGrid = new NavGrid(map);
 
-    const floors = collectMapFloors(map);
-    for (const fl of floors) {
-      const w = new RAPIER.World({ x: 0, y: 0 });
-      const cc = w.createCharacterController(0.02);
-      buildRapierMapColliders(RAPIER, w, map, fl);
-      this.floorPlanes.set(fl, { floor: fl, world: w, charController: cc });
+    for (const fl of collectMapFloors(map)) {
+      this.getPlane(fl);
     }
-    const plane0 = this.floorPlanes.get(0)!;
-    this.world = plane0.world;
-    this.charController = plane0.charController;
 
     this.spawnZones = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
     this.extractPads = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
@@ -169,18 +160,7 @@ export class SimulationWorld {
       map.transits ??
       (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
     for (const shaft of allTransits) {
-      const obb = getBlockOBB({
-        id: shaft.id,
-        meshId: 'transit',
-        x: shaft.x,
-        z: shaft.z,
-        width: shaft.width,
-        depth: shaft.depth,
-        visualHeight: 3.8,
-        rotationY: shaft.rotationY,
-        coverType: 'DECOR_ONLY',
-      });
-      const entry = { shaft, obb };
+      const entry = { shaft, obb: getBlockOBB(shaft) };
       this.transitEntries.push(entry);
       this.transitById.set(shaft.id, entry);
     }
@@ -188,7 +168,6 @@ export class SimulationWorld {
     this.simState = {
       map: this.map,
       navGrid: this.navGrid,
-      world: this.world,
       players: this.players,
       drones: this.drones,
       loots: this.loots,
@@ -221,7 +200,7 @@ export class SimulationWorld {
     this.doorBits = encodeDoorBits(this.doorHandles.map((h) => h.isOpen));
     this.stepAllPhysicsWorlds();
 
-    spawnInitialVaultContainers(this.simState);
+    populateVaultContainers(this.simState, false);
     this.spawnInitialFloorLoot();
     this.spawnInitialDrones();
   }
@@ -318,11 +297,9 @@ export class SimulationWorld {
   }
 
   private spawnInitialDrones(): void {
-    const groundCount = 4;
-    for (let i = 0; i < groundCount; i++) {
+    for (let i = 0; i < 4; i++) {
       this.spawnDrone(0);
     }
-    // Spawn up to 2 indoor guardian drones on upper/high-altitude floors when available
     const upperFloors = [...this.patrolWaypointsByFloor.keys()].filter(
       (fl) => fl > 0 && (this.patrolWaypointsByFloor.get(fl)?.length ?? 0) >= 2
     );
@@ -332,6 +309,34 @@ export class SimulationWorld {
     }
   }
 
+  private pickFarthestSpawnCandidate<T extends { x: number; z: number }>(
+    candidates: readonly T[],
+    floor: number,
+    includeDrones: boolean,
+    fallback: T
+  ): T {
+    let chosen = fallback;
+    let bestMinDist = -1;
+    for (const c of candidates) {
+      let minD = Infinity;
+      for (const p of this.players.values()) {
+        if (!p.alive || p.floor !== floor) continue;
+        minD = Math.min(minD, Math.hypot(p.x - c.x, p.z - c.z));
+      }
+      if (includeDrones) {
+        for (const d of this.drones.values()) {
+          if (!d.alive || d.floor !== floor) continue;
+          minD = Math.min(minD, Math.hypot(d.x - c.x, d.z - c.z));
+        }
+      }
+      if (minD > bestMinDist) {
+        bestMinDist = minD;
+        chosen = c;
+      }
+    }
+    return chosen;
+  }
+
   private spawnDrone(targetFloor = 0): void {
     const id = this.simState.nextEntityId('drone');
     const floorLootCands = this.map.lootSpawns.filter((l) => (l.floor ?? 0) === targetFloor);
@@ -339,22 +344,11 @@ export class SimulationWorld {
       this.patrolWaypointsByFloor.get(targetFloor) ?? [{ x: 0, z: -28 }];
     const candidates =
       floorLootCands.length > 0 ? floorLootCands : floorWaypoints;
-    let chosen = candidates[Math.floor(Math.random() * candidates.length)];
-
-    if (this.players.size > 0) {
-      let bestMinDist = -1;
-      for (const c of candidates) {
-        let minD = Infinity;
-        for (const p of this.players.values()) {
-          if (!p.alive || p.floor !== targetFloor) continue;
-          minD = Math.min(minD, Math.hypot(p.x - c.x, p.z - c.z));
-        }
-        if (minD > bestMinDist) {
-          bestMinDist = minD;
-          chosen = c;
-        }
-      }
-    }
+    const randomCandidate = candidates[Math.floor(Math.random() * candidates.length)];
+    const chosen =
+      this.players.size > 0
+        ? this.pickFarthestSpawnCandidate(candidates, targetFloor, false, randomCandidate)
+        : randomCandidate;
 
     const jitter = targetFloor === 0 ? 1.6 : 0.4;
     const x = chosen.x + (Math.random() - 0.5) * jitter;
@@ -376,31 +370,21 @@ export class SimulationWorld {
     loadout: EquippedLoadout,
     backpack: Array<InventoryItemInstance | null>
   ): PlayerSession {
-    let bestSpawn = this.spawnZones[0];
-    let bestMinDist = -1;
-    for (const sz of this.spawnZones) {
-      let minD = Infinity;
-      for (const p of this.players.values()) {
-        if (!p.alive || p.floor !== 0) continue;
-        minD = Math.min(minD, Math.hypot(p.x - sz.x, p.z - sz.z));
-      }
-      for (const d of this.drones.values()) {
-        if (!d.alive || d.floor !== 0) continue;
-        minD = Math.min(minD, Math.hypot(d.x - sz.x, d.z - sz.z));
-      }
-      if (minD > bestMinDist) {
-        bestMinDist = minD;
-        bestSpawn = sz;
-      }
-    }
+    const bestSpawn = this.pickFarthestSpawnCandidate(
+      this.spawnZones,
+      0,
+      true,
+      this.spawnZones[0]
+    );
 
     const x = bestSpawn.x + (Math.random() - 0.5) * (bestSpawn.radius * 0.5);
     const z = bestSpawn.z + (Math.random() - 0.5) * (bestSpawn.radius * 0.5);
 
-    const body = this.world.createRigidBody(
+    const plane0 = this.getPlane(0);
+    const body = plane0.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, z)
     );
-    const collider = this.world.createCollider(RAPIER.ColliderDesc.ball(PLAYER_RADIUS_M), body);
+    const collider = plane0.world.createCollider(RAPIER.ColliderDesc.ball(PLAYER_RADIUS_M), body);
 
     const maxShield = getSubdermalMaxShield(loadout);
     const normalizedBackpack = normalizeGridBackpack(
@@ -770,61 +754,40 @@ export class SimulationWorld {
     return Math.max(2, 4 - Math.max(0, humans - 1));
   }
 
-  public stepTick(): SimulationStepOutput {
-    const tStart = performance.now();
-    this.tick++;
-    this.serverTime = Date.now();
-    const dtSec = SIM_TICK_MS / 1000;
-    const dtMs = SIM_TICK_MS;
+  private broadcastRaidEvent(event: RaidLifecyclePacket): void {
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      p.pendingLifecycleEvents.push(event);
+    }
+  }
 
-    const prevSec = this.sectorTimeRemainingSec;
-    this.sectorTimeRemainingSec = Math.max(0, this.sectorTimeRemainingSec - dtSec);
-
-    const globalCombatEvents: CombatEventPacket[] = [];
-    const globalSoundEvents: SoundEventPacket[] = [...this.pendingActionSounds];
-    this.pendingActionSounds.length = 0;
-    const extractedPlayers: ExtractedPlayerPayload[] = [];
-    const diedPlayers: DiedPlayerPayload[] = [];
-    const despawnedPlayerIds: string[] = [];
-
-    // 0. Sector lifecycle milestones: 7:30 Vault Restock & Purge Warnings
+  private updateSectorMilestones(prevSec: number, globalSoundEvents: SoundEventPacket[]): void {
     if (!this.vaultRestocked && this.sectorTimeRemainingSec <= VAULT_RESTOCK_AT_SEC) {
       this.vaultRestocked = true;
-      restockVaultContainers(this.simState);
+      populateVaultContainers(this.simState, true);
       globalSoundEvents.push({ x: 0, z: 0, type: 'VAULT_RESTOCK' });
-      for (const p of this.players.values()) {
-        if (!p.alive) continue;
-        p.pendingLifecycleEvents.push({
-          type: 'RAID_EVENT',
-          event: 'VAULT_RESTOCKED',
-        });
-      }
+      this.broadcastRaidEvent({ type: 'RAID_EVENT', event: 'VAULT_RESTOCKED' });
     }
 
     if (!this.warned60 && prevSec > 60 && this.sectorTimeRemainingSec <= 60) {
       this.warned60 = true;
-      for (const p of this.players.values()) {
-        if (!p.alive) continue;
-        p.pendingLifecycleEvents.push({
-          type: 'RAID_EVENT',
-          event: 'SECTOR_RESET_WARNING',
-          secondsUntilPurge: 60,
-        });
-      }
+      this.broadcastRaidEvent({
+        type: 'RAID_EVENT',
+        event: 'SECTOR_RESET_WARNING',
+        secondsUntilPurge: 60,
+      });
     }
     if (!this.warned30 && prevSec > 30 && this.sectorTimeRemainingSec <= 30) {
       this.warned30 = true;
-      for (const p of this.players.values()) {
-        if (!p.alive) continue;
-        p.pendingLifecycleEvents.push({
-          type: 'RAID_EVENT',
-          event: 'SECTOR_RESET_WARNING',
-          secondsUntilPurge: 30,
-        });
-      }
+      this.broadcastRaidEvent({
+        type: 'RAID_EVENT',
+        event: 'SECTOR_RESET_WARNING',
+        secondsUntilPurge: 30,
+      });
     }
+  }
 
-    // 1. Drone respawn management
+  private respawnDronesIfNeeded(): void {
     const targetDrones = this.getTargetDroneDensity();
     while (
       this.droneRespawnQueue.length > 0 &&
@@ -835,50 +798,28 @@ export class SimulationWorld {
         this.spawnDrone();
       }
     }
+  }
 
-    const tickCtx = {
-      sim: this.simState,
-      dtSec,
-      dtMs,
-      combatEvents: globalCombatEvents,
-      soundEvents: globalSoundEvents,
-      diedPlayers,
-      extractedPlayers,
-      despawnedPlayerIds,
-    };
-
-    stepPlayers(tickCtx);
-
-    // 3. Step Rapier worlds for players across all active floors
-    this.stepAllPhysicsWorlds();
-    for (const p of this.players.values()) {
-      if (!p.alive) continue;
-      const tr = p.body.translation();
-      p.x = tr.x;
-      p.z = tr.y;
-    }
-
-    // 4. Update AI Drones
+  private stepDronesAndAlerts(tickCtx: TickContext, dtSec: number): void {
     const playerTargets: DroneTargetInfo[] = [];
     for (const p of this.players.values()) {
       if (!p.alive) continue;
-      playerTargets.push({ id: p.id, x: p.x, z: p.z, floor: p.floor, camo: false });
+      playerTargets.push({ id: p.id, x: p.x, z: p.z, floor: p.floor });
     }
 
-    for (const ev of globalSoundEvents) {
+    for (const ev of tickCtx.soundEvents) {
+      const alertRangeSq =
+        ev.type === 'GUNSHOT'
+          ? 22 * 22
+          : ev.type === 'DOOR_TOGGLE'
+            ? 14 * 14
+            : ev.type === 'FLOOR_TRANSIT'
+              ? 18 * 18
+              : 0;
+      if (alertRangeSq === 0) continue;
       const evFloor = ev.floor ?? 0;
-      if (ev.type === 'GUNSHOT') {
-        for (const d of this.drones.values()) {
-          if (d.floor === evFloor) d.alertSound(ev.x, ev.z, 22 * 22);
-        }
-      } else if (ev.type === 'DOOR_TOGGLE') {
-        for (const d of this.drones.values()) {
-          if (d.floor === evFloor) d.alertSound(ev.x, ev.z, 14 * 14);
-        }
-      } else if (ev.type === 'FLOOR_TRANSIT') {
-        for (const d of this.drones.values()) {
-          if (d.floor === evFloor) d.alertSound(ev.x, ev.z, 18 * 18);
-        }
+      for (const d of this.drones.values()) {
+        if (d.floor === evFloor) d.alertSound(ev.x, ev.z, alertRangeSq);
       }
     }
 
@@ -912,17 +853,9 @@ export class SimulationWorld {
       d.x = tr.x;
       d.z = tr.y;
     }
+  }
 
-    // 5. Blackout Surge purge at sectorTimeRemainingSec === 0
-    if (this.sectorTimeRemainingSec <= 0 && !this.expired) {
-      this.expired = true;
-      for (const p of this.players.values()) {
-        if (!p.alive) continue;
-        killPlayer(this.simState, p, 'Blackout Surge', diedPlayers);
-      }
-    }
-
-    // 6. Record RewindHistory frame
+  private recordRewindFrame(): void {
     const rewindEntities: RewindEntityState[] = [];
     for (const p of this.players.values()) {
       rewindEntities.push({
@@ -949,8 +882,61 @@ export class SimulationWorld {
       });
     }
     this.rewindHistory.record(this.tick, this.serverTime, rewindEntities);
+  }
 
-    // 7. Extraction Pads
+  public stepTick(): SimulationStepOutput {
+    const tStart = performance.now();
+    this.tick++;
+    this.serverTime = Date.now();
+    const dtSec = SIM_TICK_MS / 1000;
+    const dtMs = SIM_TICK_MS;
+
+    const prevSec = this.sectorTimeRemainingSec;
+    this.sectorTimeRemainingSec = Math.max(0, this.sectorTimeRemainingSec - dtSec);
+
+    const globalCombatEvents: CombatEventPacket[] = [];
+    const globalSoundEvents: SoundEventPacket[] = [...this.pendingActionSounds];
+    this.pendingActionSounds.length = 0;
+    const extractedPlayers: ExtractedPlayerPayload[] = [];
+    const diedPlayers: DiedPlayerPayload[] = [];
+    const despawnedPlayerIds: string[] = [];
+
+    this.updateSectorMilestones(prevSec, globalSoundEvents);
+    this.respawnDronesIfNeeded();
+
+    const tickCtx: TickContext = {
+      sim: this.simState,
+      dtSec,
+      dtMs,
+      combatEvents: globalCombatEvents,
+      soundEvents: globalSoundEvents,
+      diedPlayers,
+      extractedPlayers,
+      despawnedPlayerIds,
+    };
+
+    stepPlayers(tickCtx);
+
+    this.stepAllPhysicsWorlds();
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      const tr = p.body.translation();
+      p.x = tr.x;
+      p.z = tr.y;
+    }
+
+    this.stepDronesAndAlerts(tickCtx, dtSec);
+
+    if (this.sectorTimeRemainingSec <= 0 && !this.expired) {
+      this.expired = true;
+      for (const p of this.players.values()) {
+        if (!p.alive) continue;
+        killPlayer(this.simState, p, 'Blackout Surge', diedPlayers);
+      }
+    }
+
+    this.recordRewindFrame();
+
     const { extractionStates, nextBeaconSoundTimerMs } = stepExtractionPads(
       tickCtx,
       this.extractBeaconSoundTimerMs
@@ -959,7 +945,6 @@ export class SimulationWorld {
 
     pruneEmptyDeathBoxes(this.simState);
 
-    // 8. Build outputs
     const snapshots = new Map<string, ServerSnapshotPacket>();
     const inventorySyncs = new Map<string, InventorySyncPacket>();
     const containerSyncs = new Map<string, ContainerSyncPacket>();
@@ -1002,7 +987,6 @@ export class SimulationWorld {
       cont.dirtyForViewers = false;
     }
 
-    // Remove dead, extracted, and combat-log-despawned players
     for (const ep of extractedPlayers) {
       this.players.delete(ep.playerId);
     }

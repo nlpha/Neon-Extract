@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 
-/**
- * Deterministic PRNG so procedural industrial textures stay identical across runs.
- */
+// Deterministic PRNG so procedural industrial textures stay identical across runs.
 export function createSeededRng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -13,15 +11,27 @@ export function createSeededRng(seed: number): () => number {
   };
 }
 
+export function createCanvas2D(
+  width: number,
+  height: number
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  return { canvas, ctx };
+}
+
 export function finalizePixelTexture(
   canvas: HTMLCanvasElement,
-  wrap: THREE.Wrapping = THREE.RepeatWrapping
+  wrap: THREE.Wrapping = THREE.RepeatWrapping,
+  colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = colorSpace;
   tex.wrapS = wrap;
   tex.wrapT = wrap;
   tex.needsUpdate = true;
@@ -32,15 +42,7 @@ export function finalizeLinearPixelTexture(
   canvas: HTMLCanvasElement,
   wrap: THREE.Wrapping = THREE.RepeatWrapping
 ): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.wrapS = wrap;
-  tex.wrapT = wrap;
-  tex.needsUpdate = true;
-  return tex;
+  return finalizePixelTexture(canvas, wrap, THREE.NoColorSpace);
 }
 
 export function finalizeSmoothAtmosphereTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
@@ -53,6 +55,52 @@ export function finalizeSmoothAtmosphereTexture(canvas: HTMLCanvasElement): THRE
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
+}
+
+export function applyWeatheringErosion(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  rng: () => number,
+  prob: number,
+  x0 = 0,
+  y0 = 0
+): void {
+  const xEnd = x0 + width;
+  const yEnd = y0 + height;
+  for (let y = y0; y < yEnd; y++) {
+    for (let x = x0; x < xEnd; x++) {
+      if (rng() < prob) {
+        ctx.clearRect(x, y, 1, 1);
+      }
+    }
+  }
+}
+
+export interface PixelNoiseSpec {
+  seed: number;
+  prob: number;
+  palette: readonly string[];
+  checkerboard?: boolean;
+}
+
+export function fillPixelNoise(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  spec: PixelNoiseSpec
+): void {
+  const rng = createSeededRng(spec.seed);
+  const { prob, palette, checkerboard } = spec;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (rng() < prob) {
+        ctx.fillStyle = checkerboard
+          ? palette[(x + y) & 1]
+          : palette[Math.floor(rng() * palette.length)];
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
 }
 
 export function drawPolygonPath(

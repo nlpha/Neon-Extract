@@ -1,43 +1,15 @@
-import { getBlockOBB, obbsStrictOverlap, type OBB2D } from '../geometry.js';
-import type { MapColliderBlock, Skybridge } from '../mapSchema.js';
-import type { Vec2 } from '../mapSchema.js';
+import { getBlockOBB, makeSegmentOBB, obbsStrictOverlap, type OBB2D } from '../geometry.js';
+import type { MapColliderBlock, Skybridge, Vec2 } from '../mapSchema.js';
 import { randRange, round2, segmentRotationY, type Rng } from './primitives.js';
+import { makeFrame } from './population/placement.js';
+import { getLocalFrameFaces, type FrameFace } from './enterable/enterableHelpers.js';
 
 interface TowerInfo {
   block: MapColliderBlock;
   obb: OBB2D;
-  faces: Array<{
-    cx: number;
-    cz: number;
-    nx: number;
-    nz: number;
-    faceWidth: number;
-  }>;
+  faces: FrameFace[];
 }
 
-function makeSegmentOBB(a: Vec2, b: Vec2, width: number, shrinkEnds = 0): OBB2D | null {
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  const len = Math.hypot(dx, dz);
-  const effLen = len - shrinkEnds * 2;
-  if (effLen <= 0.5) return null;
-  const rotationY = segmentRotationY(dx, dz);
-  return {
-    cx: (a.x + b.x) * 0.5,
-    cz: (a.z + b.z) * 0.5,
-    halfW: effLen * 0.5,
-    halfD: width * 0.5,
-    rotationY,
-    cos: Math.cos(rotationY),
-    sin: Math.sin(rotationY),
-  };
-}
-
-/**
- * Post-population pass: finds pairs of nearby tall buildings (demo_building / demo_hq, height >= 26m)
- * across alleys, local streets, or primary avenues (clear span 5m-24m) and emits 6-14 deterministic
- * gray-box skybridges (y > 4.0m), including occasional double-deck bridges on mega-towers.
- */
 export function generateSkybridges(
   blocks: readonly MapColliderBlock[],
   rng: Rng
@@ -55,44 +27,15 @@ export function generateSkybridges(
     )
     .map((block) => {
       const obb = getBlockOBB(block);
-      // Three.js +Y rotation: local +X -> (cos, -sin), local +Z -> (sin, cos)
-      const ux = obb.cos;
-      const uz = -obb.sin;
-      const vx = obb.sin;
-      const vz = obb.cos;
+      const [fN, fS, fW, fE] = getLocalFrameFaces(
+        makeFrame(obb.cx, obb.cz, obb.rotationY),
+        block.width,
+        block.depth
+      );
       return {
         block,
         obb,
-        faces: [
-          {
-            cx: obb.cx + ux * obb.halfW,
-            cz: obb.cz + uz * obb.halfW,
-            nx: ux,
-            nz: uz,
-            faceWidth: obb.halfD * 2,
-          },
-          {
-            cx: obb.cx - ux * obb.halfW,
-            cz: obb.cz - uz * obb.halfW,
-            nx: -ux,
-            nz: -uz,
-            faceWidth: obb.halfD * 2,
-          },
-          {
-            cx: obb.cx + vx * obb.halfD,
-            cz: obb.cz + vz * obb.halfD,
-            nx: vx,
-            nz: vz,
-            faceWidth: obb.halfW * 2,
-          },
-          {
-            cx: obb.cx - vx * obb.halfD,
-            cz: obb.cz - vz * obb.halfD,
-            nx: -vx,
-            nz: -vz,
-            faceWidth: obb.halfW * 2,
-          },
-        ],
+        faces: [fE, fW, fS, fN],
       };
     });
 
@@ -122,15 +65,14 @@ export function generateSkybridges(
       let bestPair: BridgeCandidate | null = null;
 
       for (const fA of tA.faces) {
-        if (fA.faceWidth < 6.5) continue;
+        if (fA.span < 6.5) continue;
         const tx = -fA.nz;
         const tz = fA.nx;
-        const hwA = fA.faceWidth * 0.5 - 2.6;
+        const hwA = fA.span * 0.5 - 2.6;
 
         for (const fB of tB.faces) {
-          if (fB.faceWidth < 6.5) continue;
+          if (fB.span < 6.5) continue;
 
-          // Faces must roughly oppose each other
           const faceDot = fA.nx * fB.nx + fA.nz * fB.nz;
           if (faceDot > -0.78) continue;
 
@@ -139,9 +81,8 @@ export function generateSkybridges(
           const perpApprox = relX * fA.nx + relZ * fA.nz;
           if (perpApprox < 4.2 || perpApprox > 27.0) continue;
 
-          // Compute shared lateral overlap along face A's tangent so asymmetric wide skyscrapers connect cleanly
           const latB = relX * tx + relZ * tz;
-          const hwB = fB.faceWidth * 0.5 - 2.6;
+          const hwB = fB.span * 0.5 - 2.6;
           const ovLo = Math.max(-hwA, latB - hwB);
           const ovHi = Math.min(hwA, latB + hwB);
           if (ovHi < ovLo) continue;
@@ -177,8 +118,7 @@ export function generateSkybridges(
           const width = round2(randRange(rng, 3.6, 5.4));
           const thickness = round2(randRange(rng, 3.0, 4.2));
 
-          // Check that the clear span does not clip through any unrelated third building
-          const spanObb = makeSegmentOBB(facePtA, facePtB, width + 0.8, 0.8);
+          const spanObb = makeSegmentOBB(facePtA.x, facePtA.z, facePtB.x, facePtB.z, width + 0.8, 0.5, 0.8);
           if (!spanObb) continue;
 
           const minTowerH = Math.min(tA.block.visualHeight, tB.block.visualHeight);
@@ -243,7 +183,7 @@ export function generateSkybridges(
 
     const midX = round2((cand.pA.x + cand.pB.x) * 0.5);
     const midZ = round2((cand.pA.z + cand.pB.z) * 0.5);
-    const bridgeObb = makeSegmentOBB(cand.pA, cand.pB, cand.width + 1.0, 0);
+    const bridgeObb = makeSegmentOBB(cand.pA.x, cand.pA.z, cand.pB.x, cand.pB.z, cand.width + 1.0, 0.5);
     if (!bridgeObb) continue;
 
     const elevY = round2(randRange(rng, minElev, Math.min(maxElev, 26.0)));

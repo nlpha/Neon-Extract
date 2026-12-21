@@ -205,7 +205,7 @@ function fillBandWithSpineOrRooms(
       subdivideRoomSectorBSP(s1, u1, v0, v1, rng, nextId, roomKinds, rects, maxBspDepth);
       return;
     }
-  } else if (spineAxis === 'H' as 'U' | 'V' | 'NONE' || spineAxis === 'U') {
+  } else if (spineAxis === 'U') {
     const s0 = round2(clamp(spineCenter - hCorr, v0, v1));
     const s1 = round2(clamp(spineCenter + hCorr, v0, v1));
     const topD = s0 - v0;
@@ -221,9 +221,6 @@ function fillBandWithSpineOrRooms(
   subdivideRoomSectorBSP(u0, u1, v0, v1, rng, nextId, roomKinds, rects, maxBspDepth);
 }
 
-/* ========================================================================== */
-/* Variant 1: GRAND_LOBBY (0F Corporate Atrium / Reception Concourse)         */
-/* ========================================================================== */
 export const buildGrandLobbyVariant: FloorVariantBuilder = (ctx) => {
   const { width, depth, role, core, rng } = ctx;
   const hw = width * 0.5;
@@ -243,50 +240,38 @@ export const buildGrandLobbyVariant: FloorVariantBuilder = (ctx) => {
     const westRem = ring.rU0 - -hw;
     const eastRem = hw - ring.rU1;
 
-    // Choose whichever side has the deepest plaza/frontage expanse (or expressSide) as the Grand Atrium Hall!
+    const emitAtriumBand = (v0: number, v1: number): void => {
+      if (width >= 44 && rng() < 0.55) {
+        const wingW = round2(clamp(width * 0.26, 9.5, 14.0));
+        if (rng() < 0.5) {
+          subdivideRoomSectorBSP(-hw, -hw + wingW, v0, v1, rng, nextId, ['SECURITY', 'STORAGE'], rects, 1);
+          rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw + wingW, u1: hw, v0, v1 });
+        } else {
+          rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw, u1: hw - wingW, v0, v1 });
+          subdivideRoomSectorBSP(hw - wingW, hw, v0, v1, rng, nextId, ['SECURITY', 'STORAGE'], rects, 1);
+        }
+      } else {
+        rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw, u1: hw, v0, v1 });
+      }
+    };
+
     const atriumOnSouth =
       southRem >= FLOOR_MIN_ROOM_SPAN &&
       (northRem < FLOOR_MIN_ROOM_SPAN || (core.expressSide === 'S' ? southRem >= northRem * 0.7 : southRem > northRem * 1.25));
     const atriumOnNorth = !atriumOnSouth && northRem >= FLOOR_MIN_ROOM_SPAN;
 
     if (atriumOnSouth) {
-      // Sweeping open Corporate Reception Hall across South frontage (with at most 1 side security wing if very wide)
-      if (width >= 44 && rng() < 0.55) {
-        const wingW = round2(clamp(width * 0.26, 9.5, 14.0));
-        const onLeft = rng() < 0.5;
-        if (onLeft) {
-          subdivideRoomSectorBSP(-hw, -hw + wingW, ring.rV1, hd, rng, nextId, ['SECURITY', 'STORAGE'], rects, 1);
-          rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw + wingW, u1: hw, v0: ring.rV1, v1: hd });
-        } else {
-          rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw, u1: hw - wingW, v0: ring.rV1, v1: hd });
-          subdivideRoomSectorBSP(hw - wingW, hw, ring.rV1, hd, rng, nextId, ['SECURITY', 'STORAGE'], rects, 1);
-        }
-      } else {
-        rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw, u1: hw, v0: ring.rV1, v1: hd });
-      }
+      emitAtriumBand(ring.rV1, hd);
       if (northRem >= FLOOR_MIN_ROOM_SPAN) {
         fillBandWithSpineOrRooms(-hw, hw, -hd, ring.rV0, 'V', core.u, 'CORRIDOR', backRoomKinds, rng, nextId, rects, 1);
       }
     } else if (atriumOnNorth) {
-      if (width >= 44 && rng() < 0.55) {
-        const wingW = round2(clamp(width * 0.26, 9.5, 14.0));
-        const onLeft = rng() < 0.5;
-        if (onLeft) {
-          subdivideRoomSectorBSP(-hw, -hw + wingW, -hd, ring.rV0, rng, nextId, ['SECURITY', 'STORAGE'], rects, 1);
-          rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw + wingW, u1: hw, v0: -hd, v1: ring.rV0 });
-        } else {
-          rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw, u1: hw - wingW, v0: -hd, v1: ring.rV0 });
-          subdivideRoomSectorBSP(hw - wingW, hw, -hd, ring.rV0, rng, nextId, ['SECURITY', 'STORAGE'], rects, 1);
-        }
-      } else {
-        rects.push({ id: nextId(), kind: 'ATRIUM', isCorridor: true, u0: -hw, u1: hw, v0: -hd, v1: ring.rV0 });
-      }
+      emitAtriumBand(-hd, ring.rV0);
       if (southRem >= FLOOR_MIN_ROOM_SPAN) {
         fillBandWithSpineOrRooms(-hw, hw, ring.rV1, hd, 'V', core.u, 'CORRIDOR', backRoomKinds, rng, nextId, rects, 1);
       }
     }
 
-    // West & East flanks between [rV0 .. rV1]: make the wider flank an open side concourse if neither N/S was atrium
     const hasMainAtrium = atriumOnSouth || atriumOnNorth;
     if (westRem >= FLOOR_MIN_ROOM_SPAN) {
       if (!hasMainAtrium && westRem >= eastRem) {
@@ -303,7 +288,6 @@ export const buildGrandLobbyVariant: FloorVariantBuilder = (ctx) => {
       }
     }
   } else {
-    // Compact coreless podium: ~55% open Atrium Hall + side reception room + back corridor & security suites (>= 5 rooms)
     const splitV = round2(depth * 0.08);
     const sideW = round2(clamp(width * 0.28, 7.8, 10.5));
     rects.push(
@@ -322,9 +306,6 @@ export const buildGrandLobbyVariant: FloorVariantBuilder = (ctx) => {
   };
 };
 
-/* ========================================================================== */
-/* Variant 2: SECURITY_LABYRINTH (Lockdown CQB Multi-Room Facility)           */
-/* ========================================================================== */
 export const buildSecurityLabyrinthVariant: FloorVariantBuilder = (ctx) => {
   const { width, depth, role, core, rng } = ctx;
   const hw = width * 0.5;
@@ -371,9 +352,6 @@ export const buildSecurityLabyrinthVariant: FloorVariantBuilder = (ctx) => {
   };
 };
 
-/* ========================================================================== */
-/* Variant 3: WAREHOUSE_CARGO (0F Cargo Bay + Dispatch & Cage Wing)           */
-/* ========================================================================== */
 export const buildWarehouseCargoVariant: FloorVariantBuilder = (ctx) => {
   const { width, depth, rng } = ctx;
   const hw = width * 0.5;
@@ -423,9 +401,6 @@ export const buildWarehouseCargoVariant: FloorVariantBuilder = (ctx) => {
   };
 };
 
-/* ========================================================================== */
-/* Variant 4: PODIUM_OPERATIONS (1F Mezzanine Operations Bullpen & Suites)    */
-/* ========================================================================== */
 export const buildPodiumOperationsVariant: FloorVariantBuilder = (ctx) => {
   const { width, depth, role, core, rng } = ctx;
   const hw = width * 0.5;
@@ -475,9 +450,6 @@ export const buildPodiumOperationsVariant: FloorVariantBuilder = (ctx) => {
   };
 };
 
-/* ========================================================================== */
-/* Variant 5: EXECUTIVE_VAULT (High-Altitude 24F-36F Vault & Boardroom Deck)  */
-/* ========================================================================== */
 export const buildExecutiveVaultVariant: FloorVariantBuilder = (ctx) => {
   const { width, depth, core, skybridgePortals = [], rng } = ctx;
   const hw = width * 0.5;
@@ -547,9 +519,6 @@ export const buildExecutiveVaultVariant: FloorVariantBuilder = (ctx) => {
   };
 };
 
-/* ========================================================================== */
-/* Variant 6: SKY_RESEARCH_LAB (High-Altitude Clean-Room R&D Ring)            */
-/* ========================================================================== */
 export const buildSkyResearchLabVariant: FloorVariantBuilder = (ctx) => {
   const { width, depth, core, skybridgePortals = [], rng } = ctx;
   const hw = width * 0.5;

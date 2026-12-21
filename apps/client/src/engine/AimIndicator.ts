@@ -1,26 +1,15 @@
 import * as THREE from 'three';
 import {
-  SpatialRaycastGrid,
   WEAPON_MUZZLE_OFFSET_M,
-  collectMapFloors,
-  doorToColliderBlock,
   floorToElevationY,
-  getBlockAABB,
-  type AABB2D,
   type MapDefinition,
-  type MapDoor,
 } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
+import { FloorRaycastGridSet } from './FloorRaycastGridSet.js';
 
-/**
- * Renders crisp ribbon laser aim line from muzzle to cursor and displays a crimson
- * obstruction 'X' whenever LOW_COVER or FULL_WALL blocks the shot line.
- * Uses flat horizontal ribbon meshes so lines remain unbroken at lo-fi render scales.
- */
 export class AimIndicator {
   public readonly group = new THREE.Group();
-  private readonly solidGrids = new Map<number, SpatialRaycastGrid>();
-  private readonly doors: readonly MapDoor[];
+  private readonly solidGrids: FloorRaycastGridSet;
 
   private readonly clearLine: THREE.Mesh;
   private readonly blockedLine: THREE.Mesh;
@@ -28,30 +17,7 @@ export class AimIndicator {
   private readonly obstructX: THREE.Group;
 
   constructor(map: MapDefinition) {
-    this.doors = map.doors ?? [];
-    const aabbsByFloor = new Map<number, AABB2D[]>();
-    for (const fl of collectMapFloors(map)) {
-      aabbsByFloor.set(fl, []);
-    }
-    for (const b of map.blocks) {
-      if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
-        const fl = b.floor ?? 0;
-        const list = aabbsByFloor.get(fl) ?? [];
-        list.push(getBlockAABB(b));
-        aabbsByFloor.set(fl, list);
-      }
-    }
-    for (const d of this.doors) {
-      const list = aabbsByFloor.get(d.floor) ?? [];
-      list.push(getBlockAABB(doorToColliderBlock(d)));
-      aabbsByFloor.set(d.floor, list);
-    }
-    for (const [fl, aabbs] of aabbsByFloor) {
-      this.solidGrids.set(fl, new SpatialRaycastGrid(aabbs, map.bounds, 8));
-    }
-    for (const d of this.doors) {
-      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !d.initiallyOpen);
-    }
+    this.solidGrids = new FloorRaycastGridSet(map);
 
     const clearGeo = new THREE.PlaneGeometry(1, 0.04);
     clearGeo.rotateX(-Math.PI / 2);
@@ -136,7 +102,7 @@ export class AimIndicator {
 
     const playerToCursorDist = Math.hypot(cursorX - playerX, cursorZ - playerZ);
     const rayDist = Math.max(0, playerToCursorDist - WEAPON_MUZZLE_OFFSET_M);
-    const grid = this.solidGrids.get(activeFloor) ?? this.solidGrids.get(0)!;
+    const grid = this.solidGrids.getGrid(activeFloor);
 
     const muzzleBlocked = grid.castBulletRay(
       playerX,
@@ -192,11 +158,7 @@ export class AimIndicator {
   }
 
   public syncDoorStates(openStates: readonly boolean[]): void {
-    const len = Math.min(this.doors.length, openStates.length);
-    for (let i = 0; i < len; i++) {
-      const d = this.doors[i];
-      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !openStates[i]);
-    }
+    this.solidGrids.syncDoorStates(openStates);
   }
 
   public dispose(): void {

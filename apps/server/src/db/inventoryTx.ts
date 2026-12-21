@@ -6,7 +6,6 @@ import {
   insertIntoGridBackpack,
   isItemValidForSlot,
   moveItemInGrid,
-  normalizeGridBackpack,
   setLoadoutSlot,
   stripGridPlacement,
   type LoadoutSlotKey,
@@ -62,13 +61,8 @@ export function createInventoryTx(repo: ProfileRepo) {
       }
 
       if (toBackpack) {
-        const bp = normalizeGridBackpack(
-          p.raidBackpack,
-          BACKPACK_GRID_COLS,
-          BACKPACK_GRID_ROWS
-        );
         if (
-          !insertIntoGridBackpack(bp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...current }, {
+          !insertIntoGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...current }, {
             gridX: toBackpack.gridX,
             gridY: toBackpack.gridY,
             rotated: Boolean(toBackpack.rotated),
@@ -76,7 +70,6 @@ export function createInventoryTx(repo: ProfileRepo) {
         ) {
           throw new DbRpcError(409, 'BACKPACK_FULL', 'Item does not fit at that backpack slot');
         }
-        p.raidBackpack = bp;
       } else if (!current.starterBound) {
         if (!insertIntoSlots(p.stash, stripGridPlacement(current))) {
           throw new DbRpcError(409, 'STASH_FULL', 'No free Stash slot available');
@@ -104,17 +97,21 @@ export function createInventoryTx(repo: ProfileRepo) {
       const item = p.stash[stashSlot];
       if (!item) throw new DbRpcError(400, 'EMPTY_SLOT', 'Stash slot is empty');
 
-      const bp = normalizeGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS);
       const targetPos =
         gridX !== undefined && gridY !== undefined
           ? { gridX, gridY, rotated: Boolean(rotated) }
           : undefined;
       if (
-        !insertIntoGridBackpack(bp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...item }, targetPos)
+        !insertIntoGridBackpack(
+          p.raidBackpack,
+          BACKPACK_GRID_COLS,
+          BACKPACK_GRID_ROWS,
+          { ...item },
+          targetPos
+        )
       ) {
         throw new DbRpcError(409, 'BACKPACK_FULL', 'Raid backpack has no space');
       }
-      p.raidBackpack = bp;
       p.stash[stashSlot] = null;
       saveProfile(p);
       return p;
@@ -130,25 +127,35 @@ export function createInventoryTx(repo: ProfileRepo) {
       rotated: boolean
     ) => {
       const p = requireProfile(guestId);
-      const bp = normalizeGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS);
       if (
-        !moveItemInGrid(bp, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, instanceId, gridX, gridY, rotated)
+        !moveItemInGrid(
+          p.raidBackpack,
+          BACKPACK_GRID_COLS,
+          BACKPACK_GRID_ROWS,
+          instanceId,
+          gridX,
+          gridY,
+          rotated
+        )
       ) {
         throw new DbRpcError(400, 'INVALID_GRID_POS', 'Item does not fit at that position');
       }
-      p.raidBackpack = bp;
       saveProfile(p);
       return p;
     }
   );
 
   const txMoveToStash = tx(
-    (guestId: string, backpackSlotOrId: number | string, stashSlot?: number) => {
+    (
+      guestId: string,
+      source: { backpackSlot?: number; instanceId?: string },
+      stashSlot?: number
+    ) => {
       const p = requireProfile(guestId);
       const idx =
-        typeof backpackSlotOrId === 'string'
-          ? p.raidBackpack.findIndex((i) => i?.instanceId === backpackSlotOrId)
-          : backpackSlotOrId;
+        typeof source.instanceId === 'string'
+          ? p.raidBackpack.findIndex((i) => i.instanceId === source.instanceId)
+          : (source.backpackSlot ?? -1);
 
       if (idx < 0 || idx >= p.raidBackpack.length) {
         throw new DbRpcError(400, 'INVALID_SLOT', 'Invalid backpack item');

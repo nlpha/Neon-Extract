@@ -25,8 +25,10 @@ import {
   POOL_ROOF,
   POOL_RUST_ALLOY,
   applyWorldBoxProjectedUVs,
+  buildMergedBucketMesh,
   getPoolMetersPerTile,
   hashBlockId,
+  mergeAndAdd,
   normalizeForMerge,
   type EnterableExteriorDoorProbe,
   type EnterableFloorTierCutaway,
@@ -72,12 +74,13 @@ function makeTransformedBox(
   return geo;
 }
 
-function buildMergedBucketMesh(
+function buildPartsBucketMesh(
   parts: readonly BucketedPart[],
   getOpaqueMat: (poolIdx: number, shadeIdx: number) => THREE.Material,
   tracker: MapResourceTracker
 ): {
   geo: THREE.BufferGeometry;
+  mesh: THREE.Mesh;
   mats: THREE.Material[];
   poolKeys: Array<{ poolIdx: number; shadeIdx: number }>;
 } | null {
@@ -90,30 +93,22 @@ function buildMergedBucketMesh(
     else buckets.set(key, { poolIdx: p.poolIdx, shadeIdx: p.shadeIdx, geos: [p.geo] });
   }
 
-  const bucketMerged: THREE.BufferGeometry[] = [];
+  const bucketGeos: THREE.BufferGeometry[][] = [];
   const mats: THREE.Material[] = [];
   const poolKeys: Array<{ poolIdx: number; shadeIdx: number }> = [];
-
   for (const bucket of buckets.values()) {
-    const m = bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
-    if (bucket.geos.length > 1) {
-      for (const g of bucket.geos) g.dispose();
-    }
-    if (!m) continue;
-    bucketMerged.push(m);
+    bucketGeos.push(bucket.geos);
     mats.push(getOpaqueMat(bucket.poolIdx, bucket.shadeIdx));
     poolKeys.push({ poolIdx: bucket.poolIdx, shadeIdx: bucket.shadeIdx });
   }
 
-  if (bucketMerged.length === 0) return null;
-  const finalGeo =
-    bucketMerged.length === 1 ? bucketMerged[0] : mergeGeometries(bucketMerged, true);
-  if (bucketMerged.length > 1) {
-    for (const g of bucketMerged) g.dispose();
-  }
-  if (!finalGeo) return null;
-  tracker.trackGeo(finalGeo);
-  return { geo: finalGeo, mats, poolKeys };
+  const built = buildMergedBucketMesh(bucketGeos, mats, tracker, {
+    castShadow: false,
+    receiveShadow: true,
+    renderOrder: 0,
+  });
+  if (!built) return null;
+  return { geo: built.geo, mesh: built.mesh, mats: built.materials, poolKeys };
 }
 
 function composeUpperWingParts(
@@ -640,10 +635,10 @@ export function buildEnterableBuildings(
         geo: makeTransformedBox(unitBox, originMat, -door.slideDir * (door.width * 0.5 - 0.14), door.visualHeight * 0.5, 0, 0.18, door.visualHeight - 0.08, door.depth + 0.05, METERS_PER_TILE_64),
       },
     ];
-    const builtLeaf = buildMergedBucketMesh(leafParts, getOpaqueMat, ctx.tracker);
+    const builtLeaf = buildPartsBucketMesh(leafParts, getOpaqueMat, ctx.tracker);
     if (!builtLeaf) return;
 
-    const leafMesh = new THREE.Mesh(builtLeaf.geo, builtLeaf.mats);
+    const leafMesh = builtLeaf.mesh;
     leafMesh.rotation.y = door.rotationY;
     leafMesh.receiveShadow = true;
     leafMesh.castShadow = true;
@@ -822,68 +817,24 @@ export function buildEnterableBuildings(
           if (cov.coverType === 'MID_COVER') midCoverGeos.push(cGeo);
           else lowCoverGeos.push(cGeo);
         }
-        if (lowCoverGeos.length > 0) {
-          const m = lowCoverGeos.length === 1 ? lowCoverGeos[0] : mergeGeometries(lowCoverGeos, false);
-          if (lowCoverGeos.length > 1) for (const g of lowCoverGeos) g.dispose();
-          if (m) {
-            ctx.tracker.trackGeo(m);
-            const mesh = new THREE.Mesh(m, upperLowCoverMat);
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            tierGroup.add(mesh);
-          }
-        }
-        if (midCoverGeos.length > 0) {
-          const m = midCoverGeos.length === 1 ? midCoverGeos[0] : mergeGeometries(midCoverGeos, false);
-          if (midCoverGeos.length > 1) for (const g of midCoverGeos) g.dispose();
-          if (m) {
-            ctx.tracker.trackGeo(m);
-            const mesh = new THREE.Mesh(m, upperMidCoverMat);
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            tierGroup.add(mesh);
-          }
-        }
+        mergeAndAdd(lowCoverGeos, upperLowCoverMat, tierGroup, ctx.tracker, {
+          castShadow: true,
+          receiveShadow: true,
+        });
+        mergeAndAdd(midCoverGeos, upperMidCoverMat, tierGroup, ctx.tracker, {
+          castShadow: true,
+          receiveShadow: true,
+        });
       }
 
-      if (corrGeos.length > 0) {
-        const m = corrGeos.length === 1 ? corrGeos[0] : mergeGeometries(corrGeos, false);
-        if (corrGeos.length > 1) for (const g of corrGeos) g.dispose();
-        if (m) {
-          ctx.tracker.trackGeo(m);
-          const mesh = new THREE.Mesh(m, corridorFloorMat);
-          mesh.receiveShadow = true;
-          tierGroup.add(mesh);
-        }
-      }
-      if (rmGeos.length > 0) {
-        const m = rmGeos.length === 1 ? rmGeos[0] : mergeGeometries(rmGeos, false);
-        if (rmGeos.length > 1) for (const g of rmGeos) g.dispose();
-        if (m) {
-          ctx.tracker.trackGeo(m);
-          const mesh = new THREE.Mesh(m, roomFloorMat);
-          mesh.receiveShadow = true;
-          tierGroup.add(mesh);
-        }
-      }
-      if (capGeos.length > 0) {
-        const m = capGeos.length === 1 ? capGeos[0] : mergeGeometries(capGeos, false);
-        if (capGeos.length > 1) for (const g of capGeos) g.dispose();
-        if (m) {
-          ctx.tracker.trackGeo(m);
-          const mesh = new THREE.Mesh(m, blueprintCapMat);
-          mesh.receiveShadow = true;
-          tierGroup.add(mesh);
-        }
-      }
-      const builtFrames = buildMergedBucketMesh(frameParts, getOpaqueMat, ctx.tracker);
+      mergeAndAdd(corrGeos, corridorFloorMat, tierGroup, ctx.tracker, { receiveShadow: true });
+      mergeAndAdd(rmGeos, roomFloorMat, tierGroup, ctx.tracker, { receiveShadow: true });
+      mergeAndAdd(capGeos, blueprintCapMat, tierGroup, ctx.tracker, { receiveShadow: true });
+      const builtFrames = buildPartsBucketMesh(frameParts, getOpaqueMat, ctx.tracker);
       if (builtFrames) {
-        const frameMesh = new THREE.Mesh(builtFrames.geo, builtFrames.mats);
-        frameMesh.receiveShadow = true;
-        tierGroup.add(frameMesh);
+        tierGroup.add(builtFrames.mesh);
       }
 
-      // 6. Per-floor Ceiling / Roof Terrace Slab (sits at baseY + ceilingHeight; hides when viewing this floor)
       const ceilSlabH = 0.24;
       const ceilGeo = makeTransformedBox(
         unitBox,
@@ -958,13 +909,10 @@ export function buildEnterableBuildings(
         );
       }
 
-      const builtSeg = buildMergedBucketMesh(segParts, getOpaqueMat, ctx.tracker);
+      const builtSeg = buildPartsBucketMesh(segParts, getOpaqueMat, ctx.tracker);
       if (!builtSeg) continue;
 
-      const solidMesh = new THREE.Mesh(builtSeg.geo, builtSeg.mats);
-      solidMesh.castShadow = false;
-      solidMesh.receiveShadow = true;
-      solidMesh.renderOrder = 0;
+      const solidMesh = builtSeg.mesh;
 
       const prepassMesh = new THREE.Mesh(builtSeg.geo, depthPrepassMat);
       prepassMesh.castShadow = false;
@@ -973,19 +921,10 @@ export function buildEnterableBuildings(
       prepassMesh.visible = false;
       ctx.group.add(prepassMesh, solidMesh);
 
-      let shadowMesh: THREE.Mesh | null = null;
-      if (segShadowGeos.length > 0) {
-        const mergedSh =
-          segShadowGeos.length === 1 ? segShadowGeos[0] : mergeGeometries(segShadowGeos, false);
-        if (segShadowGeos.length > 1) for (const g of segShadowGeos) g.dispose();
-        if (mergedSh) {
-          ctx.tracker.trackGeo(mergedSh);
-          shadowMesh = new THREE.Mesh(mergedSh, shadowProxyMat);
-          shadowMesh.castShadow = true;
-          shadowMesh.receiveShadow = false;
-          ctx.group.add(shadowMesh);
-        }
-      }
+      const shadowMesh = mergeAndAdd(segShadowGeos, shadowProxyMat, ctx.group, ctx.tracker, {
+        castShadow: true,
+        receiveShadow: false,
+      });
 
       const shell: MergedBuildingEntry = {
         wings: segWingsMeta,

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapColliderBlock, MapDefinition } from '@neon-extract/shared';
 import type { AssetLoader } from '../AssetLoader.js';
 import { createCyberpunkWorldMaterial, type SharedShaderUniforms } from '../Shaders.js';
@@ -8,7 +7,7 @@ import {
   applyCylinderWorldUVs,
   applyWorldBoxProjectedUVs,
   extractGLBMetrics,
-  hashBlockId,
+  mergeAndAdd,
   METERS_PER_TILE_64,
   normalizeForMerge,
   type MapResourceTracker,
@@ -18,6 +17,60 @@ export interface CoverPropBuilderContext {
   group: THREE.Group;
   tracker: MapResourceTracker;
   assetLoader?: AssetLoader;
+}
+
+function pushFittedGlbToBuckets(
+  assetLoader: AssetLoader | undefined,
+  block: MapColliderBlock,
+  glbId: string,
+  uniformScale: boolean,
+  resolveMat: (matName: string) => THREE.Material,
+  buckets: Map<THREE.Material, THREE.BufferGeometry[]>
+): boolean {
+  const metrics = extractGLBMetrics(assetLoader, glbId);
+  if (!metrics) return false;
+
+  const w = block.width;
+  const d = block.depth;
+  const h = block.visualHeight;
+  const alongX = w >= d;
+  const naturalAlongX = metrics.size.x >= metrics.size.z;
+  const alignRotY = alongX === naturalAlongX ? 0 : Math.PI * 0.5;
+  const rotatedW = alongX === naturalAlongX ? metrics.size.x : metrics.size.z;
+  const rotatedD = alongX === naturalAlongX ? metrics.size.z : metrics.size.x;
+
+  let sx = (w * 0.96) / Math.max(0.05, rotatedW);
+  let sy = h / Math.max(0.05, metrics.size.y);
+  let sz = (d * 0.96) / Math.max(0.05, rotatedD);
+  if (uniformScale) {
+    const uScale = Math.min(sx, sy, sz);
+    sx = uScale;
+    sy = uScale;
+    sz = uScale;
+  }
+
+  const xform = new THREE.Matrix4()
+    .makeTranslation(block.x, 0, block.z)
+    .multiply(new THREE.Matrix4().makeRotationY(block.rotationY))
+    .multiply(new THREE.Matrix4().makeScale(sx, sy, sz))
+    .multiply(new THREE.Matrix4().makeRotationY(alignRotY))
+    .multiply(
+      new THREE.Matrix4().makeTranslation(-metrics.center.x, -metrics.minY, -metrics.center.z)
+    );
+
+  for (const part of metrics.parts) {
+    const geo = part.geo.clone();
+    geo.applyMatrix4(xform);
+    applyWorldBoxProjectedUVs(geo, METERS_PER_TILE_64);
+    const mat = resolveMat(part.matName);
+    let list = buckets.get(mat);
+    if (!list) {
+      list = [];
+      buckets.set(mat, list);
+    }
+    list.push(geo);
+  }
+  return true;
 }
 
 export function buildCovers(
@@ -50,7 +103,6 @@ export function buildCovers(
   );
   if (covers.length === 0) return;
 
-  // Phase 4B organic city: render all cover props as pure clean matte gray-box demo blocks (art pass in Phase 5)
   if (map.layout) {
     const obstacleDemoMat = ctx.tracker.trackMat(
       createCyberpunkWorldMaterial({
@@ -104,46 +156,8 @@ export function buildCovers(
     const glbBucketsLayout = new Map<THREE.Material, THREE.BufferGeometry[]>();
     const dummy = new THREE.Object3D();
 
-    const tryPushLayoutGlb = (b: MapColliderBlock, fallbackMat: THREE.Material): boolean => {
-      const metrics = extractGLBMetrics(ctx.assetLoader, b.meshId);
-      if (!metrics) return false;
-      const w = b.width;
-      const d = b.depth;
-      const h = b.visualHeight;
-      const alongX = w >= d;
-      const naturalAlongX = metrics.size.x >= metrics.size.z;
-      const alignRotY = alongX === naturalAlongX ? 0 : Math.PI * 0.5;
-      const rotatedW = alongX === naturalAlongX ? metrics.size.x : metrics.size.z;
-      const rotatedD = alongX === naturalAlongX ? metrics.size.z : metrics.size.x;
-      const sx = (w * 0.96) / Math.max(0.05, rotatedW);
-      const sy = h / Math.max(0.05, metrics.size.y);
-      const sz = (d * 0.96) / Math.max(0.05, rotatedD);
-
-      const xform = new THREE.Matrix4()
-        .makeTranslation(b.x, 0, b.z)
-        .multiply(new THREE.Matrix4().makeRotationY(b.rotationY))
-        .multiply(new THREE.Matrix4().makeScale(sx, sy, sz))
-        .multiply(new THREE.Matrix4().makeRotationY(alignRotY))
-        .multiply(
-          new THREE.Matrix4().makeTranslation(-metrics.center.x, -metrics.minY, -metrics.center.z)
-        );
-
-      for (const part of metrics.parts) {
-        const geo = part.geo.clone();
-        geo.applyMatrix4(xform);
-        applyWorldBoxProjectedUVs(geo, METERS_PER_TILE_64);
-        let list = glbBucketsLayout.get(fallbackMat);
-        if (!list) {
-          list = [];
-          glbBucketsLayout.set(fallbackMat, list);
-        }
-        list.push(geo);
-      }
-      return true;
-    };
-
     for (const b of covers) {
-      if (b.meshId === 'pit_void_barrier') continue; // Invisible collision rim around recessed pits
+      if (b.meshId === 'pit_void_barrier') continue;
       const isVeh =
         b.meshId.includes('vehicle') ||
         b.meshId.includes('wreck') ||
@@ -160,8 +174,17 @@ export function buildCovers(
             ? lowDemoMat
             : midDemoMat;
 
-      // Phase 5 forward-compatible hook: if a GLB is registered for this meshId, render it directly.
-      if (ctx.assetLoader?.hasLoaded(b.meshId) && tryPushLayoutGlb(b, targetMat)) {
+      if (
+        ctx.assetLoader?.hasLoaded(b.meshId) &&
+        pushFittedGlbToBuckets(
+          ctx.assetLoader,
+          b,
+          b.meshId,
+          false,
+          () => targetMat,
+          glbBucketsLayout
+        )
+      ) {
         continue;
       }
 
@@ -197,15 +220,7 @@ export function buildCovers(
     addInst(vehMats, vehicleDemoMat);
 
     for (const [mat, geos] of glbBucketsLayout.entries()) {
-      if (geos.length === 0) continue;
-      const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
-      if (geos.length > 1) for (const g of geos) g.dispose();
-      if (!merged) continue;
-      ctx.tracker.trackGeo(merged);
-      const m = new THREE.Mesh(merged, mat);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      ctx.group.add(m);
+      mergeAndAdd(geos, mat, ctx.group, ctx.tracker, { castShadow: true, receiveShadow: true });
     }
     return;
   }
@@ -343,7 +358,7 @@ export function buildCovers(
   const tireMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
       color: 0x1e2228,
-      map: asphaltTexFallback(),
+      map: ballastRough,
       roughness: 0.92,
       metalness: 0.04,
       contactAO: true,
@@ -404,10 +419,6 @@ export function buildCovers(
     })
   );
 
-  function asphaltTexFallback(): THREE.CanvasTexture {
-    return ballastRough;
-  }
-
   const resolveCoverGlbMat = (matName: string, meshId: string): THREE.Material => {
     const n = matName.toLowerCase();
     if (n.includes('amber')) return cautionMat;
@@ -431,63 +442,18 @@ export function buildCovers(
 
   const glbBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const addGlbCover = (block: MapColliderBlock, glbId: string): boolean => {
-    const metrics = extractGLBMetrics(ctx.assetLoader, glbId);
-    if (!metrics) return false;
-
-    const w = block.width;
-    const d = block.depth;
-    const h = block.visualHeight;
-    const alongX = w >= d;
-    const naturalAlongX = metrics.size.x >= metrics.size.z;
-    const alignRotY = alongX === naturalAlongX ? 0 : Math.PI * 0.5;
-
-    const rotatedW = alongX === naturalAlongX ? metrics.size.x : metrics.size.z;
-    const rotatedD = alongX === naturalAlongX ? metrics.size.z : metrics.size.x;
     const isVehicle =
       block.meshId === 'armored_sedan' ||
       block.meshId === 'corp_van' ||
       block.meshId === 'cargo_truck';
-
-    let sx: number;
-    let sy: number;
-    let sz: number;
-    if (isVehicle) {
-      const uScale = Math.min(
-        (w * 0.96) / Math.max(0.05, rotatedW),
-        (d * 0.96) / Math.max(0.05, rotatedD),
-        h / Math.max(0.05, metrics.size.y)
-      );
-      sx = uScale;
-      sy = uScale;
-      sz = uScale;
-    } else {
-      sx = (w * 0.96) / Math.max(0.05, rotatedW);
-      sy = h / Math.max(0.05, metrics.size.y);
-      sz = (d * 0.96) / Math.max(0.05, rotatedD);
-    }
-
-    const xform = new THREE.Matrix4()
-      .makeTranslation(block.x, 0, block.z)
-      .multiply(new THREE.Matrix4().makeRotationY(block.rotationY))
-      .multiply(new THREE.Matrix4().makeScale(sx, sy, sz))
-      .multiply(new THREE.Matrix4().makeRotationY(alignRotY))
-      .multiply(
-        new THREE.Matrix4().makeTranslation(-metrics.center.x, -metrics.minY, -metrics.center.z)
-      );
-
-    for (const part of metrics.parts) {
-      const geo = part.geo.clone();
-      geo.applyMatrix4(xform);
-      applyWorldBoxProjectedUVs(geo, METERS_PER_TILE_64);
-      const mat = resolveCoverGlbMat(part.matName, block.meshId);
-      let list = glbBuckets.get(mat);
-      if (!list) {
-        list = [];
-        glbBuckets.set(mat, list);
-      }
-      list.push(geo);
-    }
-    return true;
+    return pushFittedGlbToBuckets(
+      ctx.assetLoader,
+      block,
+      glbId,
+      isVehicle,
+      (matName) => resolveCoverGlbMat(matName, block.meshId),
+      glbBuckets
+    );
   };
 
   const GLB_COVER_MAP: Record<string, string> = {
@@ -658,15 +624,10 @@ export function buildCovers(
 
   const flushBuckets = (mapBuckets: Map<THREE.Material, THREE.BufferGeometry[]>): void => {
     for (const [mat, geos] of mapBuckets.entries()) {
-      if (geos.length === 0) continue;
-      const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
-      if (geos.length > 1) for (const g of geos) g.dispose();
-      if (!merged) continue;
-      ctx.tracker.trackGeo(merged);
-      const m = new THREE.Mesh(merged, mat);
-      m.castShadow = mat !== cautionMat && mat !== taillightMat;
-      m.receiveShadow = true;
-      ctx.group.add(m);
+      mergeAndAdd(geos, mat, ctx.group, ctx.tracker, {
+        castShadow: mat !== cautionMat && mat !== taillightMat,
+        receiveShadow: true,
+      });
     }
   };
 

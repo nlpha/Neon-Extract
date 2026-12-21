@@ -15,7 +15,6 @@ export interface DroneTargetInfo {
   x: number;
   z: number;
   floor: number;
-  camo: boolean;
 }
 
 export interface DroneShotIntent {
@@ -109,17 +108,15 @@ export class AIDrone {
       return { desiredDx: 0, desiredDz: 0, shot: null };
     }
 
-    // Shield regen out of combat
     this.timeSinceDamageSec += dtSec;
     if (this.timeSinceDamageSec >= SHIELD_REGEN_DELAY_SEC && this.shield < this.maxShield) {
       this.shield = Math.min(this.maxShield, this.shield + SHIELD_REGEN_PER_SEC * dtSec);
     }
 
-    // Acquire closest visible player on the same floor within 17m
     let bestTarget: DroneTargetInfo | null = null;
     let bestDist = 17.0;
     for (const p of players) {
-      if (p.camo || p.floor !== this.floor) continue;
+      if (p.floor !== this.floor) continue;
       const d = Math.hypot(p.x - this.x, p.z - this.z);
       if (d <= bestDist && navGrid.hasWallLOS(this.x, this.z, p.x, p.z, this.floor)) {
         bestDist = d;
@@ -131,8 +128,7 @@ export class AIDrone {
       this.state = 'COMBAT';
       this.targetId = bestTarget.id;
     } else if (this.state === 'COMBAT') {
-      // Lost LOS: switch to investigating last known position if target is still on same floor
-      const prev = players.find((p) => p.id === this.targetId && !p.camo && p.floor === this.floor);
+      const prev = players.find((p) => p.id === this.targetId && p.floor === this.floor);
       if (prev) {
         this.state = 'INVESTIGATE';
         this.investigateTarget = { x: prev.x, z: prev.z };
@@ -163,7 +159,6 @@ export class AIDrone {
 
       const nx = dx / dist;
       const nz = dz / dist;
-      // Maintain 7m - 12m combat distance while strafing
       let radial = 0;
       if (dist > 12.0) radial = 0.85;
       else if (dist < 6.5) radial = -0.8;
@@ -178,7 +173,6 @@ export class AIDrone {
         moveZ = (moveZ / mLen) * speed * dtSec;
       }
 
-      // Burst fire logic (3-round burst @ 4 RPS, 1.7s pause)
       if (this.burstPauseSec > 0) {
         this.burstPauseSec -= dtSec;
       } else {
@@ -194,11 +188,9 @@ export class AIDrone {
             effRangeM: 16,
           };
           this.burstRemaining--;
+          this.shotCooldownSec = 0.25;
           if (this.burstRemaining <= 0) {
             this.burstPauseSec = 1.7;
-            this.shotCooldownSec = 0.25;
-          } else {
-            this.shotCooldownSec = 0.25;
           }
         }
       }
