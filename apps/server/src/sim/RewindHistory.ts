@@ -3,6 +3,7 @@ export interface RewindEntityState {
   kind: 'PLAYER' | 'AI_DRONE';
   x: number;
   z: number;
+  floor: number;
   radius: number;
   alive: boolean;
   spawnProtected: boolean;
@@ -76,7 +77,7 @@ export class RewindHistory {
     const result = new Map<string, RewindEntityState>();
     for (const [id, upper] of upperFrame.entities) {
       const lower = lowerFrame.entities.get(id);
-      if (!lower) {
+      if (!lower || lower.floor !== upper.floor) {
         result.set(id, { ...upper });
       } else {
         result.set(id, {
@@ -84,6 +85,7 @@ export class RewindHistory {
           kind: upper.kind,
           x: lower.x + (upper.x - lower.x) * alpha,
           z: lower.z + (upper.z - lower.z) * alpha,
+          floor: upper.floor,
           radius: upper.radius,
           alive: upper.alive && lower.alive,
           spawnProtected: upper.spawnProtected,

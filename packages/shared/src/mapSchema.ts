@@ -251,8 +251,11 @@ export interface Skybridge {
   length: number;
   width: number;
   thickness: number;
-  elevationY: number; // > 4.0m visual-only tower-to-tower skybridge
+  elevationY: number; // > 4.0m tower-to-tower skybridge (visual-only or walkable high-altitude floor link)
   rotationY: number;
+  walkable?: boolean;
+  floor?: number;
+  doorIds?: string[];
 }
 
 export interface EvacCheckpoint {
@@ -304,6 +307,7 @@ export interface MapColliderBlock {
   visualHeight: number;
   rotationY: number;
   coverType: CoverType;
+  floor?: number; // Default 0 (G/F); > 0 for upper-floor walls, cores, skybridges & indoor props
 }
 
 export interface MapZone {
@@ -314,18 +318,34 @@ export interface MapZone {
   radius: number;
 }
 
+export const STORY_HEIGHT_M = 3.8;
+
+export function floorToElevationY(floor: number): number {
+  return Math.round(floor * STORY_HEIGHT_M * 100) / 100;
+}
+
+export function formatFloorLabel(floor: number): string {
+  return floor === 0 ? 'G/F' : `${floor}F`;
+}
+
 export type DoorKind = 'BLAST_DOOR' | 'CARGO_DOOR' | 'INTERIOR_DOOR';
 export type DoorLockKind = 'NONE' | 'HACKABLE';
 export type EnterableBuildingRole = 'COMPOUND_HQ' | 'WAREHOUSE' | 'CIVIC_PODIUM';
+export type EnterableTransitKind = 'ELEVATOR' | 'STAIRS';
 export type EnterableRoomKind =
   | 'LOBBY'
+  | 'ATRIUM'
   | 'CORRIDOR'
   | 'CORE_RING'
   | 'OFFICE'
   | 'SERVER_BAY'
   | 'SECURITY'
   | 'STORAGE'
-  | 'CARGO_HALL';
+  | 'CARGO_HALL'
+  | 'VAULT_HALL'
+  | 'LAB'
+  | 'ELEVATOR_CAB'
+  | 'STAIR_LANDING';
 
 export interface MapDoor {
   id: string;
@@ -370,7 +390,26 @@ export interface EnterableFloorPlan {
   floor: number;
   elevationY: number;
   ceilingHeight: number;
+  variant?: string;
+  x?: number; // Defaults to parent EnterableBuilding.x when omitted
+  z?: number;
+  width?: number;
+  depth?: number;
+  rotationY?: number;
   rooms: EnterableRoom[];
+}
+
+export interface EnterableTransitShaft {
+  id: string;
+  buildingId: string;
+  kind: EnterableTransitKind;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  rotationY: number;
+  doorSide: CardinalSide;
+  floors: number[]; // Sorted ascending floors connected by this physical cab / stairwell
 }
 
 export interface EnterableCore {
@@ -382,6 +421,8 @@ export interface EnterableCore {
   visualHeight: number;
   rotationY: number;
   expressDoorSide: CardinalSide;
+  stairDoorSide?: CardinalSide;
+  floors?: number[];
 }
 
 export interface EnterableBuilding {
@@ -396,6 +437,7 @@ export interface EnterableBuilding {
   ceilingHeight: number;
   rotationY: number;
   core?: EnterableCore;
+  transits?: EnterableTransitShaft[];
   floors: EnterableFloorPlan[];
   upperWings: EnterableUpperWing[];
   wallBlockIds: string[];
@@ -412,9 +454,10 @@ export interface MapDefinition {
   reservedMegaBuildings?: ReservedBuildingPad[];
   enterableBuildings?: EnterableBuilding[];
   doors?: MapDoor[];
+  transits?: EnterableTransitShaft[];
   blocks: MapColliderBlock[];
   zones: MapZone[];
-  lootSpawns: Array<{ x: number; z: number; tier: 1 | 2 | 3 }>;
+  lootSpawns: Array<{ x: number; z: number; tier: 1 | 2 | 3; floor?: number }>;
 }
 
 export function doorToColliderBlock(door: MapDoor): MapColliderBlock {
@@ -428,6 +471,7 @@ export function doorToColliderBlock(door: MapDoor): MapColliderBlock {
     visualHeight: door.visualHeight,
     rotationY: door.rotationY,
     coverType: 'FULL_WALL',
+    floor: door.floor,
   };
 }
 

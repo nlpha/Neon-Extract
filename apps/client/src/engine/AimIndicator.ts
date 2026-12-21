@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import {
   SpatialRaycastGrid,
   WEAPON_MUZZLE_OFFSET_M,
+  collectMapFloors,
   doorToColliderBlock,
+  floorToElevationY,
   getBlockAABB,
   type AABB2D,
   type MapDefinition,
@@ -17,7 +19,7 @@ import { AIM_PLANE_Y } from './CameraController.js';
  */
 export class AimIndicator {
   public readonly group = new THREE.Group();
-  private readonly solidGrid: SpatialRaycastGrid;
+  private readonly solidGrids = new Map<number, SpatialRaycastGrid>();
   private readonly doors: readonly MapDoor[];
 
   private readonly clearLine: THREE.Mesh;
@@ -27,18 +29,28 @@ export class AimIndicator {
 
   constructor(map: MapDefinition) {
     this.doors = map.doors ?? [];
-    const solidAABBs: AABB2D[] = [];
+    const aabbsByFloor = new Map<number, AABB2D[]>();
+    for (const fl of collectMapFloors(map)) {
+      aabbsByFloor.set(fl, []);
+    }
     for (const b of map.blocks) {
       if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
-        solidAABBs.push(getBlockAABB(b));
+        const fl = b.floor ?? 0;
+        const list = aabbsByFloor.get(fl) ?? [];
+        list.push(getBlockAABB(b));
+        aabbsByFloor.set(fl, list);
       }
     }
     for (const d of this.doors) {
-      solidAABBs.push(getBlockAABB(doorToColliderBlock(d)));
+      const list = aabbsByFloor.get(d.floor) ?? [];
+      list.push(getBlockAABB(doorToColliderBlock(d)));
+      aabbsByFloor.set(d.floor, list);
     }
-    this.solidGrid = new SpatialRaycastGrid(solidAABBs, map.bounds, 8);
+    for (const [fl, aabbs] of aabbsByFloor) {
+      this.solidGrids.set(fl, new SpatialRaycastGrid(aabbs, map.bounds, 8));
+    }
     for (const d of this.doors) {
-      this.solidGrid.setItemEnabled(d.id, !d.initiallyOpen);
+      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !d.initiallyOpen);
     }
 
     const clearGeo = new THREE.PlaneGeometry(1, 0.04);
@@ -114,7 +126,8 @@ export class AimIndicator {
     playerZ: number,
     aimYaw: number,
     cursorX: number,
-    cursorZ: number
+    cursorZ: number,
+    activeFloor = 0
   ): void {
     const dx = Math.cos(aimYaw);
     const dz = Math.sin(aimYaw);
@@ -123,8 +136,9 @@ export class AimIndicator {
 
     const playerToCursorDist = Math.hypot(cursorX - playerX, cursorZ - playerZ);
     const rayDist = Math.max(0, playerToCursorDist - WEAPON_MUZZLE_OFFSET_M);
+    const grid = this.solidGrids.get(activeFloor) ?? this.solidGrids.get(0)!;
 
-    const muzzleBlocked = this.solidGrid.castBulletRay(
+    const muzzleBlocked = grid.castBulletRay(
       playerX,
       playerZ,
       dx,
@@ -134,10 +148,10 @@ export class AimIndicator {
     const hit =
       muzzleBlocked ??
       (rayDist > 1e-4
-        ? this.solidGrid.castBulletRay(muzzleX, muzzleZ, dx, dz, rayDist)
+        ? grid.castBulletRay(muzzleX, muzzleZ, dx, dz, rayDist)
         : null);
 
-    const y = AIM_PLANE_Y;
+    const y = floorToElevationY(activeFloor) + AIM_PLANE_Y;
     this.cursorRing.position.set(cursorX, y, cursorZ);
 
     if (hit) {
@@ -180,7 +194,8 @@ export class AimIndicator {
   public syncDoorStates(openStates: readonly boolean[]): void {
     const len = Math.min(this.doors.length, openStates.length);
     for (let i = 0; i < len; i++) {
-      this.solidGrid.setItemEnabled(this.doors[i].id, !openStates[i]);
+      const d = this.doors[i];
+      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !openStates[i]);
     }
   }
 

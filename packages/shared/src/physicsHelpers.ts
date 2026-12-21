@@ -7,6 +7,25 @@ export const UNARMED_MOVE_SPEED_MULT = 1.05;
 export const SANDEVISTAN_MOVE_SPEED_MULT = 1.35;
 export const MAP_BORDER_THICKNESS_M = 2.0;
 
+/**
+ * Returns sorted unique floor numbers present in a MapDefinition (always including floor 0).
+ */
+export function collectMapFloors(map: MapDefinition): number[] {
+  const floors = new Set<number>([0]);
+  for (const b of map.blocks) {
+    if (b.floor !== undefined) floors.add(b.floor);
+  }
+  for (const d of map.doors ?? []) {
+    floors.add(d.floor);
+  }
+  for (const eb of map.enterableBuildings ?? []) {
+    for (const fl of eb.floors) {
+      floors.add(fl.floor);
+    }
+  }
+  return [...floors].sort((a, b) => a - b);
+}
+
 export function getPlayerFovBonusDeg(loadout: EquippedLoadout): number {
   return loadout.implants.optics?.itemId === 'wide_angle_lens' ? WIDE_ANGLE_FOV_BONUS_DEG : 0;
 }
@@ -67,19 +86,21 @@ export interface RapierDoorHandle {
 }
 
 /**
- * Populates a Rapier2D world with static map block colliders and outer boundary walls
- * attached to a single static RigidBody to keep WASM memory minimal.
+ * Populates a Rapier2D world with static map block colliders for a given floor (default 0)
+ * and outer boundary walls attached to a single static RigidBody to keep WASM memory minimal.
  * Shared between authoritative server simulation and client prediction to guarantee parity.
  */
 export function buildRapierMapColliders(
   rapier: RapierModuleLike,
   world: RapierWorldLike,
-  map: MapDefinition
+  map: MapDefinition,
+  targetFloor = 0
 ): void {
   const staticRoot = world.createRigidBody(rapier.RigidBodyDesc.fixed());
 
   for (const block of map.blocks) {
     if (block.coverType === 'DECOR_ONLY') continue;
+    if ((block.floor ?? 0) !== targetFloor) continue;
     world.createCollider(
       rapier.ColliderDesc.cuboid(block.width * 0.5, block.depth * 0.5)
         .setTranslation(block.x, block.z)
@@ -103,14 +124,19 @@ export function buildRapierMapColliders(
 }
 
 /**
- * Creates toggleable Rapier2D OBB colliders for interactive doors at their true map coordinates.
+ * Creates toggleable Rapier2D OBB colliders for interactive doors at their true map coordinates,
+ * routing each door to its floor's Rapier world when `worldOrResolver` is a floor lookup function.
  */
 export function buildRapierDoorColliders(
   rapier: RapierModuleLike,
-  world: RapierWorldLike,
+  worldOrResolver: RapierWorldLike | ((floor: number) => RapierWorldLike),
   doors: readonly MapDoor[] = []
 ): RapierDoorHandle[] {
+  const resolveWorld =
+    typeof worldOrResolver === 'function' ? worldOrResolver : () => worldOrResolver;
+
   return doors.map((door, index) => {
+    const world = resolveWorld(door.floor);
     const enabled = !door.initiallyOpen;
     const body = world.createRigidBody(
       rapier.RigidBodyDesc.fixed()

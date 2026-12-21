@@ -26,7 +26,7 @@ export function stepExtractionPads(
   for (const pad of extractPads) {
     const playersOnPad: PlayerSession[] = [];
     for (const p of sim.players.values()) {
-      if (!p.alive) continue;
+      if (!p.alive || p.floor !== 0) continue;
       if (Math.hypot(p.x - pad.x, p.z - pad.z) <= pad.radius) {
         playersOnPad.push(p);
         onPadPlayerIds.add(p.id);
@@ -41,7 +41,7 @@ export function stepExtractionPads(
       }
       const threatAngles: number[] = [];
       for (const other of sim.players.values()) {
-        if (!other.alive || other.id === p.id) continue;
+        if (!other.alive || other.id === p.id || other.floor !== 0) continue;
         const d = Math.hypot(other.x - p.x, other.z - p.z);
         if (d <= EXTRACT_PROXIMITY_WARN_M) {
           threatAngles.push(dirToYaw(other.x - p.x, other.z - p.z));
@@ -66,7 +66,7 @@ export function stepExtractionPads(
 
     if (p.extractProgress >= 1.0) {
       p.alive = false;
-      sim.world.removeRigidBody(p.body);
+      sim.removeBodyFromFloor(p.body, p.floor);
       extractedPlayers.push({
         playerId: p.id,
         guestId: p.guestId,
@@ -104,7 +104,7 @@ export function stepExtractionPads(
       for (const pad of activeBeaconPads) {
         globalSoundEvents.push({ x: pad.x, z: pad.z, type: 'EXTRACT_BEACON' });
         const nearby = Array.from(sim.drones.values())
-          .filter((d) => d.alive && d.state !== 'COMBAT')
+          .filter((d) => d.alive && d.floor === 0 && d.state !== 'COMBAT')
           .map((d) => ({ d, distSq: (d.x - pad.x) ** 2 + (d.z - pad.z) ** 2 }))
           .filter((entry) => entry.distSq <= 28 * 28)
           .sort((a, b) => a.distSq - b.distSq)

@@ -58,6 +58,7 @@ export interface BorderWallEntry {
 
 export interface EnterableWallTrimEntry {
   aabb: AABB2D;
+  baseY: number;
   height: number;
   fullMesh: THREE.Mesh;
   stubMesh: THREE.Mesh;
@@ -67,6 +68,8 @@ export interface EnterableWallTrimEntry {
 export interface SlidingDoorVisualEntry {
   doorId: string;
   doorIndex: number;
+  floor: number;
+  baseY: number;
   leafMesh: THREE.Mesh;
   openIndicatorMesh: THREE.Mesh;
   closedIndicatorMesh: THREE.Mesh;
@@ -87,6 +90,45 @@ export interface EnterableExteriorDoorProbe {
   inwardNz: number;
 }
 
+export interface EnterableFloorTierCutaway {
+  floor: number;
+  elevationY: number;
+  ceilingY: number;
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  cos: number;
+  sin: number;
+  tierGroup: THREE.Group;
+  ceilingCapGroup: THREE.Group;
+  wallEntries: EnterableWallTrimEntry[];
+}
+
+export interface EnterableShaftSegmentCutaway {
+  baseY: number;
+  topY: number;
+  shell: MergedBuildingEntry;
+  shadowMesh: THREE.Mesh | null;
+}
+
+export interface WalkableSkybridgeCutawayEntry {
+  bridgeId: string;
+  floor: number;
+  elevationY: number;
+  fromBuildingId: string;
+  toBuildingId: string;
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  cos: number;
+  sin: number;
+  roofMesh: THREE.Mesh;
+  wallEntries: EnterableWallTrimEntry[];
+  isSliced: boolean;
+}
+
 export interface EnterableBuildingCutawayEntry {
   buildingId: string;
   cx: number;
@@ -95,11 +137,11 @@ export interface EnterableBuildingCutawayEntry {
   halfD: number;
   cos: number;
   sin: number;
-  upperShell: MergedBuildingEntry;
-  upperRoofShadowMesh: THREE.Mesh | null;
-  wallEntries: EnterableWallTrimEntry[];
+  floorTiers: EnterableFloorTierCutaway[];
+  shaftSegments: EnterableShaftSegmentCutaway[];
   exteriorDoors: EnterableExteriorDoorProbe[];
-  isInteriorSliced: boolean;
+  skybridgePartnerIdsByFloor: Map<number, string[]>;
+  slicedAtFloor: number | null;
 }
 
 export interface DustWispEntry {

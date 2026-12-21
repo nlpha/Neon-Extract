@@ -74,6 +74,9 @@ if (uFovHalfSize <= 0.0) {
     float edgeDist = max(abs(fovUv.x - 0.5), abs(fovUv.y - 0.5)) * 2.0;
     float edgeFade = 1.0 - smoothstep(0.90, 1.0, edgeDist);
     fovVis = texture2D(uFovMaskTex, vec2(fovUv.x, 1.0 - fovUv.y)).r * edgeFade;
+    if (uPlayerPos.y > 1.5) {
+      fovVis *= smoothstep(uPlayerPos.y - 2.4, uPlayerPos.y - 0.35, vNeWorldPos.y);
+    }
   }
 }
 float luma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -192,7 +195,8 @@ export function createCyberpunkWorldMaterial(
         ${
           contactAO
             ? `
-        float ao = mix(0.68, 1.0, smoothstep(0.0, 0.8, vNeWorldPos.y));
+        float neRelAoY = vNeWorldPos.y >= uPlayerPos.y - 0.15 ? (vNeWorldPos.y - uPlayerPos.y) : vNeWorldPos.y;
+        float ao = mix(0.68, 1.0, smoothstep(0.0, 0.8, neRelAoY));
         gl_FragColor.rgb *= ao;
         `
             : ''
@@ -202,7 +206,7 @@ export function createCyberpunkWorldMaterial(
         vec2 toPlayerXZ = uPlayerPos.xz - vNeWorldPos.xz;
         float toPlayerLen = length(toPlayerXZ);
         float horNormLen = length(vNeWorldNormal.xz);
-        if (vNeWorldPos.y > 0.08 && toPlayerLen > 0.001 && horNormLen > 0.25) {
+        if (vNeWorldPos.y > uPlayerPos.y + 0.08 && toPlayerLen > 0.001 && horNormLen > 0.25) {
           vec2 toPlayerDir = toPlayerXZ / toPlayerLen;
           float facingPlayer = dot(vNeWorldNormal.xz / horNormLen, toPlayerDir);
           if (facingPlayer > 0.05) {
@@ -217,7 +221,7 @@ export function createCyberpunkWorldMaterial(
   };
 
   mat.customProgramCacheKey = () =>
-    `ne-noir-v7-${topSideContrast ? 'tsc' : 'notsc'}-${groundVariation ? 'gv' : 'nogv'}-${contactAO ? 'ao' : 'noao'}-${dimFactor}`;
+    `ne-noir-v8-${topSideContrast ? 'tsc' : 'notsc'}-${groundVariation ? 'gv' : 'nogv'}-${contactAO ? 'ao' : 'noao'}-${dimFactor}`;
   return mat;
 }
 
@@ -253,6 +257,7 @@ export function createNoirDecalMaterial(
     shader.uniforms.uFovMaskTex = sharedUniforms.uFovMaskTex;
     shader.uniforms.uFovCenter = sharedUniforms.uFovCenter;
     shader.uniforms.uFovHalfSize = sharedUniforms.uFovHalfSize;
+    shader.uniforms.uPlayerPos = sharedUniforms.uPlayerPos;
     shader.uniforms.uShadowTint = sharedUniforms.uShadowTint;
     shader.uniforms.uDimFactor = { value: dimFactor };
 
@@ -281,6 +286,7 @@ export function createNoirDecalMaterial(
         uniform sampler2D uFovMaskTex;
         uniform vec2 uFovCenter;
         uniform float uFovHalfSize;
+        uniform vec3 uPlayerPos;
         uniform vec3 uShadowTint;
         uniform float uDimFactor;`
       )
@@ -293,7 +299,7 @@ export function createNoirDecalMaterial(
       );
   };
 
-  mat.customProgramCacheKey = () => `ne-noir-decal-v1-${dimFactor}`;
+  mat.customProgramCacheKey = () => `ne-noir-decal-v2-${dimFactor}`;
   return mat;
 }
 

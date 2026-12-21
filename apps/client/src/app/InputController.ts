@@ -11,7 +11,7 @@ export interface InputControllerContext {
   isActiveRaid: () => boolean;
   isShowcaseMode: () => boolean;
   getPlayerPosition: () => { x: number; z: number };
-  onInteractDoorOrWorld: () => boolean;
+  onInteractDoorOrWorld: (secondary?: boolean) => boolean;
   onToggleShowcaseFov: () => void;
   onExitShowcase: () => void;
 }
@@ -79,7 +79,9 @@ export class InputController {
         if (e.code === 'KeyV') {
           this.ctx.onToggleShowcaseFov();
         } else if (e.code === 'KeyF') {
-          this.ctx.onInteractDoorOrWorld();
+          this.ctx.onInteractDoorOrWorld(false);
+        } else if (e.code === 'KeyG') {
+          this.ctx.onInteractDoorOrWorld(true);
         } else if (e.code === 'Escape') {
           this.ctx.onExitShowcase();
         }
@@ -119,12 +121,14 @@ export class InputController {
         net.sendAction({ type: 'ACTION', action: 'USE_CONSUMABLE', consumableKind: 'MED_STIM' });
       } else if (code === 'Digit4') {
         net.sendAction({ type: 'ACTION', action: 'USE_CONSUMABLE', consumableKind: 'SHIELD_CELL' });
+      } else if (code === 'KeyG') {
+        this.ctx.onInteractDoorOrWorld(true);
       } else if (code === 'KeyF') {
         if (hud.containerOpen) {
           hud.closeContainer();
           return;
         }
-        if (this.ctx.onInteractDoorOrWorld()) {
+        if (this.ctx.onInteractDoorOrWorld(false)) {
           return;
         }
         const playerPos = this.ctx.getPlayerPosition();

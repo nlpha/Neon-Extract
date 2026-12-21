@@ -46,8 +46,12 @@ export class CameraController {
     }
   }
 
-  public getAnchor(): { x: number; z: number } {
-    return { x: this.currentAnchor.x, z: this.currentAnchor.z };
+  public getAnchor(): { x: number; y: number; z: number } {
+    return { x: this.currentAnchor.x, y: this.currentAnchor.y, z: this.currentAnchor.z };
+  }
+
+  public setAimElevationY(elevationY: number): void {
+    this.aimPlane.constant = -(elevationY + AIM_PLANE_Y);
   }
 
   public setFreeCamTransform(anchorX: number, anchorZ: number, height: number, far?: number): void {
@@ -122,7 +126,8 @@ export class CameraController {
     playerX: number,
     playerZ: number,
     cursorWorldX: number,
-    cursorWorldZ: number
+    cursorWorldZ: number,
+    playerElevationY = 0
   ): void {
     // Subtle cursor look-ahead clamped to 1.8m
     let lookDx = (cursorWorldX - playerX) * 0.14;
@@ -133,8 +138,13 @@ export class CameraController {
       lookDz = (lookDz / lookLen) * 1.8;
     }
 
-    this.targetPos.set(playerX + lookDx, 0, playerZ + lookDz);
+    this.setAimElevationY(playerElevationY);
+    this.targetPos.set(playerX + lookDx, playerElevationY, playerZ + lookDz);
     const alpha = 1 - Math.exp(-12 * dtSec);
+    // Snap/fast-track large Express Lift elevation jumps while gliding smoothly across 1F stair transitions
+    if (Math.abs(playerElevationY - this.currentAnchor.y) > 12.0) {
+      this.currentAnchor.y = playerElevationY;
+    }
     this.currentAnchor.lerp(this.targetPos, alpha);
 
     const kickDecay = Math.exp(-KICK_DECAY_RATE * dtSec);
@@ -152,9 +162,10 @@ export class CameraController {
     const offsetX = Math.sin(this.yaw) * effDist;
     const offsetZ = Math.cos(this.yaw) * effDist;
     const ax = this.currentAnchor.x + this.kickX;
+    const ay = this.currentAnchor.y;
     const az = this.currentAnchor.z + this.kickZ;
-    this.camera.position.set(ax + offsetX, effHeight, az + offsetZ);
-    this.camera.lookAt(ax, 0.8, az);
+    this.camera.position.set(ax + offsetX, ay + effHeight, az + offsetZ);
+    this.camera.lookAt(ax, ay + 0.8, az);
   }
 
   public screenToAimPlane(clientX: number, clientY: number, width: number, height: number): { x: number; z: number } {

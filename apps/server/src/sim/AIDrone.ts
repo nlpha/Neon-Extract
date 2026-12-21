@@ -14,6 +14,7 @@ export interface DroneTargetInfo {
   id: string;
   x: number;
   z: number;
+  floor: number;
   camo: boolean;
 }
 
@@ -28,6 +29,7 @@ export class AIDrone {
   public readonly id: string;
   public x: number;
   public z: number;
+  public readonly floor: number;
   public vx = 0;
   public vz = 0;
   public yaw = 0;
@@ -65,11 +67,13 @@ export class AIDrone {
     z: number,
     waypoints: Array<{ x: number; z: number }>,
     body: RAPIER.RigidBody,
-    collider: RAPIER.Collider
+    collider: RAPIER.Collider,
+    floor = 0
   ) {
     this.id = id;
     this.x = x;
     this.z = z;
+    this.floor = floor;
     this.waypoints = waypoints.length > 0 ? waypoints : [{ x, z }];
     this.body = body;
     this.collider = collider;
@@ -111,13 +115,13 @@ export class AIDrone {
       this.shield = Math.min(this.maxShield, this.shield + SHIELD_REGEN_PER_SEC * dtSec);
     }
 
-    // Acquire closest visible player within 17m
+    // Acquire closest visible player on the same floor within 17m
     let bestTarget: DroneTargetInfo | null = null;
     let bestDist = 17.0;
     for (const p of players) {
-      if (p.camo) continue;
+      if (p.camo || p.floor !== this.floor) continue;
       const d = Math.hypot(p.x - this.x, p.z - this.z);
-      if (d <= bestDist && navGrid.hasWallLOS(this.x, this.z, p.x, p.z)) {
+      if (d <= bestDist && navGrid.hasWallLOS(this.x, this.z, p.x, p.z, this.floor)) {
         bestDist = d;
         bestTarget = p;
       }
@@ -127,8 +131,8 @@ export class AIDrone {
       this.state = 'COMBAT';
       this.targetId = bestTarget.id;
     } else if (this.state === 'COMBAT') {
-      // Lost LOS: switch to investigating last known position if target still exists
-      const prev = players.find((p) => p.id === this.targetId && !p.camo);
+      // Lost LOS: switch to investigating last known position if target is still on same floor
+      const prev = players.find((p) => p.id === this.targetId && !p.camo && p.floor === this.floor);
       if (prev) {
         this.state = 'INVESTIGATE';
         this.investigateTarget = { x: prev.x, z: prev.z };
@@ -221,7 +225,7 @@ export class AIDrone {
 
       this.repathTimerSec -= dtSec;
       if (this.repathTimerSec <= 0) {
-        this.path = navGrid.findPath(this.x, this.z, goal.x, goal.z);
+        this.path = navGrid.findPath(this.x, this.z, goal.x, goal.z, this.floor);
         this.repathTimerSec = 0.75;
       }
 

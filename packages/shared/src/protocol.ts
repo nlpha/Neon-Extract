@@ -5,7 +5,12 @@ export type StatusEffect =
   | 'SANDEVISTAN'
   | 'CAMO';
 
-export type ChannelType = 'NONE' | 'MED_STIM' | 'SHIELD_CELL' | 'NEURAL_CACHE';
+export type ChannelType =
+  | 'NONE'
+  | 'MED_STIM'
+  | 'SHIELD_CELL'
+  | 'NEURAL_CACHE'
+  | 'FLOOR_TRANSIT';
 
 export type CyberwareSlotKey = 'optics' | 'subdermal' | 'neural' | 'legs' | 'arms';
 
@@ -116,10 +121,11 @@ export interface ClientActionPacket {
     | 'DROP_ITEM'
     | 'SWAP_SLOTS'
     | 'MOVE_GRID_ITEM'
-    | 'TOGGLE_DOOR';
-  targetEntityId?: string; // For INTERACT_LOOT / OPEN_CONTAINER / TAKE_FROM_CONTAINER / TOGGLE_DOOR
+    | 'TOGGLE_DOOR'
+    | 'USE_TRANSIT';
+  targetEntityId?: string; // For INTERACT_LOOT / OPEN_CONTAINER / TAKE_FROM_CONTAINER / TOGGLE_DOOR / USE_TRANSIT
   fromSlot?: number; // Backpack or container slot index
-  toSlot?: number; // Destination backpack slot index
+  toSlot?: number; // Destination backpack slot index OR target floor number for USE_TRANSIT
   targetLoadoutSlot?: LoadoutSlotKey; // For EQUIP_FROM_BACKPACK / UNEQUIP_TO_BACKPACK
   consumableKind?: 'MED_STIM' | 'SHIELD_CELL'; // For quick-use hotkeys 3 / 4
   instanceId?: string;
@@ -142,6 +148,7 @@ export interface EntitySnapshot {
     | 'ZONE_EFFECT'; // e.g., Aegis Mist smoke cloud
   x: number;
   z: number;
+  floor?: number; // Default 0 (G/F)
   vx?: number; // For walk/sprint animation state
   vz?: number;
   yaw: number;
@@ -177,11 +184,13 @@ export interface CombatEventPacket {
   weaponId?: string;
   damage?: number;
   isShieldHit?: boolean;
+  floor?: number;
 }
 
 export interface SoundEventPacket {
   x: number;
   z: number;
+  floor?: number;
   type:
     | 'FOOTSTEP'
     | 'GUNSHOT'
@@ -189,7 +198,8 @@ export interface SoundEventPacket {
     | 'OS_PULSE'
     | 'EXTRACT_BEACON'
     | 'VAULT_RESTOCK'
-    | 'DOOR_TOGGLE';
+    | 'DOOR_TOGGLE'
+    | 'FLOOR_TRANSIT';
   weaponId?: string;
 }
 
@@ -212,6 +222,8 @@ export interface ServerSnapshotPacket {
   self: {
     x: number;
     z: number;
+    floor?: number; // Authoritative active floor (0 = G/F)
+    transitTargetFloor?: number; // Destination floor while channelType === 'FLOOR_TRANSIT'
     vx: number; // Authoritative velocity for prediction reconciliation
     vz: number;
     moveSpeedMultiplier: number; // Weapon + Sandevistan + Legs modifier

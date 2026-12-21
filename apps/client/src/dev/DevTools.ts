@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   CORP_THEMES,
   SKELETON_STYLES,
+  formatFloorLabel,
   pointInPolygon,
   type CorpTheme,
   type MapDefinition,
@@ -35,6 +36,7 @@ export interface DevHudTelemetry {
   fps: number;
   tick: number | null;
   playerPos: { x: number; z: number } | null;
+  playerFloor?: number;
   cameraPos: { x: number; z: number };
   cameraHeight: number;
 }
@@ -109,6 +111,7 @@ export class DevTools {
   private lastHudUpdateMs = 0;
   private prevSignature = '';
   private doorOpenStates: boolean[] = [];
+  private lastPlayerFloor = 0;
 
   private readonly rootEl: HTMLDivElement;
   private readonly panelEl: HTMLDivElement;
@@ -833,8 +836,9 @@ export class DevTools {
     const hit = findNearestComplex(this.scaleAnalysis.complexes, probePos.x, probePos.z);
     this.nearestComplex = hit ? hit.complex : null;
 
+    this.lastPlayerFloor = telemetry.playerFloor ?? 0;
     const playerStr = telemetry.playerPos
-      ? `${telemetry.playerPos.x.toFixed(1)}, ${telemetry.playerPos.z.toFixed(1)}`
+      ? `${telemetry.playerPos.x.toFixed(1)}, ${telemetry.playerPos.z.toFixed(1)} (${formatFloorLabel(this.lastPlayerFloor)})`
       : '--';
     const camYawDeg = Math.round(((this.camCtrl.yaw * 180) / Math.PI) % 360);
     const zoomTag = !this._freeCamActive && this.camCtrl.devZoom !== 1 ? ` ${this.camCtrl.devZoom.toFixed(1)}x` : '';
@@ -909,9 +913,13 @@ export class DevTools {
     }
 
     const sa = this.scaleAnalysis;
+    const totalFloors = (this.mapDef.enterableBuildings ?? []).reduce(
+      (sum, eb) => sum + eb.floors.length,
+      0
+    );
     const entTag =
       (this.mapDef.enterableBuildings?.length ?? 0) > 0
-        ? ` · ${this.mapDef.enterableBuildings!.length} enterable (${this.mapDef.doors?.length ?? 0} doors)`
+        ? ` · ${this.mapDef.enterableBuildings!.length} enterable (${totalFloors} flrs, ${this.mapDef.doors?.length ?? 0} doors)`
         : '';
     this.scaleValEl.textContent =
       sa.complexes.length > 0
@@ -955,6 +963,7 @@ export class DevTools {
       camZ,
       camYaw: this.camCtrl.yaw,
       playerPos,
+      playerFloor: this.lastPlayerFloor,
       scaleRulerActive: this.scaleRuler.isActive,
       nearestComplex: this.nearestComplex,
       doorOpenStates: this.doorOpenStates,

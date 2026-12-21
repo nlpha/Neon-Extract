@@ -29,8 +29,10 @@ export function isEntityWithinPaddedCull(
   sim: SimState,
   p: PlayerSession,
   ex: number,
-  ez: number
+  ez: number,
+  eFloor = 0
 ): boolean {
+  if (eFloor !== p.floor) return false;
   const dx = ex - p.x;
   const dz = ez - p.z;
   const distSq = dx * dx + dz * dz;
@@ -44,7 +46,7 @@ export function isEntityWithinPaddedCull(
     }
   }
 
-  return sim.navGrid.losGrid.hasEntityLOS(p.x, p.z, ex, ez, 0.55);
+  return sim.navGrid.getLosGrid(p.floor).hasEntityLOS(p.x, p.z, ex, ez, 0.55);
 }
 
 export function buildPlayerSnapshot(
@@ -59,13 +61,14 @@ export function buildPlayerSnapshot(
 
   for (const other of sim.players.values()) {
     if (!other.alive || other.id === p.id) continue;
-    if (!isEntityWithinPaddedCull(sim, p, other.x, other.z)) continue;
+    if (!isEntityWithinPaddedCull(sim, p, other.x, other.z, other.floor)) continue;
     const statuses = buildPlayerStatuses(other);
     visibleEntities.push({
       id: other.id,
       kind: 'PLAYER',
       x: other.x,
       z: other.z,
+      ...(other.floor !== 0 ? { floor: other.floor } : {}),
       vx: other.vx,
       vz: other.vz,
       yaw: other.aimYaw,
@@ -83,12 +86,13 @@ export function buildPlayerSnapshot(
 
   for (const d of sim.drones.values()) {
     if (!d.alive) continue;
-    if (!isEntityWithinPaddedCull(sim, p, d.x, d.z)) continue;
+    if (!isEntityWithinPaddedCull(sim, p, d.x, d.z, d.floor)) continue;
     visibleEntities.push({
       id: d.id,
       kind: 'AI_DRONE',
       x: d.x,
       z: d.z,
+      ...(d.floor !== 0 ? { floor: d.floor } : {}),
       vx: d.vx,
       vz: d.vz,
       yaw: d.yaw,
@@ -100,24 +104,26 @@ export function buildPlayerSnapshot(
   }
 
   for (const loot of sim.loots.values()) {
-    if (!isEntityWithinPaddedCull(sim, p, loot.x, loot.z)) continue;
+    if (!isEntityWithinPaddedCull(sim, p, loot.x, loot.z, loot.floor)) continue;
     visibleEntities.push({
       id: loot.id,
       kind: 'LOOT',
       x: loot.x,
       z: loot.z,
+      ...(loot.floor !== 0 ? { floor: loot.floor } : {}),
       yaw: 0,
       itemId: loot.item?.itemId ?? 'cred_stick',
     });
   }
 
   for (const cont of sim.containers.values()) {
-    if (!isEntityWithinPaddedCull(sim, p, cont.x, cont.z)) continue;
+    if (!isEntityWithinPaddedCull(sim, p, cont.x, cont.z, cont.floor)) continue;
     visibleEntities.push({
       id: cont.id,
       kind: 'LOOT_CONTAINER',
       x: cont.x,
       z: cont.z,
+      ...(cont.floor !== 0 ? { floor: cont.floor } : {}),
       yaw: 0,
       itemId: cont.kind,
     });
@@ -127,6 +133,7 @@ export function buildPlayerSnapshot(
   p.pendingCombatEvents.length = 0;
 
   for (const ev of globalCombatEvents) {
+    if ((ev.floor ?? 0) !== p.floor) continue;
     const nearOrigin = Math.hypot(ev.fromX - p.x, ev.fromZ - p.z) <= SERVER_CULL_RANGE_M;
     const nearEnd =
       ev.toX !== undefined &&
@@ -139,6 +146,8 @@ export function buildPlayerSnapshot(
 
   const soundEvents: SoundEventPacket[] = [];
   for (const sev of globalSoundEvents) {
+    const isGlobalAlert = sev.type === 'EXTRACT_BEACON' || sev.type === 'VAULT_RESTOCK';
+    if (!isGlobalAlert && (sev.floor ?? 0) !== p.floor) continue;
     const d = Math.hypot(sev.x - p.x, sev.z - p.z);
     let radius = 24;
     if (sev.type === 'FOOTSTEP') radius = 14;
@@ -146,7 +155,8 @@ export function buildPlayerSnapshot(
     else if (sev.type === 'OS_PULSE') radius = 22;
     else if (sev.type === 'GUNSHOT') radius = 42;
     else if (sev.type === 'DOOR_TOGGLE') radius = 18;
-    else if (sev.type === 'EXTRACT_BEACON' || sev.type === 'VAULT_RESTOCK') radius = Infinity;
+    else if (sev.type === 'FLOOR_TRANSIT') radius = 22;
+    else if (isGlobalAlert) radius = Infinity;
     if (d <= radius) {
       soundEvents.push(sev);
     }
@@ -181,6 +191,10 @@ export function buildPlayerSnapshot(
     self: {
       x: p.x,
       z: p.z,
+      floor: p.floor,
+      ...(p.channelType === 'FLOOR_TRANSIT' && p.pendingTransitFloor !== null
+        ? { transitTargetFloor: p.pendingTransitFloor }
+        : {}),
       vx: p.vx,
       vz: p.vz,
       moveSpeedMultiplier,

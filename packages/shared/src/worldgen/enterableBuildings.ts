@@ -1,5 +1,4 @@
 import {
-  circleIntersectsOBB,
   distancePointToSegment,
   getBlockAABB,
   getBlockCorners2D,
@@ -8,28 +7,40 @@ import {
   type AABB2D,
   type OBB2D,
 } from '../geometry.js';
-import type {
-  BoulevardCorridor,
-  CardinalSide,
-  CityBlock,
-  CivicPlaza,
-  DoorKind,
-  EnterableBuilding,
-  EnterableBuildingRole,
-  EnterableCore,
-  EnterableRoom,
-  EnterableRoomKind,
-  EnterableUpperWing,
-  MapColliderBlock,
-  MapDoor,
-  Vec2,
+import {
+  STORY_HEIGHT_M,
+  floorToElevationY,
+  type BoulevardCorridor,
+  type CardinalSide,
+  type CityBlock,
+  type CivicPlaza,
+  type DoorKind,
+  type EnterableBuilding,
+  type EnterableBuildingRole,
+  type EnterableCore,
+  type EnterableFloorPlan,
+  type EnterableRoom,
+  type EnterableTransitShaft,
+  type EnterableUpperWing,
+  type MapColliderBlock,
+  type MapDoor,
+  type Skybridge,
+  type Vec2,
 } from '../mapSchema.js';
+import {
+   FLOOR_CORRIDOR_W,
+  chooseFloorVariant,
+  type CoreLocalPlacement,
+  type FloorLocalRect,
+  type SkybridgePortalSlot,
+} from './floorVariants.js';
 import {
   HALF_SIZE,
   clamp,
   pick,
   randRange,
   round2,
+  segmentRotationY,
   type Rng,
 } from './primitives.js';
 import {
@@ -41,7 +52,7 @@ import {
   type LocalFrame,
 } from './population/placement.js';
 
-const CEILING_H = 3.8;
+const CEILING_H = STORY_HEIGHT_M; // 3.8m per floor
 const WALL_T = 0.62;
 const HALF_WALL = WALL_T * 0.5;
 const CORNER_GAP = 0.025;
@@ -51,8 +62,9 @@ const DOOR_HEIGHT = 3.25;
 const BLAST_DOOR_W = 3.2;
 const INTERIOR_DOOR_W = 3.2;
 const CARGO_DOOR_W = 4.6;
-const CORRIDOR_W = 4.2;
-const MIN_ROOM_SPAN = 7.8;
+const CORE_PORTAL_W = 3.6;
+const SKYBRIDGE_CLEAR_W = 3.8;
+const SKYBRIDGE_PARAPET_T = 0.52;
 
 const INDOOR_COVER_TEMPLATES: readonly CoverTemplate[] = [
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 2.6, depth: 1.2, visualHeight: 2.05 },
@@ -61,13 +73,34 @@ const INDOOR_COVER_TEMPLATES: readonly CoverTemplate[] = [
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 2.2, depth: 1.0, visualHeight: 1.05 },
 ];
 
+const ATRIUM_COVER_TEMPLATES: readonly CoverTemplate[] = [
+  { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 4.2, depth: 1.3, visualHeight: 1.15 },
+  { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 2.4, depth: 2.4, visualHeight: 2.2 },
+  { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.2, depth: 1.2, visualHeight: 1.1 },
+];
+
 const WAREHOUSE_INDOOR_TEMPLATES: readonly CoverTemplate[] = [
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 5.2, depth: 2.2, visualHeight: 2.35 },
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 3.4, depth: 1.8, visualHeight: 2.1 },
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.4, depth: 1.2, visualHeight: 1.15 },
 ];
 
+interface PrimaryTowerBounds {
+  wing: MapColliderBlock;
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+  width: number;
+  depth: number;
+  centerU: number;
+  centerV: number;
+  worldFrame: LocalFrame;
+  topY: number;
+}
+
 interface WingClusterCandidate {
+  idKey: string;
   cityBlock: CityBlock;
   role: EnterableBuildingRole;
   wings: MapColliderBlock[];
@@ -77,17 +110,9 @@ interface WingClusterCandidate {
   area: number;
   meshId: string;
   displacedCoverIds: Set<string>;
+  primaryTower: PrimaryTowerBounds | null;
+  coreInBase: CoreLocalPlacement | null;
   score: number;
-}
-
-interface LocalRect {
-  id: number;
-  kind: EnterableRoomKind;
-  isCorridor: boolean;
-  u0: number;
-  u1: number;
-  v0: number;
-  v1: number;
 }
 
 interface WallOpening {
@@ -100,9 +125,32 @@ interface WallOpening {
   slideDir: 1 | -1;
 }
 
+interface ExteriorEntranceSpec {
+  side: CardinalSide;
+  offsetAlong: number;
+  width: number;
+  kind: DoorKind;
+}
+
+interface SharedPartitionEdge {
+  key: string;
+  rectA: FloorLocalRect;
+  rectB: FloorLocalRect;
+  axis: 'H' | 'V';
+  coord: number;
+  s0: number;
+  s1: number;
+  open: boolean;
+  hasDoorLeaf: boolean;
+  doorWidth: number;
+}
+
 export interface CarveEnterableResult {
   enterableBuildings: EnterableBuilding[];
   doors: MapDoor[];
+  transits: EnterableTransitShaft[];
+  walkableSkybridges: Skybridge[];
+  lootSpawns: Array<{ x: number; z: number; tier: 1 | 2 | 3; floor?: number }>;
 }
 
 function makeFrame(cx: number, cz: number, rotY: number): LocalFrame {
@@ -123,6 +171,24 @@ function paddedObbOverlap(a: OBB2D, b: OBB2D, pad: number): boolean {
   );
 }
 
+function makeSegmentOBB(a: Vec2, b: Vec2, width: number, shrinkEnds = 0): OBB2D | null {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len = Math.hypot(dx, dz);
+  const effLen = len - shrinkEnds * 2;
+  if (effLen <= 0.4) return null;
+  const rotationY = segmentRotationY(dx, dz);
+  return {
+    cx: (a.x + b.x) * 0.5,
+    cz: (a.z + b.z) * 0.5,
+    halfW: effLen * 0.5,
+    halfD: width * 0.5,
+    rotationY,
+    cos: Math.cos(rotationY),
+    sin: Math.sin(rotationY),
+  };
+}
+
 function distBlockToPlazaOrBlvd(
   cb: CityBlock,
   plazas: readonly CivicPlaza[],
@@ -135,24 +201,113 @@ function distBlockToPlazaOrBlvd(
   }
   for (const blvd of boulevards) {
     const d =
-      distancePointToSegment(
-        cb.centroid.x,
-        cb.centroid.z,
-        blvd.a.x,
-        blvd.a.z,
-        blvd.b.x,
-        blvd.b.z
-      ) -
+      distancePointToSegment(cb.centroid.x, cb.centroid.z, blvd.a.x, blvd.a.z, blvd.b.x, blvd.b.z) -
       blvd.width * 0.5;
     if (d < best) best = d;
   }
   return best;
 }
 
+function computePrimaryTowerAndCore(
+  role: EnterableBuildingRole,
+  frame: LocalFrame,
+  width: number,
+  depth: number,
+  wings: readonly MapColliderBlock[],
+  rng: Rng
+): { primaryTower: PrimaryTowerBounds | null; coreInBase: CoreLocalPlacement | null } {
+  if (role === 'WAREHOUSE') {
+    return { primaryTower: null, coreInBase: null };
+  }
+
+  let bestTower: PrimaryTowerBounds | null = null;
+  for (const w of wings) {
+    let u0 = Infinity;
+    let u1 = -Infinity;
+    let v0 = Infinity;
+    let v1 = -Infinity;
+    for (const c of getBlockCorners2D(w)) {
+      const loc = toLocal(frame, c.x, c.z);
+      if (loc.x < u0) u0 = loc.x;
+      if (loc.x > u1) u1 = loc.x;
+      if (loc.z < v0) v0 = loc.z;
+      if (loc.z > v1) v1 = loc.z;
+    }
+    const tw = round2(u1 - u0);
+    const td = round2(v1 - v0);
+    if (tw < 18.0 || td < 16.4) continue;
+    if (
+      !bestTower ||
+      w.visualHeight > bestTower.topY + 1.5 ||
+      (Math.abs(w.visualHeight - bestTower.topY) <= 1.5 && tw * td > bestTower.width * bestTower.depth)
+    ) {
+      const centerU = round2((u0 + u1) * 0.5);
+      const centerV = round2((v0 + v1) * 0.5);
+      const wc = toWorld(frame, centerU, centerV);
+      bestTower = {
+        wing: w,
+        u0: round2(u0),
+        u1: round2(u1),
+        v0: round2(v0),
+        v1: round2(v1),
+        width: tw,
+        depth: td,
+        centerU,
+        centerV,
+        worldFrame: makeFrame(wc.x, wc.z, frame.rotY),
+        topY: w.visualHeight,
+      };
+    }
+  }
+
+  // Hollow walk-in core must fit inside BOTH 0F [-hw..hw, -hd..hd] and primaryTower (when present) with >= 4.2m ring corridor
+  const refU0 = bestTower ? bestTower.u0 : -width * 0.5;
+  const refU1 = bestTower ? bestTower.u1 : width * 0.5;
+  const refV0 = bestTower ? bestTower.v0 : -depth * 0.5;
+  const refV1 = bestTower ? bestTower.v1 : depth * 0.5;
+  const refW = refU1 - refU0;
+  const refD = refV1 - refV0;
+
+  const minClearRing = FLOOR_CORRIDOR_W;
+  if (refW < 7.6 + minClearRing * 2 || refD < 7.2 + minClearRing * 2) {
+    return { primaryTower: bestTower, coreInBase: null };
+  }
+
+  const coreW = round2(clamp(refW * 0.28, 7.6, Math.min(10.2, refW - minClearRing * 2)));
+  const coreD = round2(clamp(refD * 0.3, 7.2, Math.min(10.0, refD - minClearRing * 2)));
+  const coreU = round2(
+    clamp(
+      (refU0 + refU1) * 0.5,
+      Math.max(-width * 0.5, refU0) + minClearRing + coreW * 0.5,
+      Math.min(width * 0.5, refU1) - minClearRing - coreW * 0.5
+    )
+  );
+  const coreV = round2(
+    clamp(
+      (refV0 + refV1) * 0.5,
+      Math.max(-depth * 0.5, refV0) + minClearRing + coreD * 0.5,
+      Math.min(depth * 0.5, refV1) - minClearRing - coreD * 0.5
+    )
+  );
+  const expressSide: 'N' | 'S' = rng() < 0.55 ? 'S' : 'N';
+  const stairSide: 'N' | 'S' = expressSide === 'S' ? 'N' : 'S';
+
+  return {
+    primaryTower: bestTower,
+    coreInBase: {
+      u: coreU,
+      v: coreV,
+      w: coreW,
+      d: coreD,
+      expressSide,
+      stairSide,
+    },
+  };
+}
+
 function evaluateUnifiedFootprint(
   cb: CityBlock,
   wings: MapColliderBlock[],
-  allBlocks: readonly MapColliderBlock[],
   allBlockEntries: ReadonlyArray<{ block: MapColliderBlock; aabb: AABB2D; obb: OBB2D }>
 ): {
   frame: LocalFrame;
@@ -234,14 +389,11 @@ function evaluateUnifiedFootprint(
         continue;
       }
       if (paddedObbOverlap(probeOBB, entry.obb, pad)) {
-        if (isWall) {
-          return null;
-        }
+        if (isWall) return null;
         displacedCoverIds.add(entry.block.id);
       }
     }
 
-    // Never displace vast container yards—cap incidental notch cover cleanup to <= 4 props
     if (displacedCoverIds.size > 4) return null;
 
     return {
@@ -253,7 +405,6 @@ function evaluateUnifiedFootprint(
     };
   };
 
-  // Option A: Try full merged multi-wing footprint first; fall back to primary wing if L-notch hits another wall
   if (wings.length > 1) {
     const merged = tryWings(wings);
     if (merged) return merged;
@@ -266,7 +417,8 @@ function collectBlockCandidates(
   cityBlocks: readonly CityBlock[],
   plazas: readonly CivicPlaza[],
   boulevards: readonly BoulevardCorridor[],
-  blocks: readonly MapColliderBlock[]
+  blocks: readonly MapColliderBlock[],
+  rng: Rng
 ): WingClusterCandidate[] {
   const allEntries = blocks.map((block) => ({
     block,
@@ -288,7 +440,6 @@ function collectBlockCandidates(
     );
     if (blockBuildings.length === 0) continue;
 
-    // Group 0.12m-seam attached wings with matching orientation
     const n = blockBuildings.length;
     const parent = new Int32Array(n);
     for (let i = 0; i < n; i++) parent[i] = i;
@@ -328,12 +479,23 @@ function collectBlockCandidates(
         ? 'WAREHOUSE'
         : 'CIVIC_PODIUM';
 
+    let clusterSeq = 1;
     for (const wingGroup of clusters.values()) {
-      const fit = evaluateUnifiedFootprint(cb, wingGroup, blocks, allEntries);
+      const fit = evaluateUnifiedFootprint(cb, wingGroup, allEntries);
       if (!fit) continue;
       const area = fit.width * fit.depth;
       const maxTopY = Math.max(...fit.usedWings.map((w) => w.visualHeight));
-      let score = area + Math.min(maxTopY, 120) * 4;
+      const { primaryTower, coreInBase } = computePrimaryTowerAndCore(
+        role,
+        fit.frame,
+        fit.width,
+        fit.depth,
+        fit.usedWings,
+        rng
+      );
+
+      let score = area + Math.min(maxTopY, 130) * 5;
+      if (primaryTower && coreInBase && primaryTower.topY >= 58) score += 650;
       if (role === 'WAREHOUSE' && cb.blockLayout === 'WAREHOUSE_YARD') {
         score += 1800;
       }
@@ -344,6 +506,7 @@ function collectBlockCandidates(
       }
 
       candidates.push({
+        idKey: `${cb.id}_cand_${clusterSeq++}`,
         cityBlock: cb,
         role,
         wings: fit.usedWings,
@@ -353,6 +516,8 @@ function collectBlockCandidates(
         area,
         meshId: fit.usedWings[0].meshId,
         displacedCoverIds: fit.displacedCoverIds,
+        primaryTower,
+        coreInBase,
         score,
       });
     }
@@ -365,7 +530,6 @@ function selectHotSpotClusters(candidates: readonly WingClusterCandidate[]): Win
   const chosen: WingClusterCandidate[] = [];
   const usedBlockIds = new Set<string>();
 
-  // 1. Flagship HQ in every COMPOUND (3-5 per map)
   const compoundCands = [...candidates]
     .filter((c) => c.role === 'COMPOUND_HQ')
     .sort((a, b) => b.score - a.score);
@@ -380,7 +544,6 @@ function selectHotSpotClusters(candidates: readonly WingClusterCandidate[]): Win
       .filter((c) => c.role !== 'COMPOUND_HQ')
       .every((c) => Math.hypot(c.frame.cx - cand.frame.cx, c.frame.cz - cand.frame.cz) >= minDist);
 
-  // 2. 1-2 Industrial Mega-Warehouses
   const warehouseCands = [...candidates]
     .filter((c) => c.role === 'WAREHOUSE' && c.width >= 25 && c.depth >= 19)
     .sort((a, b) => b.score - a.score);
@@ -395,7 +558,6 @@ function selectHotSpotClusters(candidates: readonly WingClusterCandidate[]): Win
     warehousesPicked++;
   }
 
-  // 3. 1-2 Downtown / Civic Corner Podiums (target total 5-8 enterable hot spots)
   const civicCands = [...candidates]
     .filter((c) => c.role === 'CIVIC_PODIUM' && c.width >= 23 && c.depth >= 18)
     .sort((a, b) => b.score - a.score);
@@ -411,13 +573,6 @@ function selectHotSpotClusters(candidates: readonly WingClusterCandidate[]): Win
   }
 
   return chosen;
-}
-
-interface ExteriorEntranceSpec {
-  side: CardinalSide;
-  offsetAlong: number; // U coordinate for N/S, V coordinate for E/W
-  width: number;
-  kind: DoorKind;
 }
 
 function findExteriorEntrances(
@@ -517,7 +672,7 @@ function findExteriorEntrances(
       const isWarehouseCargoSide =
         role === 'WAREHOUSE' &&
         !picked.some((p) => p.kind === 'CARGO_DOOR') &&
-        ((side === 'N' || side === 'S') ? width >= 22 : depth >= 22);
+        (side === 'N' || side === 'S' ? width >= 22 : depth >= 22);
       const doorKind: DoorKind = isWarehouseCargoSide ? 'CARGO_DOOR' : 'BLAST_DOOR';
       const doorW = doorKind === 'CARGO_DOOR' ? CARGO_DOOR_W : BLAST_DOOR_W;
 
@@ -533,7 +688,6 @@ function findExteriorEntrances(
     if (picked.length >= 2) break;
   }
 
-  // Fallback: allow a second spaced entrance on an already-clear long facade if 3 walls are tight
   if (picked.length < 2) {
     for (const side of sides) {
       const faceSpan = side === 'N' || side === 'S' ? width : depth;
@@ -554,91 +708,7 @@ function findExteriorEntrances(
   return picked;
 }
 
-function subdivideRoomSectorBSP(
-  u0: number,
-  u1: number,
-  v0: number,
-  v1: number,
-  rng: Rng,
-  nextId: () => number,
-  role: EnterableBuildingRole,
-  out: LocalRect[],
-  depth = 0
-): void {
-  const spanU = u1 - u0;
-  const spanV = v1 - v0;
-  if (spanU < 3.2 || spanV < 3.2) return;
-
-  const canSplitU = spanU >= MIN_ROOM_SPAN * 2 + 1.4 && spanU >= 17.2;
-  const canSplitV = spanV >= MIN_ROOM_SPAN * 2 + 1.4 && spanV >= 17.2;
-  const maxDepth = 2;
-
-  if (depth < maxDepth && (canSplitU || canSplitV)) {
-    const splitAlongU =
-      canSplitU && canSplitV
-        ? spanU > spanV * 1.15
-          ? true
-          : spanV > spanU * 1.15
-            ? false
-            : rng() < 0.5
-        : canSplitU;
-
-    if (splitAlongU) {
-      const lo = u0 + MIN_ROOM_SPAN + 0.3;
-      const hi = u1 - MIN_ROOM_SPAN - 0.3;
-      if (hi > lo) {
-        const cut = round2(lo + (hi - lo) * randRange(rng, 0.36, 0.64));
-        subdivideRoomSectorBSP(u0, cut, v0, v1, rng, nextId, role, out, depth + 1);
-        subdivideRoomSectorBSP(cut, u1, v0, v1, rng, nextId, role, out, depth + 1);
-        return;
-      }
-    } else {
-      const lo = v0 + MIN_ROOM_SPAN + 0.3;
-      const hi = v1 - MIN_ROOM_SPAN - 0.3;
-      if (hi > lo) {
-        const cut = round2(lo + (hi - lo) * randRange(rng, 0.36, 0.64));
-        subdivideRoomSectorBSP(u0, u1, v0, cut, rng, nextId, role, out, depth + 1);
-        subdivideRoomSectorBSP(u0, u1, cut, v1, rng, nextId, role, out, depth + 1);
-        return;
-      }
-    }
-  }
-
-  const area = spanU * spanV;
-  const kindPool: EnterableRoomKind[] =
-    role === 'COMPOUND_HQ'
-      ? area >= 110
-        ? ['SERVER_BAY', 'OFFICE', 'SECURITY']
-        : ['SECURITY', 'SERVER_BAY', 'OFFICE', 'STORAGE']
-      : role === 'WAREHOUSE'
-        ? ['STORAGE', 'OFFICE', 'SECURITY']
-        : ['OFFICE', 'LOBBY', 'STORAGE', 'SERVER_BAY'];
-
-  out.push({
-    id: nextId(),
-    kind: pick(kindPool, rng),
-    isCorridor: false,
-    u0,
-    u1,
-    v0,
-    v1,
-  });
-}
-
-interface SharedPartitionEdge {
-  key: string;
-  rectA: LocalRect;
-  rectB: LocalRect;
-  axis: 'H' | 'V'; // 'H' => constant V, U in [s0, s1]; 'V' => constant U, V in [s0, s1]
-  coord: number;
-  s0: number;
-  s1: number;
-  open: boolean;
-  hasDoorLeaf: boolean;
-  doorWidth: number;
-}
-
-function findSharedEdges(rects: readonly LocalRect[]): SharedPartitionEdge[] {
+function findSharedEdges(rects: readonly FloorLocalRect[]): SharedPartitionEdge[] {
   const edges: SharedPartitionEdge[] = [];
   const eps = 0.08;
 
@@ -646,7 +716,6 @@ function findSharedEdges(rects: readonly LocalRect[]): SharedPartitionEdge[] {
     const a = rects[i];
     for (let j = i + 1; j < rects.length; j++) {
       const b = rects[j];
-      // Horizontal shared boundary (constant V)
       if (Math.abs(a.v1 - b.v0) <= eps || Math.abs(b.v1 - a.v0) <= eps) {
         const coord = Math.abs(a.v1 - b.v0) <= eps ? (a.v1 + b.v0) * 0.5 : (b.v1 + a.v0) * 0.5;
         const s0 = Math.max(a.u0, b.u0);
@@ -666,7 +735,6 @@ function findSharedEdges(rects: readonly LocalRect[]): SharedPartitionEdge[] {
           });
         }
       }
-      // Vertical shared boundary (constant U)
       if (Math.abs(a.u1 - b.u0) <= eps || Math.abs(b.u1 - a.u0) <= eps) {
         const coord = Math.abs(a.u1 - b.u0) <= eps ? (a.u1 + b.u0) * 0.5 : (b.u1 + a.u0) * 0.5;
         const s0 = Math.max(a.v0, b.v0);
@@ -692,7 +760,7 @@ function findSharedEdges(rects: readonly LocalRect[]): SharedPartitionEdge[] {
 }
 
 function connectRectGraph(
-  rects: readonly LocalRect[],
+  rects: readonly FloorLocalRect[],
   edges: SharedPartitionEdge[],
   hw: number,
   hd: number,
@@ -705,12 +773,11 @@ function connectRectGraph(
     return Math.min(e.s1 - CORNER_GAP, limHi) - Math.max(e.s0 + CORNER_GAP, limLo);
   };
 
-  // 1. All corridor segments seamlessly merge where they meet (open archway, no wall between corridor strips)
   for (const e of edges) {
-    if (e.rectA.isCorridor && e.rectB.isCorridor && usableSpan(e) >= 2.8) {
+    if (e.rectA.isCorridor && e.rectB.isCorridor && usableSpan(e) >= 2.6) {
       e.open = true;
       e.hasDoorLeaf = false;
-      e.doorWidth = round2(Math.max(2.8, usableSpan(e) - 0.1));
+      e.doorWidth = round2(Math.max(2.6, usableSpan(e) - 0.1));
     }
   }
 
@@ -723,7 +790,6 @@ function connectRectGraph(
 
   const minDoorUsableSpan = INTERIOR_DOOR_W + 0.55;
 
-  // 2. Spanning tree: connect every room to the corridor/cargo network
   let progress = true;
   while (connected.size < rects.length && progress) {
     progress = false;
@@ -755,20 +821,20 @@ function connectRectGraph(
     progress = true;
   }
 
-  // Fallback for any compact room whose longest shared wall has 3.05-3.7m usable span
   if (connected.size < rects.length) {
     let fallbackProgress = true;
     while (connected.size < rects.length && fallbackProgress) {
       fallbackProgress = false;
       for (const e of edges) {
-        if (e.open || usableSpan(e) < 3.05) continue;
+        if (e.open || usableSpan(e) < 2.95) continue;
         const aIn = connected.has(e.rectA.id);
         const bIn = connected.has(e.rectB.id);
         if (aIn !== bIn) {
           e.open = true;
           e.hasDoorLeaf = true;
-          e.doorWidth = 2.7;
+          e.doorWidth = 2.65;
           connected.add(e.rectA.id);
+          connected.add(chosenRoomId(e));
           connected.add(e.rectB.id);
           fallbackProgress = true;
         }
@@ -776,233 +842,25 @@ function connectRectGraph(
     }
   }
 
-  // 3. Add loop doorways (~55% of remaining eligible Room<->Room & Room<->Corridor walls) for flanking gameplay
   for (const e of edges) {
     if (e.open) continue;
     if (usableSpan(e) < minDoorUsableSpan + 0.25) continue;
-    const touchesCargo = e.rectA.kind === 'CARGO_HALL' || e.rectB.kind === 'CARGO_HALL';
-    const chance = touchesCargo ? 0.45 : 0.55;
+    const touchesCargoOrAtrium =
+      e.rectA.kind === 'CARGO_HALL' ||
+      e.rectB.kind === 'CARGO_HALL' ||
+      e.rectA.kind === 'ATRIUM' ||
+      e.rectB.kind === 'ATRIUM';
+    const chance = touchesCargoOrAtrium ? 0.48 : 0.55;
     if (rng() < chance) {
       e.open = true;
-      e.hasDoorLeaf = touchesCargo ? true : rng() < 0.86;
+      e.hasDoorLeaf = touchesCargoOrAtrium ? true : rng() < 0.86;
       e.doorWidth = INTERIOR_DOOR_W;
     }
   }
 }
 
-function buildCitadelRects(
-  width: number,
-  depth: number,
-  role: EnterableBuildingRole,
-  rng: Rng
-): {
-  rects: LocalRect[];
-  coreLocal: { w: number; d: number; expressSide: CardinalSide } | null;
-  preferredDoorSlots: Record<CardinalSide, number[]>;
-} {
-  const hw = width * 0.5;
-  const hd = depth * 0.5;
-  let seq = 1;
-  const nextId = (): number => seq++;
-  const rects: LocalRect[] = [];
-
-  const hasCore = width >= 27.0 && depth >= 23.0;
-  let coreLocal: { w: number; d: number; expressSide: CardinalSide } | null = null;
-
-  if (hasCore) {
-    const coreW = round2(clamp(width * 0.19, 6.4, 11.2));
-    const coreD = round2(clamp(depth * 0.19, 6.0, 10.0));
-    const expressSide: CardinalSide = pick(['S', 'N', 'W', 'E'] as const, rng);
-    coreLocal = { w: coreW, d: coreD, expressSide };
-
-    const cU = coreW * 0.5;
-    const cV = coreD * 0.5;
-    const rU = round2(Math.min(hw, cU + CORRIDOR_W));
-    const rV = round2(Math.min(hd, cV + CORRIDOR_W));
-
-    // 4 segments of the Core Ring Corridor wrapping [-cU..cU] x [-cV..cV]
-    rects.push(
-      { id: nextId(), kind: 'CORE_RING', isCorridor: true, u0: -rU, u1: rU, v0: -rV, v1: -cV },
-      { id: nextId(), kind: 'CORE_RING', isCorridor: true, u0: -rU, u1: rU, v0: cV, v1: rV },
-      { id: nextId(), kind: 'CORE_RING', isCorridor: true, u0: -rU, u1: -cU, v0: -cV, v1: cV },
-      { id: nextId(), kind: 'CORE_RING', isCorridor: true, u0: cU, u1: rU, v0: -cV, v1: cV }
-    );
-
-    const hCorr = CORRIDOR_W * 0.5;
-    const remU = hw - rU;
-    const remV = hd - rV;
-
-    // North & South outer bands (split by N-S radial lobby hall at u = 0)
-    if (remV >= MIN_ROOM_SPAN) {
-      rects.push(
-        { id: nextId(), kind: 'LOBBY', isCorridor: true, u0: -hCorr, u1: hCorr, v0: -hd, v1: -rV },
-        { id: nextId(), kind: 'LOBBY', isCorridor: true, u0: -hCorr, u1: hCorr, v0: rV, v1: hd }
-      );
-      if (remU >= MIN_ROOM_SPAN) {
-        subdivideRoomSectorBSP(-hw, -hCorr, -hd, -rV, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(hCorr, hw, -hd, -rV, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(-hw, -hCorr, rV, hd, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(hCorr, hw, rV, hd, rng, nextId, role, rects);
-
-        if (rV - hCorr >= MIN_ROOM_SPAN) {
-          // West & East radial entry halls at v = 0, plus 4 spacious flank room suites
-          rects.push(
-            { id: nextId(), kind: 'CORRIDOR', isCorridor: true, u0: -hw, u1: -rU, v0: -hCorr, v1: hCorr },
-            { id: nextId(), kind: 'CORRIDOR', isCorridor: true, u0: rU, u1: hw, v0: -hCorr, v1: hCorr }
-          );
-          subdivideRoomSectorBSP(-hw, -rU, -rV, -hCorr, rng, nextId, role, rects);
-          subdivideRoomSectorBSP(-hw, -rU, hCorr, rV, rng, nextId, role, rects);
-          subdivideRoomSectorBSP(rU, hw, -rV, -hCorr, rng, nextId, role, rects);
-          subdivideRoomSectorBSP(rU, hw, hCorr, rV, rng, nextId, role, rects);
-        } else {
-          // Compact core depth: subdivide full [-rV .. +rV] West & East side bands directly (14m+ tall rooms)
-          subdivideRoomSectorBSP(-hw, -rU, -rV, rV, rng, nextId, role, rects);
-          subdivideRoomSectorBSP(rU, hw, -rV, rV, rng, nextId, role, rects);
-        }
-      } else {
-        // Expand ring horizontally to outer wall; subdivide North & South quadrants
-        for (const r of rects) {
-          if (r.kind === 'CORE_RING') {
-            if (r.u0 === -rU) r.u0 = -hw;
-            if (r.u1 === rU) r.u1 = hw;
-          }
-        }
-        subdivideRoomSectorBSP(-hw, -hCorr, -hd, -rV, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(hCorr, hw, -hd, -rV, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(-hw, -hCorr, rV, hd, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(hCorr, hw, rV, hd, rng, nextId, role, rects);
-      }
-    } else {
-      // Narrow depth: expand ring vertically to outer N/S facades, subdivide West & East wings
-      for (const r of rects) {
-        if (r.kind === 'CORE_RING') {
-          if (r.v0 === -rV) r.v0 = -hd;
-          if (r.v1 === rV) r.v1 = hd;
-        }
-      }
-      if (remU >= MIN_ROOM_SPAN) {
-        rects.push(
-          { id: nextId(), kind: 'CORRIDOR', isCorridor: true, u0: -hw, u1: -rU, v0: -hCorr, v1: hCorr },
-          { id: nextId(), kind: 'CORRIDOR', isCorridor: true, u0: rU, u1: hw, v0: -hCorr, v1: hCorr }
-        );
-        subdivideRoomSectorBSP(-hw, -rU, -hd, -hCorr, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(-hw, -rU, hCorr, hd, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(rU, hw, -hd, -hCorr, rng, nextId, role, rects);
-        subdivideRoomSectorBSP(rU, hw, hCorr, hd, rng, nextId, role, rects);
-      }
-    }
-  } else {
-    // Compact podium (22-27m): cross-corridor spine + 4 corner room suites
-    const hCorr = CORRIDOR_W * 0.5;
-    rects.push(
-      { id: nextId(), kind: 'LOBBY', isCorridor: true, u0: -hw, u1: hw, v0: -hCorr, v1: hCorr },
-      { id: nextId(), kind: 'CORRIDOR', isCorridor: true, u0: -hCorr, u1: hCorr, v0: -hd, v1: -hCorr },
-      { id: nextId(), kind: 'CORRIDOR', isCorridor: true, u0: -hCorr, u1: hCorr, v0: hCorr, v1: hd }
-    );
-    subdivideRoomSectorBSP(-hw, -hCorr, -hd, -hCorr, rng, nextId, role, rects);
-    subdivideRoomSectorBSP(hCorr, hw, -hd, -hCorr, rng, nextId, role, rects);
-    subdivideRoomSectorBSP(-hw, -hCorr, hCorr, hd, rng, nextId, role, rects);
-    subdivideRoomSectorBSP(hCorr, hw, hCorr, hd, rng, nextId, role, rects);
-  }
-
-  return {
-    rects,
-    coreLocal,
-    preferredDoorSlots: {
-      N: [0, -round2(width * 0.27), round2(width * 0.27)],
-      S: [0, round2(width * 0.27), -round2(width * 0.27)],
-      W: [0, -round2(depth * 0.27), round2(depth * 0.27)],
-      E: [0, round2(depth * 0.27), -round2(depth * 0.27)],
-    },
-  };
-}
-
-function buildWarehouseRects(
-  width: number,
-  depth: number,
-  rng: Rng
-): {
-  rects: LocalRect[];
-  preferredDoorSlots: Record<CardinalSide, number[]>;
-} {
-  const hw = width * 0.5;
-  const hd = depth * 0.5;
-  let seq = 1;
-  const nextId = (): number => seq++;
-  const rects: LocalRect[] = [];
-  const hCorr = CORRIDOR_W * 0.5;
-
-  if (width >= depth) {
-    // Cargo Hall on -U half, Multi-Room Office/Cage Labyrinth on +U half
-    const splitU = round2(width * randRange(rng, -0.04, 0.06));
-    const cargoCenterU = round2((-hw + splitU) * 0.5);
-    const officeCenterU = round2((splitU + hw) * 0.5);
-    rects.push({
-      id: nextId(),
-      kind: 'CARGO_HALL',
-      isCorridor: true,
-      u0: -hw,
-      u1: splitU,
-      v0: -hd,
-      v1: hd,
-    });
-    rects.push({
-      id: nextId(),
-      kind: 'CORRIDOR',
-      isCorridor: true,
-      u0: splitU,
-      u1: hw,
-      v0: -hCorr,
-      v1: hCorr,
-    });
-    subdivideRoomSectorBSP(splitU, hw, -hd, -hCorr, rng, nextId, 'WAREHOUSE', rects);
-    subdivideRoomSectorBSP(splitU, hw, hCorr, hd, rng, nextId, 'WAREHOUSE', rects);
-
-    return {
-      rects,
-      preferredDoorSlots: {
-        N: [cargoCenterU, officeCenterU, 0],
-        S: [cargoCenterU, officeCenterU, 0],
-        W: [0, -round2(depth * 0.25), round2(depth * 0.25)],
-        E: [0, round2(depth * 0.25), -round2(depth * 0.25)],
-      },
-    };
-  } else {
-    // Cargo Hall on -V half, Multi-Room Office/Cage Labyrinth on +V half
-    const splitV = round2(depth * randRange(rng, -0.04, 0.06));
-    const cargoCenterV = round2((-hd + splitV) * 0.5);
-    const officeCenterV = round2((splitV + hd) * 0.5);
-    rects.push({
-      id: nextId(),
-      kind: 'CARGO_HALL',
-      isCorridor: true,
-      u0: -hw,
-      u1: hw,
-      v0: -hd,
-      v1: splitV,
-    });
-    rects.push({
-      id: nextId(),
-      kind: 'CORRIDOR',
-      isCorridor: true,
-      u0: -hCorr,
-      u1: hCorr,
-      v0: splitV,
-      v1: hd,
-    });
-    subdivideRoomSectorBSP(-hw, -hCorr, splitV, hd, rng, nextId, 'WAREHOUSE', rects);
-    subdivideRoomSectorBSP(hCorr, hw, splitV, hd, rng, nextId, 'WAREHOUSE', rects);
-
-    return {
-      rects,
-      preferredDoorSlots: {
-        N: [0, -round2(width * 0.25), round2(width * 0.25)],
-        S: [0, round2(width * 0.25), -round2(width * 0.25)],
-        W: [cargoCenterV, officeCenterV, 0],
-        E: [cargoCenterV, officeCenterV, 0],
-      },
-    };
-  }
+function chosenRoomId(e: SharedPartitionEdge): number {
+  return e.rectA.id;
 }
 
 function emitSegmentedWall(
@@ -1013,6 +871,8 @@ function emitSegmentedWall(
   end: number,
   openings: readonly WallOpening[],
   bldgId: string,
+  floor: number,
+  wallMeshId: string,
   nextWallId: () => string,
   nextDoorId: () => string,
   commitWall: (blk: MapColliderBlock) => void,
@@ -1034,7 +894,7 @@ function emitSegmentedWall(
       const wp = axis === 'H' ? toWorld(frame, mid, coord) : toWorld(frame, coord, mid);
       commitWall({
         id: nextWallId(),
-        meshId: 'enterable_wall',
+        meshId: wallMeshId,
         x: wp.x,
         z: wp.z,
         width: axis === 'H' ? segLen : WALL_T,
@@ -1042,6 +902,7 @@ function emitSegmentedWall(
         visualHeight: CEILING_H,
         rotationY: frame.rotY,
         coverType: 'FULL_WALL',
+        ...(floor !== 0 ? { floor } : {}),
       });
     }
 
@@ -1051,7 +912,7 @@ function emitSegmentedWall(
       commitDoor({
         id: nextDoorId(),
         buildingId: bldgId,
-        floor: 0,
+        floor,
         kind: op.doorKind,
         lockKind: 'NONE',
         x: dp.x,
@@ -1075,7 +936,7 @@ function emitSegmentedWall(
     const wp = axis === 'H' ? toWorld(frame, mid, coord) : toWorld(frame, coord, mid);
     commitWall({
       id: nextWallId(),
-      meshId: 'enterable_wall',
+      meshId: wallMeshId,
       x: wp.x,
       z: wp.z,
       width: axis === 'H' ? segLen : WALL_T,
@@ -1083,22 +944,27 @@ function emitSegmentedWall(
       visualHeight: CEILING_H,
       rotationY: frame.rotY,
       coverType: 'FULL_WALL',
+      ...(floor !== 0 ? { floor } : {}),
     });
   }
 }
 
-function populateIndoorCover(
+function populateIndoorCoverAndLoot(
   bldgPrefix: string,
+  floor: number,
+  role: EnterableBuildingRole,
   frame: LocalFrame,
-  rects: readonly LocalRect[],
+  rects: readonly FloorLocalRect[],
   doorLocals: ReadonlyArray<{ u: number; v: number; clearR: number }>,
-  buildingWallObbs: readonly OBB2D[],
+  floorWallObbs: readonly OBB2D[],
   rng: Rng,
-  commitCover: (blk: MapColliderBlock) => void
+  commitCover: (blk: MapColliderBlock) => void,
+  commitLoot: (ls: { x: number; z: number; tier: 1 | 2 | 3; floor?: number }) => void
 ): void {
   let covSeq = 1;
+  const placedCoverObbs: OBB2D[] = [];
 
-  const isClear = (lu: number, lv: number, w: number, d: number, rotOff: number): boolean => {
+  const isClear = (lu: number, lv: number, w: number, d: number, rotOff: number, wallPad = 3.55): boolean => {
     const rCheck = Math.hypot(w, d) * 0.5;
     for (const dl of doorLocals) {
       if (Math.hypot(lu - dl.u, lv - dl.v) < dl.clearR + rCheck) return false;
@@ -1115,11 +981,18 @@ function populateIndoorCover(
       rotationY: frame.rotY + rotOff,
       coverType: 'LOW_COVER',
     });
-    for (const wObb of buildingWallObbs) {
-      if (paddedObbOverlap(candObb, wObb, 3.55)) return false;
+    for (const wObb of floorWallObbs) {
+      if (paddedObbOverlap(candObb, wObb, wallPad)) return false;
+    }
+    for (const pObb of placedCoverObbs) {
+      if (paddedObbOverlap(candObb, pObb, 3.55)) return false;
     }
     return true;
   };
+
+  let lootCountOnFloor = 0;
+  const maxLootOnFloor = floor > 1 ? 3 : 2;
+  const baseTier: 1 | 2 | 3 = floor > 1 ? 3 : floor === 1 ? 2 : role === 'COMPOUND_HQ' ? 2 : 1;
 
   for (const r of rects) {
     const spanU = r.u1 - r.u0;
@@ -1128,7 +1001,6 @@ function populateIndoorCover(
     const midV = (r.v0 + r.v1) * 0.5;
 
     if (r.kind === 'CARGO_HALL' && spanU >= 13 && spanV >= 13) {
-      const placedInCargo: OBB2D[] = [];
       const rowsAlongU = spanU >= spanV;
       const along = rowsAlongU ? spanU : spanV;
       const across = rowsAlongU ? spanV : spanU;
@@ -1149,7 +1021,7 @@ function populateIndoorCover(
           if (!isClear(lu, lv, tmpl.width, tmpl.depth, rotOff)) continue;
           const wp = toWorld(frame, lu, lv);
           const cand: MapColliderBlock = {
-            id: `${bldgPrefix}_icov_${covSeq}`,
+            id: `${bldgPrefix}_f${floor}_icov_${covSeq++}`,
             meshId: tmpl.meshId,
             x: wp.x,
             z: wp.z,
@@ -1158,43 +1030,332 @@ function populateIndoorCover(
             visualHeight: tmpl.visualHeight,
             rotationY: round2(frame.rotY + rotOff),
             coverType: tmpl.coverType,
+            ...(floor !== 0 ? { floor } : {}),
           };
-          const candObb = getBlockOBB(cand);
-          if (placedInCargo.some((p) => paddedObbOverlap(candObb, p, 3.55))) continue;
-          placedInCargo.push(candObb);
+          placedCoverObbs.push(getBlockOBB(cand));
           commitCover(cand);
-          covSeq++;
         }
       }
       continue;
     }
 
-    if (r.isCorridor) continue;
-    if (spanU < 9.6 || spanV < 9.2) continue;
-    if (rng() < 0.22) continue;
+    // Spacious Corporate Atrium / Grand Lobby reception desk & pillar islands
+    if (r.kind === 'ATRIUM' && spanU >= 14 && spanV >= 11) {
+      const alongU = spanU >= spanV;
+      const spanLong = alongU ? spanU : spanV;
+      const slots = spanLong >= 28 ? [-spanLong * 0.24, spanLong * 0.24] : [0];
+      for (const s of slots) {
+        const lu = midU + (alongU ? s : 0);
+        const lv = midV + (alongU ? 0 : s);
+        const tmpl = pick(ATRIUM_COVER_TEMPLATES, rng);
+        const rotOff = alongU ? 0 : Math.PI * 0.5;
+        if (!isClear(lu, lv, tmpl.width, tmpl.depth, rotOff, 3.85)) continue;
+        const wp = toWorld(frame, lu, lv);
+        const cand: MapColliderBlock = {
+          id: `${bldgPrefix}_f${floor}_icov_${covSeq++}`,
+          meshId: tmpl.meshId,
+          x: wp.x,
+          z: wp.z,
+          width: tmpl.width,
+          depth: tmpl.depth,
+          visualHeight: tmpl.visualHeight,
+          rotationY: round2(frame.rotY + rotOff),
+          coverType: tmpl.coverType,
+          ...(floor !== 0 ? { floor } : {}),
+        };
+        placedCoverObbs.push(getBlockOBB(cand));
+        commitCover(cand);
+      }
+      continue;
+    }
 
-    const tmpl = pick(INDOOR_COVER_TEMPLATES, rng);
-    const rotOff = spanU >= spanV ? 0 : Math.PI * 0.5;
-    if (!isClear(midU, midV, tmpl.width, tmpl.depth, rotOff)) continue;
-    const wp = toWorld(frame, midU, midV);
-    commitCover({
-      id: `${bldgPrefix}_icov_${covSeq++}`,
-      meshId: tmpl.meshId,
-      x: wp.x,
-      z: wp.z,
-      width: tmpl.width,
-      depth: tmpl.depth,
-      visualHeight: tmpl.visualHeight,
-      rotationY: round2(frame.rotY + rotOff),
-      coverType: tmpl.coverType,
-    });
+    if (r.isCorridor) continue;
+
+    let placedPropAtMid = false;
+    if (spanU >= 9.6 && spanV >= 9.2 && rng() >= 0.22) {
+      const tmpl = pick(INDOOR_COVER_TEMPLATES, rng);
+      const rotOff = spanU >= spanV ? 0 : Math.PI * 0.5;
+      if (isClear(midU, midV, tmpl.width, tmpl.depth, rotOff)) {
+        const wp = toWorld(frame, midU, midV);
+        const cand: MapColliderBlock = {
+          id: `${bldgPrefix}_f${floor}_icov_${covSeq++}`,
+          meshId: tmpl.meshId,
+          x: wp.x,
+          z: wp.z,
+          width: tmpl.width,
+          depth: tmpl.depth,
+          visualHeight: tmpl.visualHeight,
+          rotationY: round2(frame.rotY + rotOff),
+          coverType: tmpl.coverType,
+          ...(floor !== 0 ? { floor } : {}),
+        };
+        placedCoverObbs.push(getBlockOBB(cand));
+        commitCover(cand);
+        placedPropAtMid = true;
+      }
+    }
+
+    const highValueRoom =
+      r.kind === 'VAULT_HALL' || r.kind === 'LAB' || r.kind === 'SERVER_BAY' || r.kind === 'SECURITY';
+    if (lootCountOnFloor < maxLootOnFloor && (highValueRoom || rng() < 0.45) && spanU >= 7.2 && spanV >= 7.2) {
+      const lU = placedPropAtMid ? midU + (spanU >= spanV ? 2.2 : 0) : midU;
+      const lV = placedPropAtMid ? midV + (spanU >= spanV ? 0 : 2.2) : midV;
+      if (isClear(lU, lV, 0.9, 0.9, 0, 1.4)) {
+        const wp = toWorld(frame, lU, lV);
+        commitLoot({
+          x: wp.x,
+          z: wp.z,
+          tier: highValueRoom ? baseTier : (Math.max(1, baseTier - 1) as 1 | 2 | 3),
+          ...(floor !== 0 ? { floor } : {}),
+        });
+        lootCountOnFloor++;
+      }
+    }
   }
 }
 
+interface HighSkybridgePairing {
+  candAIdx: number;
+  candBIdx: number;
+  sharedFloor: number;
+  sideA: CardinalSide;
+  offsetA: number;
+  facePtA: Vec2;
+  sideB: CardinalSide;
+  offsetB: number;
+  facePtB: Vec2;
+  nx: number;
+  nz: number;
+  span: number;
+  endInset: number;
+  rotationY: number;
+}
+
+function getLocalFrameFaces(
+  frame: LocalFrame,
+  width: number,
+  depth: number
+): Array<{ side: CardinalSide; cx: number; cz: number; nx: number; nz: number; tx: number; tz: number; span: number }> {
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  // Local +U -> (cos, -sin), Local +V -> (sin, cos)
+  const ux = frame.cos;
+  const uz = -frame.sin;
+  const vx = frame.sin;
+  const vz = frame.cos;
+  return [
+    { side: 'N', cx: frame.cx - vx * hd, cz: frame.cz - vz * hd, nx: -vx, nz: -vz, tx: ux, tz: uz, span: width },
+    { side: 'S', cx: frame.cx + vx * hd, cz: frame.cz + vz * hd, nx: vx, nz: vz, tx: ux, tz: uz, span: width },
+    { side: 'W', cx: frame.cx - ux * hw, cz: frame.cz - uz * hw, nx: -ux, nz: -uz, tx: vx, tz: vz, span: depth },
+    { side: 'E', cx: frame.cx + ux * hw, cz: frame.cz + uz * hw, nx: ux, nz: uz, tx: vx, tz: vz, span: depth },
+  ];
+}
+
+function pairWalkableHighSkybridges(
+  selected: WingClusterCandidate[],
+  allCandidates: readonly WingClusterCandidate[],
+  validCandKeys: ReadonlySet<string>,
+  allBlocks: readonly MapColliderBlock[],
+  rng: Rng
+): HighSkybridgePairing[] {
+  const tallWallEntries = allBlocks
+    .filter((b) => b.coverType === 'FULL_WALL' && b.visualHeight >= 45.0)
+    .map((block) => ({ block, obb: getBlockOBB(block) }));
+
+  const tryMatchPair = (
+    cA: WingClusterCandidate,
+    idxA: number,
+    cB: WingClusterCandidate,
+    idxB: number
+  ): (HighSkybridgePairing & { score: number }) | null => {
+    if (!cA.primaryTower || !cA.coreInBase || !cB.primaryTower || !cB.coreInBase) return null;
+    const tA = cA.primaryTower;
+    const tB = cB.primaryTower;
+    const maxFloorA = Math.min(36, Math.floor((tA.topY - 5.0) / CEILING_H));
+    const maxFloorB = Math.min(36, Math.floor((tB.topY - 5.0) / CEILING_H));
+    const maxShared = Math.min(maxFloorA, maxFloorB);
+    if (maxShared < 14) return null;
+
+    const centerDist = Math.hypot(tB.worldFrame.cx - tA.worldFrame.cx, tB.worldFrame.cz - tA.worldFrame.cz);
+    if (centerDist > (tA.width + tA.depth + tB.width + tB.depth) * 0.5 + 32) return null;
+
+    const sharedFloor = clamp(Math.round(maxShared - randRange(rng, 0, 2.2)), 14, maxShared);
+    const elevY = floorToElevationY(sharedFloor);
+    const wingIdsAB = new Set([...cA.wings.map((w) => w.id), ...cB.wings.map((w) => w.id)]);
+
+    const facesA = getLocalFrameFaces(tA.worldFrame, tA.width, tA.depth);
+    const facesB = getLocalFrameFaces(tB.worldFrame, tB.width, tB.depth);
+
+    let best: (HighSkybridgePairing & { score: number }) | null = null;
+    const cornerMargin = BLAST_DOOR_W * 0.5 + 2.2;
+
+    for (const fA of facesA) {
+      if (fA.span < cornerMargin * 2 + 1.0) continue;
+      const hwA = fA.span * 0.5 - cornerMargin;
+
+      for (const fB of facesB) {
+        if (fB.span < cornerMargin * 2 + 1.0) continue;
+        const faceDot = fA.nx * fB.nx + fA.nz * fB.nz;
+        // Require nearly parallel opposing tower faces (<= ~6 deg) so parapet ends stay < 0.42m from both facades without overlapping
+        if (faceDot > -0.9945) continue;
+        const angleRad = Math.acos(clamp(-faceDot, 0, 1));
+        const endInset = round2((SKYBRIDGE_CLEAR_W * 0.5 + SKYBRIDGE_PARAPET_T) * Math.sin(angleRad) + 0.12);
+
+        const relX = fB.cx - fA.cx;
+        const relZ = fB.cz - fA.cz;
+        const perp = relX * fA.nx + relZ * fA.nz;
+        if (perp < 4.4 || perp > 26.0) continue;
+
+        const alignSign = fA.tx * fB.tx + fA.tz * fB.tz >= 0 ? 1 : -1;
+        const latB = relX * fA.tx + relZ * fA.tz;
+        const hwB = fB.span * 0.5 - cornerMargin;
+        const ovLo = Math.max(-hwA, latB - hwB);
+        const ovHi = Math.min(hwA, latB + hwB);
+        if (ovHi < ovLo) continue;
+
+        const offsetA = round2((ovLo + ovHi) * 0.5);
+        const facePtA: Vec2 = {
+          x: fA.cx + fA.tx * offsetA,
+          z: fA.cz + fA.tz * offsetA,
+        };
+        const span = ((fB.cx - facePtA.x) * fB.nx + (fB.cz - facePtA.z) * fB.nz) / faceDot;
+        if (span < 4.4 || span > 26.0) continue;
+
+        const facePtB: Vec2 = {
+          x: facePtA.x + fA.nx * span,
+          z: facePtA.z + fA.nz * span,
+        };
+        const offsetB = round2((facePtB.x - fB.cx) * fB.tx + (facePtB.z - fB.cz) * fB.tz);
+        if (Math.abs(offsetB) > hwB + 0.15) continue;
+        void alignSign;
+
+        const bridgeObb = makeSegmentOBB(
+          facePtA,
+          facePtB,
+          SKYBRIDGE_CLEAR_W + SKYBRIDGE_PARAPET_T * 2 + 0.6,
+          0.35
+        );
+        if (!bridgeObb) continue;
+
+        // Verify no third tall building (or stepped wing of A/B taller than elevY - 1.5m) blocks the bridge span
+        let blocked = false;
+        for (const other of tallWallEntries) {
+          if (other.block.id === tA.wing.id || other.block.id === tB.wing.id) continue;
+          if (other.block.visualHeight < elevY - 1.5) continue;
+          if (wingIdsAB.has(other.block.id) && other.block.visualHeight < elevY - 0.5) continue;
+          if (obbsStrictOverlap(bridgeObb, other.obb, 1e-3)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+
+        const score = 100 - Math.abs(span - 12) + sharedFloor * 0.8;
+        if (!best || score > best.score) {
+          best = {
+            candAIdx: idxA,
+            candBIdx: idxB,
+            sharedFloor,
+            sideA: fA.side,
+            offsetA,
+            facePtA,
+            sideB: fB.side,
+            offsetB,
+            facePtB,
+            nx: fA.nx,
+            nz: fA.nz,
+            span: round2(span),
+            endInset,
+            rotationY: segmentRotationY(facePtB.x - facePtA.x, facePtB.z - facePtA.z),
+            score,
+          };
+        }
+      }
+    }
+
+    return best;
+  };
+
+  const pairings: HighSkybridgePairing[] = [];
+  const pairedIndices = new Set<number>();
+
+  // Pass 1: Connect already-selected tall enterable towers if adjacent
+  for (let i = 0; i < selected.length; i++) {
+    if (pairedIndices.has(i) || pairings.length >= 2) break;
+    for (let j = i + 1; j < selected.length; j++) {
+      if (pairedIndices.has(j)) continue;
+      const m = tryMatchPair(selected[i], i, selected[j], j);
+      if (m) {
+        pairings.push(m);
+        pairedIndices.add(i);
+        pairedIndices.add(j);
+        break;
+      }
+    }
+  }
+
+  // Pass 2: Promote up to 1-2 adjacent tall CIVIC_PODIUM neighbor towers (keeping total enterables <= 9 and compound HQ count unchanged)
+  const selectedKeys = new Set(selected.map((s) => s.idKey));
+  for (let i = 0; i < selected.length; i++) {
+    if (pairedIndices.has(i) || pairings.length >= 2 || selected.length >= 9) break;
+    const cA = selected[i];
+    if (!cA.primaryTower || cA.primaryTower.topY < 58) continue;
+
+    let bestPromo: { cand: WingClusterCandidate; match: HighSkybridgePairing & { score: number } } | null = null;
+    for (const candB of allCandidates) {
+      if (selectedKeys.has(candB.idKey) || !validCandKeys.has(candB.idKey)) continue;
+      // Only promote street CIVIC_PODIUM towers so COMPOUND_HQ 1-per-compound invariant always holds
+      if (candB.role !== 'CIVIC_PODIUM') continue;
+      // Ensure 0F footprints don't interfere with each other
+      const obbA = getBlockOBB({
+        id: '_a',
+        meshId: cA.meshId,
+        x: cA.frame.cx,
+        z: cA.frame.cz,
+        width: cA.width,
+        depth: cA.depth,
+        visualHeight: CEILING_H,
+        rotationY: cA.frame.rotY,
+        coverType: 'FULL_WALL',
+      });
+      const obbB = getBlockOBB({
+        id: '_b',
+        meshId: candB.meshId,
+        x: candB.frame.cx,
+        z: candB.frame.cz,
+        width: candB.width,
+        depth: candB.depth,
+        visualHeight: CEILING_H,
+        rotationY: candB.frame.rotY,
+        coverType: 'FULL_WALL',
+      });
+      if (paddedObbOverlap(obbA, obbB, 3.6)) continue;
+
+      const m = tryMatchPair(cA, i, candB, selected.length);
+      if (m && (!bestPromo || m.score > bestPromo.match.score)) {
+        bestPromo = { cand: candB, match: m };
+      }
+    }
+
+    if (bestPromo) {
+      const newIdx = selected.length;
+      selected.push(bestPromo.cand);
+      selectedKeys.add(bestPromo.cand.idKey);
+      const finalizedMatch: HighSkybridgePairing = { ...bestPromo.match, candBIdx: newIdx };
+      pairings.push(finalizedMatch);
+      pairedIndices.add(i);
+      pairedIndices.add(newIdx);
+    }
+  }
+
+  return pairings;
+}
+
 /**
- * Post-population worldgen pass: converts 5-8 selected hot-spot buildings (1 flagship HQ per COMPOUND,
- * 1-2 INDUSTRIAL warehouses, 1-2 DOWNTOWN/CIVIC podiums) into unified 1:1 0F multi-room labyrinths
- * with interactive sliding doors (~28% initially open) and preserved upper stepped skyscraper shells.
+ * Post-population worldgen pass: converts selected hot-spot buildings into multi-floor 1:1 enterable
+ * complexes (`0F` Grand Lobby / Security Labyrinth / Warehouse Cargo, `1F` Podium Operations,
+ * and `14F-36F` High-Altitude Express Floors linked by physical walk-in Elevator Cabs, Stairwell Landings,
+ * and Walkable High-Altitude Skybridges).
  */
 export function carveEnterableBuildings(
   cityBlocks: readonly CityBlock[],
@@ -1203,25 +1364,26 @@ export function carveEnterableBuildings(
   rng: Rng,
   blocks: MapColliderBlock[]
 ): CarveEnterableResult {
-  const candidates = collectBlockCandidates(cityBlocks, plazas, boulevards, blocks);
-  const selected = selectHotSpotClusters(candidates);
+  const candidates = collectBlockCandidates(cityBlocks, plazas, boulevards, blocks, rng);
 
-  const enterableBuildings: EnterableBuilding[] = [];
-  const allDoors: MapDoor[] = [];
-
-  for (let bIdx = 0; bIdx < selected.length; bIdx++) {
-    const cand = selected[bIdx];
-    const { cityBlock: cb, frame, width, depth, role } = cand;
-    const hw = width * 0.5;
-    const hd = depth * 0.5;
-
+  // Pre-verify which candidates have >= 2 valid 0F exterior street/courtyard entrances
+  const precomputedEntrances = new Map<
+    string,
+    { entrances: ExteriorEntranceSpec[]; clearCoverIds: Set<string>; plan0F: ReturnType<typeof chooseFloorVariant> }
+  >();
+  for (const cand of candidates) {
+    const hw = cand.width * 0.5;
+    const hd = cand.depth * 0.5;
     const wingIdSet = new Set(cand.wings.map((w) => w.id));
     const outsideWalls: OBB2D[] = [];
     const outsideCovers: Array<{ id: string; obb: OBB2D }> = [];
     for (const blk of blocks) {
       if (wingIdSet.has(blk.id) || cand.displacedCoverIds.has(blk.id)) continue;
       if (blk.coverType === 'DECOR_ONLY') continue;
-      if (Math.hypot(blk.x - frame.cx, blk.z - frame.cz) > Math.hypot(hw, hd) + Math.max(blk.width, blk.depth) + 12) {
+      if (
+        Math.hypot(blk.x - cand.frame.cx, blk.z - cand.frame.cz) >
+        Math.hypot(hw, hd) + Math.max(blk.width, blk.depth) + 12
+      ) {
         continue;
       }
       const obb = getBlockOBB(blk);
@@ -1229,378 +1391,759 @@ export function carveEnterableBuildings(
       else outsideCovers.push({ id: blk.id, obb });
     }
 
-    const plan =
-      role === 'WAREHOUSE'
-        ? { ...buildWarehouseRects(width, depth, rng), coreLocal: null }
-        : buildCitadelRects(width, depth, role, rng);
-
-    const doorsToClearCoverIds = new Set<string>(cand.displacedCoverIds);
-    const extEntrances = findExteriorEntrances(
-      frame,
-      width,
-      depth,
-      role,
+    const plan0F = chooseFloorVariant({
+      floor: 0,
+      width: cand.width,
+      depth: cand.depth,
+      role: cand.role,
+      core: cand.coreInBase,
+      rng,
+    });
+    const clearCoverIds = new Set<string>(cand.displacedCoverIds);
+    const entrances = findExteriorEntrances(
+      cand.frame,
+      cand.width,
+      cand.depth,
+      cand.role,
       outsideWalls,
       outsideCovers,
-      plan.preferredDoorSlots,
-      doorsToClearCoverIds
+      plan0F.preferredDoorSlots,
+      clearCoverIds
     );
+    if (entrances.length >= 2) {
+      precomputedEntrances.set(cand.idKey, { entrances, clearCoverIds, plan0F });
+    }
+  }
 
-    // Require >= 2 clear exterior entrances to prevent 1-door rat traps
-    if (extEntrances.length < 2) continue;
+  const validCandKeys = new Set(precomputedEntrances.keys());
+  const validCandidates = candidates.filter((c) => validCandKeys.has(c.idKey));
+  const selected = selectHotSpotClusters(validCandidates);
 
-    // Remove displaced solid 0F wings & cleared doorstep props from map.blocks
-    const removeIds = new Set<string>([...wingIdSet, ...doorsToClearCoverIds]);
-    for (let i = blocks.length - 1; i >= 0; i--) {
-      if (removeIds.has(blocks[i].id)) {
-        blocks.splice(i, 1);
+  // Pair adjacent tall towers for walkable high-altitude skybridges
+  const highSkybridgePairings = pairWalkableHighSkybridges(
+    selected,
+    validCandidates,
+    validCandKeys,
+    blocks,
+    rng
+  );
+
+  const highFloorOverrideByIdx = new Map<number, number>();
+  const skybridgePortalsByIdx = new Map<number, Array<SkybridgePortalSlot & { pairIdx: number; end: 'A' | 'B' }>>();
+  highSkybridgePairings.forEach((pair, pIdx) => {
+    highFloorOverrideByIdx.set(pair.candAIdx, pair.sharedFloor);
+    highFloorOverrideByIdx.set(pair.candBIdx, pair.sharedFloor);
+    const listA = skybridgePortalsByIdx.get(pair.candAIdx) ?? [];
+    listA.push({ side: pair.sideA, offsetAlong: pair.offsetA, width: BLAST_DOOR_W, pairIdx: pIdx, end: 'A' });
+    skybridgePortalsByIdx.set(pair.candAIdx, listA);
+    const listB = skybridgePortalsByIdx.get(pair.candBIdx) ?? [];
+    listB.push({ side: pair.sideB, offsetAlong: pair.offsetB, width: BLAST_DOOR_W, pairIdx: pIdx, end: 'B' });
+    skybridgePortalsByIdx.set(pair.candBIdx, listB);
+  });
+
+  // Remove all displaced solid 0F building wings & cleared doorstep props upfront so neighbors never collide
+  const allRemoveIds = new Set<string>();
+  for (const cand of selected) {
+    for (const w of cand.wings) allRemoveIds.add(w.id);
+    const pre = precomputedEntrances.get(cand.idKey)!;
+    for (const cid of pre.clearCoverIds) allRemoveIds.add(cid);
+  }
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (allRemoveIds.has(blocks[i].id)) {
+      blocks.splice(i, 1);
+    }
+  }
+
+  const enterableBuildings: EnterableBuilding[] = [];
+  const allDoors: MapDoor[] = [];
+  const allTransits: EnterableTransitShaft[] = [];
+  const lootSpawns: Array<{ x: number; z: number; tier: 1 | 2 | 3; floor?: number }> = [];
+  const ebIdBySelectedIdx = new Map<number, string>();
+  const skybridgeDoorIdsByPair = new Map<number, { doorA?: string; doorB?: string }>();
+
+  for (let bIdx = 0; bIdx < selected.length; bIdx++) {
+    const cand = selected[bIdx];
+    const pre = precomputedEntrances.get(cand.idKey);
+    if (!pre) continue;
+
+    const { cityBlock: cb, frame, width, depth, role, primaryTower, coreInBase } = cand;
+    const ebId = `ent_${cb.id}_${bIdx + 1}`;
+    ebIdBySelectedIdx.set(bIdx, ebId);
+    const idPrefix = cb.archetype === 'COMPOUND' ? `${cb.id}_hq_ent${bIdx + 1}` : `${cb.id}_bldg_ent${bIdx + 1}`;
+
+    let highFloor: number | null = null;
+    const forcedHigh = highFloorOverrideByIdx.get(bIdx);
+    if (forcedHigh !== undefined) {
+      highFloor = forcedHigh;
+    } else if (role !== 'WAREHOUSE' && coreInBase !== null && primaryTower && primaryTower.topY >= 58.0) {
+      const maxPossible = Math.min(36, Math.floor((primaryTower.topY - 5.0) / CEILING_H));
+      if (maxPossible >= 14) {
+        const minRoll = maxPossible >= 24 ? 24 : Math.max(14, maxPossible - 3);
+        highFloor = Math.round(randRange(rng, minRoll, maxPossible));
       }
     }
 
-    const ebId = `ent_${cb.id}_${bIdx + 1}`;
-    const idPrefix = cb.archetype === 'COMPOUND' ? `${cb.id}_hq_ent${bIdx + 1}` : `${cb.id}_bldg_ent${bIdx + 1}`;
+    // Dual-chamber core (Elevator + Stairs) requires coreD >= 9.4m so both chambers exceed 3.75m clear depth for 2.0m nav clearance
+    const canFitDualCoreChambers = coreInBase !== null && coreInBase.d >= 9.4 && coreInBase.w >= 8.0;
+    const allWingsSupport1F = cand.wings.every((w) => w.visualHeight >= 8.8);
+    const towerSupports1F = primaryTower !== null && primaryTower.topY >= 12.0;
+    const has1F =
+      role !== 'WAREHOUSE' &&
+      coreInBase !== null &&
+      (allWingsSupport1F || towerSupports1F) &&
+      (highFloor === null || canFitDualCoreChambers);
+    const fullFootprint1F = allWingsSupport1F;
+
+    const buildingFloorNums: number[] = [0];
+    if (has1F) buildingFloorNums.push(1);
+    if (highFloor !== null) buildingFloorNums.push(highFloor);
+
+    const hasElevator = highFloor !== null;
+    const hasStairs = has1F;
+    const dualShaftCore = hasElevator && hasStairs;
+    const elevatorFloors = hasElevator ? [...buildingFloorNums] : [];
+    const stairFloors = hasStairs ? [0, 1] : [];
+
     let wallSeq = 1;
     let doorSeq = 1;
     const wallBlockIds: string[] = [];
     const doorIds: string[] = [];
-    const buildingWallObbs: OBB2D[] = [];
     const buildingDoors: MapDoor[] = [];
-    const doorLocals: Array<{ u: number; v: number; clearR: number }> = [];
+    const floorPlans: EnterableFloorPlan[] = [];
+    const buildingTransits: EnterableTransitShaft[] = [];
 
-    const commitWall = (blk: MapColliderBlock): void => {
-      blocks.push(blk);
-      wallBlockIds.push(blk.id);
-      buildingWallObbs.push(getBlockOBB(blk));
-    };
+    const coreMeshId = role === 'COMPOUND_HQ' ? 'enterable_core_hq' : 'enterable_core';
 
-    const commitDoor = (door: MapDoor): void => {
-      allDoors.push(door);
-      buildingDoors.push(door);
-      doorIds.push(door.id);
-      const loc = toLocal(frame, door.x, door.z);
-      doorLocals.push({ u: loc.x, v: loc.z, clearR: door.width * 0.5 + 1.8 });
-    };
-
-    const nextWallId = (): string => `${idPrefix}_w_${wallSeq++}`;
-    const nextDoorId = (): string => `${ebId}_door_${doorSeq++}`;
-
-    // Connect interior partition graph (spanning tree + ~55% loop doors)
-    const edges = findSharedEdges(plan.rects);
-    connectRectGraph(plan.rects, edges, hw, hd, rng);
-
-    // Ensure every exterior entrance opens into a room/corridor and is never blocked by a perpendicular partition T-junction!
-    const perpWallHitsOnSide = (side: CardinalSide, coord: number, halfSpan: number): boolean => {
-      for (const e of edges) {
-        if (e.open && !e.hasDoorLeaf && e.doorWidth >= e.s1 - e.s0 - WALL_T - 0.1) continue;
-        if ((side === 'N' || side === 'S') && e.axis === 'V') {
-          const touchesFace = side === 'N' ? Math.abs(e.s0 - -hd) < 0.2 : Math.abs(e.s1 - hd) < 0.2;
-          if (touchesFace && Math.abs(e.coord - coord) < halfSpan + HALF_WALL + 0.35) return true;
-        }
-        if ((side === 'W' || side === 'E') && e.axis === 'H') {
-          const touchesFace = side === 'W' ? Math.abs(e.s0 - -hw) < 0.2 : Math.abs(e.s1 - hw) < 0.2;
-          if (touchesFace && Math.abs(e.coord - coord) < halfSpan + HALF_WALL + 0.35) return true;
-        }
-      }
-      return false;
-    };
-
-    const adjustedEntrances: ExteriorEntranceSpec[] = [];
-    for (const ent of extEntrances) {
-      let off = ent.offsetAlong;
-      if (perpWallHitsOnSide(ent.side, off, ent.width * 0.5)) {
-        // Nudge into the adjacent room/corridor bay centered away from the T-junction wall
-        const sideRects = plan.rects.filter((r) =>
-          ent.side === 'N'
-            ? Math.abs(r.v0 - -hd) < 0.15 && r.u1 - r.u0 >= ent.width + 1.4
-            : ent.side === 'S'
-              ? Math.abs(r.v1 - hd) < 0.15 && r.u1 - r.u0 >= ent.width + 1.4
-              : ent.side === 'W'
-                ? Math.abs(r.u0 - -hw) < 0.15 && r.v1 - r.v0 >= ent.width + 1.4
-                : Math.abs(r.u1 - hw) < 0.15 && r.v1 - r.v0 >= ent.width + 1.4
-        );
-        if (sideRects.length > 0) {
-          sideRects.sort((a, b) => {
-            const ca = ent.side === 'N' || ent.side === 'S' ? (a.u0 + a.u1) * 0.5 : (a.v0 + a.v1) * 0.5;
-            const cbMid = ent.side === 'N' || ent.side === 'S' ? (b.u0 + b.u1) * 0.5 : (b.v0 + b.v1) * 0.5;
-            return Math.abs(ca - off) - Math.abs(cbMid - off);
-          });
-          const bestR = sideRects[0];
-          off = round2(ent.side === 'N' || ent.side === 'S' ? (bestR.u0 + bestR.u1) * 0.5 : (bestR.v0 + bestR.v1) * 0.5);
-        }
-      }
-      adjustedEntrances.push({ ...ent, offsetAlong: off });
-    }
-
-    // 1. Emit Central Solid Elevator & Mechanical Core (for Citadels / Skyscrapers)
+    // Record vertical transit shafts & core metadata in world space
     let coreMeta: EnterableCore | undefined;
-    if (plan.coreLocal) {
-      const coreId = `${idPrefix}_core`;
-      const coreBlk: MapColliderBlock = {
-        id: coreId,
-        meshId: role === 'COMPOUND_HQ' ? 'enterable_core_hq' : 'enterable_core',
-        x: frame.cx,
-        z: frame.cz,
-        width: plan.coreLocal.w,
-        depth: plan.coreLocal.d,
-        visualHeight: CEILING_H,
-        rotationY: frame.rotY,
-        coverType: 'FULL_WALL',
-      };
-      commitWall(coreBlk);
+    if (coreInBase) {
+      const coreWorld = toWorld(frame, coreInBase.u, coreInBase.v);
+      const cHD = coreInBase.d * 0.5;
+      const chamberClearW = round2(coreInBase.w - WALL_T * 2);
+      const chamberClearD = dualShaftCore
+        ? round2(cHD - WALL_T - HALF_WALL)
+        : round2(coreInBase.d - WALL_T * 2);
+      const chamberOffsetV = dualShaftCore ? round2((HALF_WALL + (cHD - WALL_T)) * 0.5) : 0;
+
+      if (hasElevator) {
+        const elevSign = coreInBase.expressSide === 'S' ? 1 : -1;
+        const elevWorld = toWorld(frame, coreInBase.u, coreInBase.v + elevSign * chamberOffsetV);
+        const elevShaft: EnterableTransitShaft = {
+          id: `${ebId}_lift`,
+          buildingId: ebId,
+          kind: 'ELEVATOR',
+          x: elevWorld.x,
+          z: elevWorld.z,
+          width: chamberClearW,
+          depth: chamberClearD,
+          rotationY: frame.rotY,
+          doorSide: coreInBase.expressSide,
+          floors: elevatorFloors,
+        };
+        buildingTransits.push(elevShaft);
+        allTransits.push(elevShaft);
+      }
+
+      if (hasStairs) {
+        const stairSign = coreInBase.stairSide === 'S' ? 1 : -1;
+        const stairWorld = toWorld(frame, coreInBase.u, coreInBase.v + stairSign * chamberOffsetV);
+        const stairShaft: EnterableTransitShaft = {
+          id: `${ebId}_stairs`,
+          buildingId: ebId,
+          kind: 'STAIRS',
+          x: stairWorld.x,
+          z: stairWorld.z,
+          width: chamberClearW,
+          depth: chamberClearD,
+          rotationY: frame.rotY,
+          doorSide: coreInBase.stairSide,
+          floors: stairFloors,
+        };
+        buildingTransits.push(stairShaft);
+        allTransits.push(stairShaft);
+      }
+
       coreMeta = {
-        id: coreId,
-        x: frame.cx,
-        z: frame.cz,
-        width: plan.coreLocal.w,
-        depth: plan.coreLocal.d,
+        id: `${idPrefix}_core`,
+        x: coreWorld.x,
+        z: coreWorld.z,
+        width: coreInBase.w,
+        depth: coreInBase.d,
         visualHeight: CEILING_H,
         rotationY: frame.rotY,
-        expressDoorSide: plan.coreLocal.expressSide,
+        expressDoorSide: coreInBase.expressSide,
+        ...(hasStairs ? { stairDoorSide: coreInBase.stairSide } : {}),
+        floors: buildingFloorNums,
       };
     }
 
-    // 2. Emit 4 Outer Perimeter Walls (inset by HALF_WALL so outer face is flush with [width x depth])
-    const northCoord = round2(-hd + HALF_WALL);
-    const southCoord = round2(hd - HALF_WALL);
-    const westCoord = round2(-hw + HALF_WALL);
-    const eastCoord = round2(hw - HALF_WALL);
+    // Emit each active floor (0F, optional 1F, optional highFloor)
+    for (const flNum of buildingFloorNums) {
+      const useTowerFootprint =
+        (flNum === 1 && !fullFootprint1F && primaryTower !== null) ||
+        (flNum > 1 && primaryTower !== null);
+      const flFrame = useTowerFootprint ? primaryTower!.worldFrame : frame;
+      const flW = useTowerFootprint ? primaryTower!.width : width;
+      const flD = useTowerFootprint ? primaryTower!.depth : depth;
+      const fhw = flW * 0.5;
+      const fhd = flD * 0.5;
 
-    const makeExtOpenings = (side: CardinalSide): WallOpening[] =>
-      adjustedEntrances
-        .filter((e) => e.side === side)
-        .map((e, idx) => ({
+      const flCore: CoreLocalPlacement | null = coreInBase
+        ? {
+            ...coreInBase,
+            u: useTowerFootprint ? round2(coreInBase.u - primaryTower!.centerU) : coreInBase.u,
+            v: useTowerFootprint ? round2(coreInBase.v - primaryTower!.centerV) : coreInBase.v,
+          }
+        : null;
+
+      const sbPortalsOnFloor =
+        flNum === highFloor ? (skybridgePortalsByIdx.get(bIdx) ?? []) : [];
+
+      const plan =
+        flNum === 0
+          ? pre.plan0F
+          : chooseFloorVariant({
+              floor: flNum,
+              width: flW,
+              depth: flD,
+              role,
+              core: flCore,
+              skybridgePortals: sbPortalsOnFloor,
+              rng,
+            });
+
+      const floorWallObbs: OBB2D[] = [];
+      const floorDoors: MapDoor[] = [];
+      const doorLocals: Array<{ u: number; v: number; clearR: number }> = [];
+
+      const commitWall = (blk: MapColliderBlock): void => {
+        blocks.push(blk);
+        wallBlockIds.push(blk.id);
+        floorWallObbs.push(getBlockOBB(blk));
+      };
+
+      const commitDoor = (door: MapDoor): void => {
+        allDoors.push(door);
+        buildingDoors.push(door);
+        floorDoors.push(door);
+        doorIds.push(door.id);
+        const loc = toLocal(flFrame, door.x, door.z);
+        doorLocals.push({ u: loc.x, v: loc.z, clearR: door.width * 0.5 + 1.8 });
+      };
+
+      const nextWallId = (): string => `${idPrefix}_f${flNum}_w_${wallSeq++}`;
+      const nextDoorId = (): string => `${ebId}_f${flNum}_door_${doorSeq++}`;
+
+      const edges = findSharedEdges(plan.rects);
+      connectRectGraph(plan.rects, edges, fhw, fhd, rng);
+
+      const perpWallHitsOnSide = (side: CardinalSide, coord: number, halfSpan: number): boolean => {
+        for (const e of edges) {
+          if (e.open && !e.hasDoorLeaf && e.rectA.isCorridor && e.rectB.isCorridor) continue;
+          if ((side === 'N' || side === 'S') && e.axis === 'V') {
+            const touchesFace = side === 'N' ? Math.abs(e.s0 - -fhd) < 0.2 : Math.abs(e.s1 - fhd) < 0.2;
+            if (touchesFace && Math.abs(e.coord - coord) < halfSpan + HALF_WALL + 0.35) return true;
+          }
+          if ((side === 'W' || side === 'E') && e.axis === 'H') {
+            const touchesFace = side === 'W' ? Math.abs(e.s0 - -fhw) < 0.2 : Math.abs(e.s1 - fhw) < 0.2;
+            if (touchesFace && Math.abs(e.coord - coord) < halfSpan + HALF_WALL + 0.35) return true;
+          }
+        }
+        return false;
+      };
+
+      // Safeguard fixed high-altitude skybridge portals: merge any interior partition T-junction that lands on a bridge door
+      for (const sbp of sbPortalsOnFloor) {
+        for (const e of edges) {
+          if ((sbp.side === 'N' || sbp.side === 'S') && e.axis === 'V') {
+            const touchesFace = sbp.side === 'N' ? Math.abs(e.s0 - -fhd) < 0.2 : Math.abs(e.s1 - fhd) < 0.2;
+            if (touchesFace && Math.abs(e.coord - sbp.offsetAlong) < sbp.width * 0.5 + HALF_WALL + 0.45) {
+              e.open = true;
+              e.hasDoorLeaf = false;
+              e.rectA.isCorridor = true;
+              e.rectB.isCorridor = true;
+            }
+          }
+          if ((sbp.side === 'W' || sbp.side === 'E') && e.axis === 'H') {
+            const touchesFace = sbp.side === 'W' ? Math.abs(e.s0 - -fhw) < 0.2 : Math.abs(e.s1 - fhw) < 0.2;
+            if (touchesFace && Math.abs(e.coord - sbp.offsetAlong) < sbp.width * 0.5 + HALF_WALL + 0.45) {
+              e.open = true;
+              e.hasDoorLeaf = false;
+              e.rectA.isCorridor = true;
+              e.rectB.isCorridor = true;
+            }
+          }
+        }
+      }
+
+      // Build perimeter openings (0F street entrances OR high-altitude skybridge airlock doors; 1F perimeter is fully enclosed)
+      const perimeterEntrances: Array<ExteriorEntranceSpec & { pairIdx?: number; end?: 'A' | 'B' }> = [];
+      if (flNum === 0) {
+        for (const ent of pre.entrances) {
+          let off = ent.offsetAlong;
+          if (perpWallHitsOnSide(ent.side, off, ent.width * 0.5)) {
+            const sideRects = plan.rects.filter((r) =>
+              ent.side === 'N'
+                ? Math.abs(r.v0 - -fhd) < 0.15 && r.u1 - r.u0 >= ent.width + 1.4
+                : ent.side === 'S'
+                  ? Math.abs(r.v1 - fhd) < 0.15 && r.u1 - r.u0 >= ent.width + 1.4
+                  : ent.side === 'W'
+                    ? Math.abs(r.u0 - -fhw) < 0.15 && r.v1 - r.v0 >= ent.width + 1.4
+                    : Math.abs(r.u1 - fhw) < 0.15 && r.v1 - r.v0 >= ent.width + 1.4
+            );
+            if (sideRects.length > 0) {
+              sideRects.sort((a, b) => {
+                const ca = ent.side === 'N' || ent.side === 'S' ? (a.u0 + a.u1) * 0.5 : (a.v0 + a.v1) * 0.5;
+                const cbMid = ent.side === 'N' || ent.side === 'S' ? (b.u0 + b.u1) * 0.5 : (b.v0 + b.v1) * 0.5;
+                return Math.abs(ca - off) - Math.abs(cbMid - off);
+              });
+              const bestR = sideRects[0];
+              off = round2(
+                ent.side === 'N' || ent.side === 'S' ? (bestR.u0 + bestR.u1) * 0.5 : (bestR.v0 + bestR.v1) * 0.5
+              );
+            }
+          }
+          perimeterEntrances.push({ ...ent, offsetAlong: off });
+        }
+      } else {
+        for (const sbp of sbPortalsOnFloor) {
+          perimeterEntrances.push({
+            side: sbp.side,
+            offsetAlong: sbp.offsetAlong,
+            width: sbp.width,
+            kind: 'BLAST_DOOR',
+            pairIdx: sbp.pairIdx,
+            end: sbp.end,
+          });
+        }
+      }
+
+      // 1. Emit Hollow Walk-In Core (or solid core if single-floor core with no transits)
+      const extraCoreRooms: EnterableRoom[] = [];
+      if (flCore) {
+        const hasElevHere = hasElevator && elevatorFloors.includes(flNum);
+        const hasStairsHere = hasStairs && stairFloors.includes(flNum);
+
+        if (!hasElevHere && !hasStairsHere) {
+          const coreWp = toWorld(flFrame, flCore.u, flCore.v);
+          commitWall({
+            id: nextWallId(),
+            meshId: coreMeshId,
+            x: coreWp.x,
+            z: coreWp.z,
+            width: flCore.w,
+            depth: flCore.d,
+            visualHeight: CEILING_H,
+            rotationY: flFrame.rotY,
+            coverType: 'FULL_WALL',
+            ...(flNum !== 0 ? { floor: flNum } : {}),
+          });
+        } else {
+          const cHW = flCore.w * 0.5;
+          const cHD = flCore.d * 0.5;
+          const cNorthV = round2(flCore.v - cHD + HALF_WALL);
+          const cSouthV = round2(flCore.v + cHD - HALF_WALL);
+          const cWestU = round2(flCore.u - cHW + HALF_WALL);
+          const cEastU = round2(flCore.u + cHW - HALF_WALL);
+
+          const northOpen =
+            (flCore.expressSide === 'N' && hasElevHere) || (flCore.stairSide === 'N' && hasStairsHere);
+          const southOpen =
+            (flCore.expressSide === 'S' && hasElevHere) || (flCore.stairSide === 'S' && hasStairsHere);
+
+          const northOps: WallOpening[] = northOpen
+            ? [
+                {
+                  center: flCore.u,
+                  width: CORE_PORTAL_W,
+                  hasDoor: false,
+                  doorKind: 'BLAST_DOOR',
+                  isExterior: false,
+                  initiallyOpen: true,
+                  slideDir: 1,
+                },
+              ]
+            : [];
+          const southOps: WallOpening[] = southOpen
+            ? [
+                {
+                  center: flCore.u,
+                  width: CORE_PORTAL_W,
+                  hasDoor: false,
+                  doorKind: 'BLAST_DOOR',
+                  isExterior: false,
+                  initiallyOpen: true,
+                  slideDir: 1,
+                },
+              ]
+            : [];
+
+          emitSegmentedWall(
+            flFrame, 'H', cNorthV, flCore.u - cHW, flCore.u + cHW, northOps,
+            ebId, flNum, coreMeshId, nextWallId, nextDoorId, commitWall, commitDoor
+          );
+          emitSegmentedWall(
+            flFrame, 'H', cSouthV, flCore.u - cHW, flCore.u + cHW, southOps,
+            ebId, flNum, coreMeshId, nextWallId, nextDoorId, commitWall, commitDoor
+          );
+          emitSegmentedWall(
+            flFrame, 'V', cWestU, flCore.v - cHD + WALL_T + CORNER_GAP, flCore.v + cHD - WALL_T - CORNER_GAP, [],
+            ebId, flNum, coreMeshId, nextWallId, nextDoorId, commitWall, commitDoor
+          );
+          emitSegmentedWall(
+            flFrame, 'V', cEastU, flCore.v - cHD + WALL_T + CORNER_GAP, flCore.v + cHD - WALL_T - CORNER_GAP, [],
+            ebId, flNum, coreMeshId, nextWallId, nextDoorId, commitWall, commitDoor
+          );
+          if (dualShaftCore) {
+            // Internal center shaft divider separating Elevator Cab from Stairwell Landing
+            emitSegmentedWall(
+              flFrame, 'H', flCore.v, flCore.u - cHW + WALL_T + CORNER_GAP, flCore.u + cHW - WALL_T - CORNER_GAP, [],
+              ebId, flNum, coreMeshId, nextWallId, nextDoorId, commitWall, commitDoor
+            );
+          }
+
+          const chamberClearW = round2(flCore.w - WALL_T * 2);
+          const chamberClearD = dualShaftCore
+            ? round2(cHD - WALL_T - HALF_WALL)
+            : round2(flCore.d - WALL_T * 2);
+          const chamberOffsetV = dualShaftCore ? round2((HALF_WALL + (cHD - WALL_T)) * 0.5) : 0;
+
+          if (northOpen) {
+            doorLocals.push({ u: flCore.u, v: cNorthV, clearR: 3.1 });
+            const wp = toWorld(flFrame, flCore.u, flCore.v - chamberOffsetV);
+            extraCoreRooms.push({
+              id: `${ebId}_f${flNum}_${flCore.expressSide === 'N' ? 'cab' : 'stair'}`,
+              kind: flCore.expressSide === 'N' ? 'ELEVATOR_CAB' : 'STAIR_LANDING',
+              x: wp.x,
+              z: wp.z,
+              width: chamberClearW,
+              depth: chamberClearD,
+              rotationY: flFrame.rotY,
+            });
+          }
+          if (southOpen) {
+            doorLocals.push({ u: flCore.u, v: cSouthV, clearR: 3.1 });
+            const wp = toWorld(flFrame, flCore.u, flCore.v + chamberOffsetV);
+            extraCoreRooms.push({
+              id: `${ebId}_f${flNum}_${flCore.expressSide === 'S' ? 'cab' : 'stair'}`,
+              kind: flCore.expressSide === 'S' ? 'ELEVATOR_CAB' : 'STAIR_LANDING',
+              x: wp.x,
+              z: wp.z,
+              width: chamberClearW,
+              depth: chamberClearD,
+              rotationY: flFrame.rotY,
+            });
+          }
+        }
+      }
+
+      // 2. Emit 4 Outer Perimeter Walls for this floor
+      const northCoord = round2(-fhd + HALF_WALL);
+      const southCoord = round2(fhd - HALF_WALL);
+      const westCoord = round2(-fhw + HALF_WALL);
+      const eastCoord = round2(fhw - HALF_WALL);
+
+      const emitPerimeterSide = (
+        side: CardinalSide,
+        axis: 'H' | 'V',
+        coord: number,
+        start: number,
+        end: number
+      ): void => {
+        const sideEnts = perimeterEntrances.filter((e) => e.side === side);
+        const ops: WallOpening[] = sideEnts.map((e, idx) => ({
           center: e.offsetAlong,
           width: e.width,
           hasDoor: true,
           doorKind: e.kind,
           isExterior: true,
-          initiallyOpen: rng() < 0.28,
+          initiallyOpen: flNum === 0 ? rng() < 0.28 : rng() < 0.35,
           slideDir: idx % 2 === 0 ? 1 : -1,
         }));
-
-    // North & South run full [-hw .. +hw]; West & East butt cleanly inside [-hd + WALL_T .. +hd - WALL_T]
-    emitSegmentedWall(
-      frame, 'H', northCoord, -hw, hw, makeExtOpenings('N'),
-      ebId, nextWallId, nextDoorId, commitWall, commitDoor
-    );
-    emitSegmentedWall(
-      frame, 'H', southCoord, -hw, hw, makeExtOpenings('S'),
-      ebId, nextWallId, nextDoorId, commitWall, commitDoor
-    );
-    emitSegmentedWall(
-      frame, 'V', westCoord, -hd + WALL_T + CORNER_GAP, hd - WALL_T - CORNER_GAP, makeExtOpenings('W'),
-      ebId, nextWallId, nextDoorId, commitWall, commitDoor
-    );
-    emitSegmentedWall(
-      frame, 'V', eastCoord, -hd + WALL_T + CORNER_GAP, hd - WALL_T - CORNER_GAP, makeExtOpenings('E'),
-      ebId, nextWallId, nextDoorId, commitWall, commitDoor
-    );
-
-    // 3. Merge collinear interior partition edges so cross-walls never double-emit or overlap at T-junctions
-    const hGroups = new Map<number, SharedPartitionEdge[]>();
-    const vGroups = new Map<number, SharedPartitionEdge[]>();
-    const coreHalfU = plan.coreLocal ? plan.coreLocal.w * 0.5 + CORNER_GAP : -1;
-    const coreHalfV = plan.coreLocal ? plan.coreLocal.d * 0.5 + CORNER_GAP : -1;
-
-    for (const e of edges) {
-      // Skip open corridor-to-corridor merges (no wall at all)
-      if (e.open && !e.hasDoorLeaf && e.rectA.isCorridor && e.rectB.isCorridor) continue;
-      const key = Math.round(e.coord * 20); // 0.05m snapping key
-      if (e.axis === 'H') {
-        const list = hGroups.get(key);
-        if (list) list.push(e);
-        else hGroups.set(key, [e]);
-      } else {
-        const list = vGroups.get(key);
-        if (list) list.push(e);
-        else vGroups.set(key, [e]);
-      }
-    }
-
-    const innerMinU = -hw + WALL_T + CORNER_GAP;
-    const innerMaxU = hw - WALL_T - CORNER_GAP;
-    const innerMinV = -hd + WALL_T + CORNER_GAP;
-    const innerMaxV = hd - WALL_T - CORNER_GAP;
-
-    const placedHIntervals: Array<{ coord: number; s0: number; s1: number }> = [];
-
-    // Emit Horizontal interior walls (clipped clear of outer W/E walls and central core)
-    for (const group of hGroups.values()) {
-      const coord = group[0].coord;
-      if (Math.abs(coord - northCoord) < WALL_T + 0.2 || Math.abs(coord - southCoord) < WALL_T + 0.2) {
-        continue;
-      }
-      for (const e of group) {
-        let s0 = Math.max(innerMinU, e.s0 + CORNER_GAP);
-        let s1 = Math.min(innerMaxU, e.s1 - CORNER_GAP);
-        if (s1 - s0 < 0.35) continue;
-
-        // Clip against central core if this horizontal line passes through core V band
-        const hitsCoreV = coreHalfV > 0 && Math.abs(coord) < coreHalfV + HALF_WALL;
-        const subSpans: Array<[number, number]> =
-          hitsCoreV && s0 < coreHalfU && s1 > -coreHalfU
-            ? ([
-                [s0, Math.min(s1, -coreHalfU)],
-                [Math.max(s0, coreHalfU), s1],
-              ] as Array<[number, number]>).filter(([a, b]) => b - a >= 0.35)
-            : [[s0, s1]];
-
-        let bestSubIdx = -1;
-        let bestSubLen = 0;
-        for (let si = 0; si < subSpans.length; si++) {
-          const len = subSpans[si][1] - subSpans[si][0];
-          if (len > bestSubLen) {
-            bestSubLen = len;
-            bestSubIdx = si;
+        const beforeCount = floorDoors.length;
+        emitSegmentedWall(
+          flFrame, axis, coord, start, end, ops,
+          ebId, flNum, 'enterable_wall', nextWallId, nextDoorId, commitWall, commitDoor
+        );
+        // Record door IDs for walkable skybridge portals
+        const sortedEnts = [...sideEnts].sort((a, b) => a.offsetAlong - b.offsetAlong);
+        for (let di = 0; di < sortedEnts.length; di++) {
+          const ent = sortedEnts[di];
+          const emittedDoor = floorDoors[beforeCount + di];
+          if (ent.pairIdx !== undefined && emittedDoor) {
+            const rec = skybridgeDoorIdsByPair.get(ent.pairIdx) ?? {};
+            if (ent.end === 'A') rec.doorA = emittedDoor.id;
+            else rec.doorB = emittedDoor.id;
+            skybridgeDoorIdsByPair.set(ent.pairIdx, rec);
           }
         }
-
-        for (let si = 0; si < subSpans.length; si++) {
-          const [a, b] = subSpans[si];
-          const spanLen = b - a;
-          const ops: WallOpening[] = [];
-          if (e.open && si === bestSubIdx && spanLen >= 2.95) {
-            const effW = round2(Math.max(2.6, Math.min(e.doorWidth, spanLen - 0.34)));
-            ops.push({
-              center: round2((a + b) * 0.5),
-              width: effW,
-              hasDoor: e.hasDoorLeaf,
-              doorKind:
-                e.rectA.kind === 'CARGO_HALL' || e.rectB.kind === 'CARGO_HALL'
-                  ? 'BLAST_DOOR'
-                  : 'INTERIOR_DOOR',
-              isExterior: false,
-              initiallyOpen: rng() < 0.28,
-              slideDir: rng() < 0.5 ? 1 : -1,
-            });
-          }
-          emitSegmentedWall(
-            frame, 'H', coord, a, b, ops,
-            ebId, nextWallId, nextDoorId, commitWall, commitDoor
-          );
-          placedHIntervals.push({ coord, s0: a, s1: b });
-        }
-      }
-    }
-
-    // Emit Vertical interior walls (additionally clipped clear of any intersecting Horizontal interior walls!)
-    for (const group of vGroups.values()) {
-      const coord = group[0].coord;
-      if (Math.abs(coord - westCoord) < WALL_T + 0.2 || Math.abs(coord - eastCoord) < WALL_T + 0.2) {
-        continue;
-      }
-      for (const e of group) {
-        const base0 = Math.max(innerMinV, e.s0 + CORNER_GAP);
-        const base1 = Math.min(innerMaxV, e.s1 - CORNER_GAP);
-        if (base1 - base0 < 0.35) continue;
-
-        // Collect V cut bands from central core + crossing horizontal walls
-        const cuts: Array<[number, number]> = [];
-        if (coreHalfU > 0 && Math.abs(coord) < coreHalfU + HALF_WALL) {
-          cuts.push([-coreHalfV, coreHalfV]);
-        }
-        for (const hInt of placedHIntervals) {
-          if (coord >= hInt.s0 - HALF_WALL - 0.03 && coord <= hInt.s1 + HALF_WALL + 0.03) {
-            cuts.push([hInt.coord - HALF_WALL - CORNER_GAP, hInt.coord + HALF_WALL + CORNER_GAP]);
-          }
-        }
-        cuts.sort((x, y) => x[0] - y[0]);
-
-        const subSpans: Array<[number, number]> = [];
-        let cur = base0;
-        for (const [c0, c1] of cuts) {
-          if (c1 <= cur) continue;
-          if (c0 > cur) {
-            const segEnd = Math.min(base1, c0);
-            if (segEnd - cur >= 0.35) subSpans.push([cur, segEnd]);
-          }
-          cur = Math.max(cur, c1);
-          if (cur >= base1) break;
-        }
-        if (base1 - cur >= 0.35) subSpans.push([cur, base1]);
-
-        let bestSubIdx = -1;
-        let bestSubLen = 0;
-        for (let si = 0; si < subSpans.length; si++) {
-          const len = subSpans[si][1] - subSpans[si][0];
-          if (len > bestSubLen) {
-            bestSubLen = len;
-            bestSubIdx = si;
-          }
-        }
-
-        for (let si = 0; si < subSpans.length; si++) {
-          const [a, b] = subSpans[si];
-          const spanLen = b - a;
-          const ops: WallOpening[] = [];
-          if (e.open && si === bestSubIdx && spanLen >= 2.95) {
-            const effW = round2(Math.max(2.6, Math.min(e.doorWidth, spanLen - 0.34)));
-            ops.push({
-              center: round2((a + b) * 0.5),
-              width: effW,
-              hasDoor: e.hasDoorLeaf,
-              doorKind:
-                e.rectA.kind === 'CARGO_HALL' || e.rectB.kind === 'CARGO_HALL'
-                  ? 'BLAST_DOOR'
-                  : 'INTERIOR_DOOR',
-              isExterior: false,
-              initiallyOpen: rng() < 0.28,
-              slideDir: rng() < 0.5 ? 1 : -1,
-            });
-          }
-          emitSegmentedWall(
-            frame, 'V', coord, a, b, ops,
-            ebId, nextWallId, nextDoorId, commitWall, commitDoor
-          );
-        }
-      }
-    }
-
-    // Guarantee at least 1 closed exterior door and mixed initial door states per building
-    const extDoors = buildingDoors.filter((d) => d.isExterior);
-    if (extDoors.length > 0 && extDoors.every((d) => d.initiallyOpen)) {
-      extDoors[0].initiallyOpen = false;
-    }
-    if (buildingDoors.length >= 4 && buildingDoors.every((d) => !d.initiallyOpen)) {
-      buildingDoors[buildingDoors.length - 1].initiallyOpen = true;
-    }
-
-    // 4. Populate non-blocking indoor cover inside rooms & cargo halls
-    populateIndoorCover(
-      idPrefix,
-      frame,
-      plan.rects,
-      doorLocals,
-      buildingWallObbs,
-      rng,
-      (cov) => blocks.push(cov)
-    );
-
-    // 5. Record rooms & preserved stepped upper wings (baseY = CEILING_H .. topY)
-    const rooms: EnterableRoom[] = plan.rects.map((r, rIdx) => {
-      const wp = toWorld(frame, (r.u0 + r.u1) * 0.5, (r.v0 + r.v1) * 0.5);
-      return {
-        id: `${ebId}_rm_${rIdx + 1}`,
-        kind: r.kind,
-        x: wp.x,
-        z: wp.z,
-        width: round2(r.u1 - r.u0),
-        depth: round2(r.v1 - r.v0),
-        rotationY: frame.rotY,
       };
-    });
 
-    const upperWings: EnterableUpperWing[] = cand.wings.map((w) => ({
-      id: w.id,
-      meshId: w.meshId,
-      x: w.x,
-      z: w.z,
-      width: w.width,
-      depth: w.depth,
-      baseY: CEILING_H,
-      topY: Math.max(CEILING_H + 1.2, w.visualHeight),
-      rotationY: w.rotationY,
-    }));
+      emitPerimeterSide('N', 'H', northCoord, -fhw, fhw);
+      emitPerimeterSide('S', 'H', southCoord, -fhw, fhw);
+      emitPerimeterSide('W', 'V', westCoord, -fhd + WALL_T + CORNER_GAP, fhd - WALL_T - CORNER_GAP);
+      emitPerimeterSide('E', 'V', eastCoord, -fhd + WALL_T + CORNER_GAP, fhd - WALL_T - CORNER_GAP);
+
+      // 3. Emit Interior Partition Walls (clipped clear of outer perimeter walls and hollow core box)
+      const hGroups = new Map<number, SharedPartitionEdge[]>();
+      const vGroups = new Map<number, SharedPartitionEdge[]>();
+      const coreU0 = flCore ? flCore.u - flCore.w * 0.5 - CORNER_GAP : 1;
+      const coreU1 = flCore ? flCore.u + flCore.w * 0.5 + CORNER_GAP : -1;
+      const coreV0 = flCore ? flCore.v - flCore.d * 0.5 - CORNER_GAP : 1;
+      const coreV1 = flCore ? flCore.v + flCore.d * 0.5 + CORNER_GAP : -1;
+
+      for (const e of edges) {
+        if (e.open && !e.hasDoorLeaf && e.rectA.isCorridor && e.rectB.isCorridor) continue;
+        const key = Math.round(e.coord * 20);
+        if (e.axis === 'H') {
+          const list = hGroups.get(key);
+          if (list) list.push(e);
+          else hGroups.set(key, [e]);
+        } else {
+          const list = vGroups.get(key);
+          if (list) list.push(e);
+          else vGroups.set(key, [e]);
+        }
+      }
+
+      const innerMinU = -fhw + WALL_T + CORNER_GAP;
+      const innerMaxU = fhw - WALL_T - CORNER_GAP;
+      const innerMinV = -fhd + WALL_T + CORNER_GAP;
+      const innerMaxV = fhd - WALL_T - CORNER_GAP;
+      const placedHIntervals: Array<{ coord: number; s0: number; s1: number }> = [];
+
+      for (const group of hGroups.values()) {
+        const coord = group[0].coord;
+        if (Math.abs(coord - northCoord) < WALL_T + 0.2 || Math.abs(coord - southCoord) < WALL_T + 0.2) {
+          continue;
+        }
+        for (const e of group) {
+          const s0 = Math.max(innerMinU, e.s0 + CORNER_GAP);
+          const s1 = Math.min(innerMaxU, e.s1 - CORNER_GAP);
+          if (s1 - s0 < 0.35) continue;
+
+          const hitsCoreV = flCore !== null && coord > coreV0 - HALF_WALL && coord < coreV1 + HALF_WALL;
+          const subSpans: Array<[number, number]> =
+            hitsCoreV && s0 < coreU1 && s1 > coreU0
+              ? ([
+                  [s0, Math.min(s1, coreU0)],
+                  [Math.max(s0, coreU1), s1],
+                ] as Array<[number, number]>).filter(([a, b]) => b - a >= 0.35)
+              : [[s0, s1]];
+
+          let bestSubIdx = -1;
+          let bestSubLen = 0;
+          for (let si = 0; si < subSpans.length; si++) {
+            const len = subSpans[si][1] - subSpans[si][0];
+            if (len > bestSubLen) {
+              bestSubLen = len;
+              bestSubIdx = si;
+            }
+          }
+
+          for (let si = 0; si < subSpans.length; si++) {
+            const [a, b] = subSpans[si];
+            const spanLen = b - a;
+            const ops: WallOpening[] = [];
+            if (e.open && si === bestSubIdx && spanLen >= 2.95) {
+              const effW = round2(Math.max(2.6, Math.min(e.doorWidth, spanLen - 0.34)));
+              ops.push({
+                center: round2((a + b) * 0.5),
+                width: effW,
+                hasDoor: e.hasDoorLeaf,
+                doorKind:
+                  e.rectA.kind === 'CARGO_HALL' || e.rectB.kind === 'CARGO_HALL'
+                    ? 'BLAST_DOOR'
+                    : 'INTERIOR_DOOR',
+                isExterior: false,
+                initiallyOpen: rng() < 0.28,
+                slideDir: rng() < 0.5 ? 1 : -1,
+              });
+            }
+            emitSegmentedWall(
+              flFrame, 'H', coord, a, b, ops,
+              ebId, flNum, 'enterable_wall', nextWallId, nextDoorId, commitWall, commitDoor
+            );
+            placedHIntervals.push({ coord, s0: a, s1: b });
+          }
+        }
+      }
+
+      for (const group of vGroups.values()) {
+        const coord = group[0].coord;
+        if (Math.abs(coord - westCoord) < WALL_T + 0.2 || Math.abs(coord - eastCoord) < WALL_T + 0.2) {
+          continue;
+        }
+        for (const e of group) {
+          const base0 = Math.max(innerMinV, e.s0 + CORNER_GAP);
+          const base1 = Math.min(innerMaxV, e.s1 - CORNER_GAP);
+          if (base1 - base0 < 0.35) continue;
+
+          const cuts: Array<[number, number]> = [];
+          if (flCore !== null && coord > coreU0 - HALF_WALL && coord < coreU1 + HALF_WALL) {
+            cuts.push([coreV0, coreV1]);
+          }
+          for (const hInt of placedHIntervals) {
+            if (coord >= hInt.s0 - HALF_WALL - 0.03 && coord <= hInt.s1 + HALF_WALL + 0.03) {
+              cuts.push([hInt.coord - HALF_WALL - CORNER_GAP, hInt.coord + HALF_WALL + CORNER_GAP]);
+            }
+          }
+          cuts.sort((x, y) => x[0] - y[0]);
+
+          const subSpans: Array<[number, number]> = [];
+          let cur = base0;
+          for (const [c0, c1] of cuts) {
+            if (c1 <= cur) continue;
+            if (c0 > cur) {
+              const segEnd = Math.min(base1, c0);
+              if (segEnd - cur >= 0.35) subSpans.push([cur, segEnd]);
+            }
+            cur = Math.max(cur, c1);
+            if (cur >= base1) break;
+          }
+          if (base1 - cur >= 0.35) subSpans.push([cur, base1]);
+
+          let bestSubIdx = -1;
+          let bestSubLen = 0;
+          for (let si = 0; si < subSpans.length; si++) {
+            const len = subSpans[si][1] - subSpans[si][0];
+            if (len > bestSubLen) {
+              bestSubLen = len;
+              bestSubIdx = si;
+            }
+          }
+
+          for (let si = 0; si < subSpans.length; si++) {
+            const [a, b] = subSpans[si];
+            const spanLen = b - a;
+            const ops: WallOpening[] = [];
+            if (e.open && si === bestSubIdx && spanLen >= 2.95) {
+              const effW = round2(Math.max(2.6, Math.min(e.doorWidth, spanLen - 0.34)));
+              ops.push({
+                center: round2((a + b) * 0.5),
+                width: effW,
+                hasDoor: e.hasDoorLeaf,
+                doorKind:
+                  e.rectA.kind === 'CARGO_HALL' || e.rectB.kind === 'CARGO_HALL'
+                    ? 'BLAST_DOOR'
+                    : 'INTERIOR_DOOR',
+                isExterior: false,
+                initiallyOpen: rng() < 0.28,
+                slideDir: rng() < 0.5 ? 1 : -1,
+              });
+            }
+            emitSegmentedWall(
+              flFrame, 'V', coord, a, b, ops,
+              ebId, flNum, 'enterable_wall', nextWallId, nextDoorId, commitWall, commitDoor
+            );
+          }
+        }
+      }
+
+      if (flNum === 0) {
+        const extDoors0F = floorDoors.filter((d) => d.isExterior);
+        if (extDoors0F.length > 0 && extDoors0F.every((d) => d.initiallyOpen)) {
+          extDoors0F[0].initiallyOpen = false;
+        }
+      }
+      if (floorDoors.length >= 4 && floorDoors.every((d) => !d.initiallyOpen)) {
+        floorDoors[floorDoors.length - 1].initiallyOpen = true;
+      }
+
+      // 4. Populate indoor tactical cover & floor loot spawns
+      populateIndoorCoverAndLoot(
+        idPrefix,
+        flNum,
+        role,
+        flFrame,
+        plan.rects,
+        doorLocals,
+        floorWallObbs,
+        rng,
+        (cov) => blocks.push(cov),
+        (ls) => lootSpawns.push(ls)
+      );
+
+      // 5. Record rooms for this floor plan
+      const rooms: EnterableRoom[] = [
+        ...plan.rects.map((r, rIdx) => {
+          const wp = toWorld(flFrame, (r.u0 + r.u1) * 0.5, (r.v0 + r.v1) * 0.5);
+          return {
+            id: `${ebId}_f${flNum}_rm_${rIdx + 1}`,
+            kind: r.kind,
+            x: wp.x,
+            z: wp.z,
+            width: round2(r.u1 - r.u0),
+            depth: round2(r.v1 - r.v0),
+            rotationY: flFrame.rotY,
+          };
+        }),
+        ...extraCoreRooms,
+      ];
+
+      floorPlans.push({
+        floor: flNum,
+        elevationY: floorToElevationY(flNum),
+        ceilingHeight: CEILING_H,
+        variant: plan.variantId,
+        x: flFrame.cx,
+        z: flFrame.cz,
+        width: flW,
+        depth: flD,
+        rotationY: flFrame.rotY,
+        rooms,
+      });
+    }
+
+    // 6. Build sliced upperWings around carved 1F and highFloor tiers
+    const upperWings: EnterableUpperWing[] = [];
+    for (const w of cand.wings) {
+      const isPrimaryTower = primaryTower !== null && w.id === primaryTower.wing.id;
+      const wingHas1F = has1F && (fullFootprint1F || isPrimaryTower);
+      const wingBaseY = wingHas1F ? round2(CEILING_H * 2) : CEILING_H;
+      const wingTopY = Math.max(wingBaseY + 1.2, w.visualHeight);
+
+      if (isPrimaryTower && highFloor !== null) {
+        const highElevY = floorToElevationY(highFloor);
+        const highTopY = round2(highElevY + CEILING_H);
+        if (highElevY > wingBaseY + 0.6) {
+          upperWings.push({
+            id: w.id,
+            meshId: w.meshId,
+            x: w.x,
+            z: w.z,
+            width: w.width,
+            depth: w.depth,
+            baseY: wingBaseY,
+            topY: highElevY,
+            rotationY: w.rotationY,
+          });
+        }
+        upperWings.push({
+          id: `${w.id}_crown`,
+          meshId: w.meshId,
+          x: w.x,
+          z: w.z,
+          width: w.width,
+          depth: w.depth,
+          baseY: highTopY,
+          topY: Math.max(highTopY + 1.2, w.visualHeight),
+          rotationY: w.rotationY,
+        });
+      } else {
+        upperWings.push({
+          id: w.id,
+          meshId: w.meshId,
+          x: w.x,
+          z: w.z,
+          width: w.width,
+          depth: w.depth,
+          baseY: wingBaseY,
+          topY: wingTopY,
+          rotationY: w.rotationY,
+        });
+      }
+    }
 
     enterableBuildings.push({
       id: ebId,
@@ -1614,19 +2157,74 @@ export function carveEnterableBuildings(
       ceilingHeight: CEILING_H,
       rotationY: frame.rotY,
       ...(coreMeta ? { core: coreMeta } : {}),
-      floors: [
-        {
-          floor: 0,
-          elevationY: 0,
-          ceilingHeight: CEILING_H,
-          rooms,
-        },
-      ],
+      ...(buildingTransits.length > 0 ? { transits: buildingTransits } : {}),
+      floors: floorPlans,
       upperWings,
       wallBlockIds,
       doorIds,
     });
   }
 
-  return { enterableBuildings, doors: allDoors };
+  // Emit Walkable High-Altitude Skybridges + enclosed parapet collider walls
+  const walkableSkybridges: Skybridge[] = [];
+  highSkybridgePairings.forEach((pair, pIdx) => {
+    const ebIdA = ebIdBySelectedIdx.get(pair.candAIdx);
+    const ebIdB = ebIdBySelectedIdx.get(pair.candBIdx);
+    if (!ebIdA || !ebIdB) return;
+
+    const elevY = floorToElevationY(pair.sharedFloor);
+    const midX = round2((pair.facePtA.x + pair.facePtB.x) * 0.5);
+    const midZ = round2((pair.facePtA.z + pair.facePtB.z) * 0.5);
+
+    const cos = Math.cos(pair.rotationY);
+    const sin = Math.sin(pair.rotationY);
+    // Bridge local +Z normal perpendicular to bridge axis
+    const latX = sin;
+    const latZ = cos;
+    const latOff = SKYBRIDGE_CLEAR_W * 0.5 + SKYBRIDGE_PARAPET_T * 0.5; // 2.16m
+    // Exact angular end-inset keeps parapets clear of tilted tower FULL_WALLs while < 0.42m seam blocks player escape
+    const parapetLen = round2(Math.max(1.2, pair.span - pair.endInset * 2));
+
+    for (const side of [-1, 1] as const) {
+      blocks.push({
+        id: `skybridge_walk_${pIdx + 1}_wall_${side > 0 ? 'r' : 'l'}`,
+        meshId: 'enterable_skybridge_wall',
+        x: round2(midX + latX * side * latOff),
+        z: round2(midZ + latZ * side * latOff),
+        width: parapetLen,
+        depth: SKYBRIDGE_PARAPET_T,
+        visualHeight: CEILING_H,
+        rotationY: pair.rotationY,
+        coverType: 'FULL_WALL',
+        floor: pair.sharedFloor,
+      });
+    }
+
+    const portalDoors = skybridgeDoorIdsByPair.get(pIdx);
+    const sbDoorIds = [portalDoors?.doorA, portalDoors?.doorB].filter((x): x is string => Boolean(x));
+
+    walkableSkybridges.push({
+      id: `skybridge_walk_${pIdx + 1}`,
+      fromBuildingId: ebIdA,
+      toBuildingId: ebIdB,
+      x: midX,
+      z: midZ,
+      length: round2(pair.span + 0.5),
+      width: round2(SKYBRIDGE_CLEAR_W + SKYBRIDGE_PARAPET_T * 2),
+      thickness: 0.44,
+      elevationY: elevY,
+      rotationY: pair.rotationY,
+      walkable: true,
+      floor: pair.sharedFloor,
+      ...(sbDoorIds.length > 0 ? { doorIds: sbDoorIds } : {}),
+    });
+  });
+
+  return {
+    enterableBuildings,
+    doors: allDoors,
+    transits: allTransits,
+    walkableSkybridges,
+    lootSpawns,
+  };
 }

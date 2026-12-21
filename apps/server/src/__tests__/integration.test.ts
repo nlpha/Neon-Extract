@@ -325,8 +325,8 @@ test('Enterable 0F interactive sliding doors: TOGGLE_DOOR blocks/unblocks LOS & 
   const doors = map.doors ?? [];
   assert.ok(doors.length > 0, 'Expected generated map to include interactive doors');
 
-  // Pick a closed exterior door (guaranteed clear outside threshold + walkable interior hall)
-  const doorIdx = doors.findIndex((d) => d.isExterior && !d.initiallyOpen);
+  // Pick a closed 0F exterior door (guaranteed clear outside threshold + walkable interior hall)
+  const doorIdx = doors.findIndex((d) => d.floor === 0 && d.isExterior && !d.initiallyOpen);
   assert.ok(doorIdx >= 0, 'Expected at least one initially-closed exterior door');
   const door = doors[doorIdx];
 
@@ -408,6 +408,130 @@ test('Enterable 0F interactive sliding doors: TOGGLE_DOOR blocks/unblocks LOS & 
     assert.equal(sim.navGrid.hasWallLOS(sideAx, sideAz, sideBx, sideBz), false);
   } finally {
     clientA?.ws.terminate();
+    await server.close();
+  }
+});
+
+test('Multi-floor USE_TRANSIT rides physical walk-in elevator cab to high-altitude floor and enforces strict 2D cross-floor combat/culling isolation', async () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const map = generateOuterLayerMap({
+    seed: 'multifloor-sim-test',
+    corpTheme: 'KUROGANE',
+    orientationDeg: 0,
+  });
+  const lift = (map.transits ?? []).find(
+    (t) => t.kind === 'ELEVATOR' && t.floors.some((f) => f >= 14)
+  );
+  assert.ok(lift, 'Expected generated map to include a high-altitude Express Lift shaft');
+  const highFloor = Math.max(...lift.floors);
+
+  const server = await GameServer.create(map, ':memory:');
+  let clientA: TestClient | null = null;
+  let clientB: TestClient | null = null;
+
+  try {
+    const port = await server.listen(0);
+    const baseUrl = `http://127.0.0.1:${port}`;
+    clientA = await deployTestClient(server, baseUrl, 'stock_os', 'Ascender');
+    clientB = await deployTestClient(server, baseUrl, 'stock_os', 'GroundWatcher');
+    await sleep(160);
+
+    const sim = server.instances.getInstances()[0];
+    const pA = sim.getPlayer(clientA.id)!;
+    const pB = sim.getPlayer(clientB.id)!;
+    pA.spawnProtectMs = 0;
+    pB.spawnProtectMs = 0;
+
+    // Place Player A inside the 0F Express Lift Cab and Player B just outside in the 0F ring corridor
+    pA.body.setTranslation({ x: lift.x, y: lift.z }, true);
+    pA.x = lift.x;
+    pA.z = lift.z;
+    const doorSign = lift.doorSide === 'S' ? 1 : -1;
+    const ringX = lift.x + Math.sin(lift.rotationY) * doorSign * (lift.depth * 0.5 + 1.6);
+    const ringZ = lift.z + Math.cos(lift.rotationY) * doorSign * (lift.depth * 0.5 + 1.6);
+    pB.body.setTranslation({ x: ringX, y: ringZ }, true);
+    pB.x = ringX;
+    pB.z = ringZ;
+    await sleep(120);
+
+    // 1. Stepping out of the cab mid-ride cancels FLOOR_TRANSIT
+    clientA.ws.send(
+      encode({
+        type: 'ACTION',
+        action: 'USE_TRANSIT',
+        targetEntityId: lift.id,
+        toSlot: highFloor,
+      } satisfies ClientActionPacket)
+    );
+    await sleep(120);
+    assert.equal(clientA.latestSnap?.self.channelType, 'FLOOR_TRANSIT');
+    assert.equal(clientA.latestSnap?.self.transitTargetFloor, highFloor);
+
+    // Move Player A outside the cab before 1.2s completes -> channel cancels
+    pA.body.setTranslation({ x: ringX, y: ringZ }, true);
+    pA.x = ringX;
+    pA.z = ringZ;
+    await sleep(140);
+    assert.equal(clientA.latestSnap?.self.channelType, 'NONE');
+    assert.equal(clientA.latestSnap?.self.floor ?? 0, 0);
+
+    // 2. Step back inside the cab and complete the 1.2s ride to highFloor
+    pA.body.setTranslation({ x: lift.x, y: lift.z }, true);
+    pA.x = lift.x;
+    pA.z = lift.z;
+    await sleep(80);
+    clientA.ws.send(
+      encode({
+        type: 'ACTION',
+        action: 'USE_TRANSIT',
+        targetEntityId: lift.id,
+        toSlot: highFloor,
+      } satisfies ClientActionPacket)
+    );
+    await sleep(1450);
+
+    assert.equal(clientA.latestSnap?.self.floor, highFloor, 'Player A should arrive on highFloor');
+
+    // 3. Cross-floor culling & hitscan isolation: Player B on 0F directly underneath cannot see or hit Player A on highFloor
+    pB.body.setTranslation({ x: lift.x + 0.8, y: lift.z }, true);
+    pB.x = lift.x + 0.8;
+    pB.z = lift.z;
+    await sleep(120);
+
+    assert.equal(
+      clientB.latestSnap?.visibleEntities.some((e) => e.id === clientA!.id),
+      false,
+      '0F player must never see high-floor player in culled snapshots'
+    );
+    assert.equal(
+      clientA.latestSnap?.visibleEntities.some((e) => e.id === clientB!.id),
+      false,
+      'High-floor player must never see 0F player in culled snapshots'
+    );
+
+    const hpBefore = pA.hp;
+    clientB.seq++;
+    clientB.ws.send(
+      encode({
+        type: 'INPUT',
+        seq: clientB.seq,
+        renderedSnapshotTick: clientB.latestSnap?.tick ?? 1,
+        moveX: 0,
+        moveZ: 0,
+        aimYaw: Math.PI, // Aiming straight across (lift.x, lift.z) on 0F
+        firing: true,
+        reloading: false,
+        useOS: false,
+        useLegs: false,
+        cancelChannel: false,
+        activeWeaponSlot: 0,
+      } satisfies ClientInputPacket)
+    );
+    await sleep(140);
+    assert.equal(pA.hp, hpBefore, '0F gunfire must never hit a player on an upper floor');
+  } finally {
+    clientA?.ws.terminate();
+    clientB?.ws.terminate();
     await server.close();
   }
 });

@@ -130,9 +130,10 @@ export class MapRenderer {
     cameraPos: THREE.Vector3,
     playerPos: THREE.Vector3,
     aimTargetPos?: THREE.Vector3,
-    hasWallLOS?: (x1: number, z1: number, x2: number, z2: number) => boolean
+    hasWallLOS?: (x1: number, z1: number, x2: number, z2: number) => boolean,
+    playerFloor = 0
   ): void {
-    this.cutaway.updateCutaway(dtSec, cameraPos, playerPos, aimTargetPos, hasWallLOS);
+    this.cutaway.updateCutaway(dtSec, cameraPos, playerPos, aimTargetPos, hasWallLOS, playerFloor);
   }
 
   public updateExtractionZones(zones: ExtractionZoneState[], timeSec: number): void {

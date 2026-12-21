@@ -6,10 +6,13 @@ import {
   OUTER_LAYER_MAP_SIZE_M,
   decodeDoorBits,
   dirToYaw,
+  floorToElevationY,
+  formatFloorLabel,
   generateOuterLayerMap,
   gridToWorld,
   rasterizeNavGrid,
   worldToGrid,
+  type EnterableTransitShaft,
   type InventorySyncPacket,
   type MapDefinition,
   type MapZone,
@@ -86,6 +89,7 @@ export class GameSession {
   private fpsAvg = 60;
   private lastAimYaw = 0;
   private readonly cursorVec = new THREE.Vector3();
+  private localTransit: { shaftId: string; targetFloor: number; remainingMs: number } | null = null;
 
   private constructor(opts: GameSessionOptions, prediction: PredictionEngine) {
     this.appEl = opts.appEl;
@@ -293,7 +297,7 @@ export class GameSession {
       isActiveRaid: () => this.mode === 'RAID',
       isShowcaseMode: () => this.mode === 'SHOWCASE' || this.mode === 'LOCAL_WALK',
       getPlayerPosition: () => this.prediction.getInterpolatedPosition(),
-      onInteractDoorOrWorld: () => this.handleDoorInteractKey(),
+      onInteractDoorOrWorld: (secondary) => this.handleDoorOrTransitKey(Boolean(secondary)),
       onToggleShowcaseFov: () => this.toggleShowcaseFov(),
       onExitShowcase: () => {
         if (this.mode === 'LOCAL_WALK') {
@@ -519,7 +523,7 @@ export class GameSession {
         if (snap.doorBits && this.baseMap.doors) {
           this.prediction.syncDoorStates(decodeDoorBits(snap.doorBits, this.baseMap.doors));
         }
-        this.prediction.resetPosition(snap.self.x, snap.self.z);
+        this.prediction.resetPosition(snap.self.x, snap.self.z, snap.self.floor ?? 0);
         const orientDeg = this.baseMap.layout?.orientationDeg ?? 0;
         camCtrl.yaw = (orientDeg * Math.PI) / 180;
       } else {
@@ -607,6 +611,12 @@ export class GameSession {
     let moveZ = 0;
     let cursor = { x: 0, z: 0 };
 
+    const activeFloor = this.prediction.getFloor();
+    const elevY = floorToElevationY(activeFloor);
+    this.visibility.setActiveFloor(activeFloor);
+    this.vfx.setActiveFloor(activeFloor);
+    this.pipeline.camCtrl.setAimElevationY(elevY);
+
     if (!freeCam) {
       this.input.applyCameraRotation(dtSec);
       ({ moveX, moveZ } = this.input.getMovementVector());
@@ -632,14 +642,14 @@ export class GameSession {
       const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
       focusX = fc.x;
       focusZ = fc.z;
-      this.pipeline.updateShadowFocus(focusX, focusZ);
+      this.pipeline.updateShadowFocus(focusX, focusZ, 0);
       this.audio.updateListener(focusX, focusZ, camCtrl.yaw);
       this.visibility.setFullBright();
       this.sharedUniforms.uFovHalfSize.value = -1;
       this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
     } else {
-      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
-      this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
+      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z, elevY);
+      this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z, elevY);
       renderCursor = this.input.getAimCursor();
       this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
       this.audio.updateListener(updatedPos.x, updatedPos.z, camCtrl.yaw);
@@ -652,9 +662,16 @@ export class GameSession {
     }
 
     this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
-    this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, 1.0, updatedPos.z);
+    this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, elevY + 1.0, updatedPos.z);
 
-    this.entityRenderer.updateLocal(updatedPos.x, updatedPos.z, this.lastAimYaw, spawnProtect, sandeActive);
+    this.entityRenderer.updateLocal(
+      updatedPos.x,
+      updatedPos.z,
+      this.lastAimYaw,
+      spawnProtect,
+      sandeActive,
+      elevY
+    );
     if (sandeActive) {
       this.vfx.spawnSandevistanGhost(dtSec, updatedPos.x, updatedPos.z, this.lastAimYaw);
     }
@@ -691,8 +708,13 @@ export class GameSession {
     );
     const lootDist = nearLoot ? Math.hypot(nearLoot.x - updatedPos.x, nearLoot.z - updatedPos.z) : Infinity;
 
+    const activeTransit = this.prediction.findActiveTransitAt(updatedPos.x, updatedPos.z);
+    const transitPrompt = activeTransit ? this.formatTransitPrompt(activeTransit, activeFloor) : null;
+
     let promptText: string | null = null;
-    if (nearDoor && doorDist <= Math.min(contDist, lootDist)) {
+    if (transitPrompt) {
+      promptText = transitPrompt;
+    } else if (nearDoor && doorDist <= Math.min(contDist, lootDist)) {
       const label = nearDoor.kind === 'CARGO_DOOR' ? 'CARGO DOOR' : 'BLAST DOOR';
       promptText = `[F] ${nearDoorOpen ? 'CLOSE' : 'OPEN'} ${label}`;
     } else if (nearCont) {
@@ -706,7 +728,7 @@ export class GameSession {
     }
 
     this.mapRenderer.updateExtractionZones(snap.extractionZones, now * 0.001);
-    this.updateScenePostEffects(dtSec, focusX, focusZ, freeCam, updatedPos, renderCursor);
+    this.updateScenePostEffects(dtSec, focusX, focusZ, freeCam, updatedPos, renderCursor, activeFloor);
 
     let targetExtract = this.extractPads[0] ?? null;
     if (this.extractPads.length > 1) {
@@ -752,6 +774,30 @@ export class GameSession {
     let moveZ = 0;
     let cursor = { x: 0, z: 0 };
 
+    // Step local elevator / stairwell transit timer in offline LOCAL_WALK & SHOWCASE modes
+    if (this.localTransit) {
+      const curPos = this.prediction.getInterpolatedPosition();
+      const inside = this.prediction.findActiveTransitAt(curPos.x, curPos.z, 0.4);
+      if (!inside || inside.id !== this.localTransit.shaftId) {
+        this.localTransit = null;
+      } else {
+        this.localTransit.remainingMs -= dtMs;
+        if (this.localTransit.remainingMs <= 0) {
+          const dest = this.localTransit.targetFloor;
+          this.localTransit = null;
+          this.prediction.setFloor(dest, curPos.x, curPos.z);
+          this.audio.unlock();
+          this.audio.playSoundEvent({ x: curPos.x, z: curPos.z, floor: dest, type: 'FLOOR_TRANSIT' });
+        }
+      }
+    }
+
+    const activeFloor = this.prediction.getFloor();
+    const elevY = floorToElevationY(activeFloor);
+    this.visibility.setActiveFloor(activeFloor);
+    this.vfx.setActiveFloor(activeFloor);
+    this.pipeline.camCtrl.setAimElevationY(elevY);
+
     if (!freeCam) {
       this.input.applyCameraRotation(dtSec);
       ({ moveX, moveZ } = this.input.getMovementVector());
@@ -771,13 +817,13 @@ export class GameSession {
       const fc = this.devTools.updateFreeCam(dtSec, this.input.getHeldKeys());
       focusX = fc.x;
       focusZ = fc.z;
-      this.pipeline.updateShadowFocus(focusX, focusZ);
+      this.pipeline.updateShadowFocus(focusX, focusZ, 0);
       this.visibility.setFullBright();
       this.sharedUniforms.uFovHalfSize.value = -1;
       this.sharedUniforms.uFovCenter.value.set(focusX, focusZ);
     } else {
-      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z);
-      this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z);
+      camCtrl.update(dtSec, updatedPos.x, updatedPos.z, cursor.x, cursor.z, elevY);
+      this.pipeline.updateShadowFocus(updatedPos.x, updatedPos.z, elevY);
       renderCursor = this.input.getAimCursor();
       this.lastAimYaw = dirToYaw(renderCursor.x - updatedPos.x, renderCursor.z - updatedPos.z);
 
@@ -792,16 +838,16 @@ export class GameSession {
     }
 
     this.sharedUniforms.uCameraPos.value.copy(camCtrl.camera.position);
-    this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, 1.0, updatedPos.z);
+    this.sharedUniforms.uPlayerPos.value.set(updatedPos.x, elevY + 1.0, updatedPos.z);
 
-    this.entityRenderer.updateLocal(updatedPos.x, updatedPos.z, this.lastAimYaw, false, false);
+    this.entityRenderer.updateLocal(updatedPos.x, updatedPos.z, this.lastAimYaw, false, false, elevY);
     this.entityRenderer.updateRemoteEntities(
-      data.sampleEntities,
+      data.sampleEntities.filter((e) => (e.floor ?? 0) === activeFloor),
       (ex, ez) => freeCam || this.showcaseFullBright || this.visibility.isPointInVisualFov(ex, ez),
       now * 0.001
     );
     this.mapRenderer.updateExtractionZones([], now * 0.001);
-    this.updateScenePostEffects(dtSec, focusX, focusZ, freeCam, updatedPos, renderCursor);
+    this.updateScenePostEffects(dtSec, focusX, focusZ, freeCam, updatedPos, renderCursor, activeFloor);
 
     if (this.mode === 'SHOWCASE') {
       this.showcaseOverlay.projectLabels(camCtrl);
@@ -814,23 +860,50 @@ export class GameSession {
     focusZ: number,
     freeCam: boolean,
     playerPos: { x: number; z: number },
-    cursor: { x: number; z: number }
+    cursor: { x: number; z: number },
+    activeFloor = 0
   ): void {
     const { camCtrl } = this.pipeline;
     this.mapRenderer.updateAtmosphere(dtSec, focusX, focusZ);
     if (freeCam) {
       this.mapRenderer.updateCutaway(dtSec, camCtrl.camera.position, this.sharedUniforms.uPlayerPos.value);
     } else {
-      this.cursorVec.set(cursor.x, AIM_PLANE_Y, cursor.z);
+      this.cursorVec.set(cursor.x, floorToElevationY(activeFloor) + AIM_PLANE_Y, cursor.z);
       this.mapRenderer.updateCutaway(
         dtSec,
         camCtrl.camera.position,
         this.sharedUniforms.uPlayerPos.value,
         this.cursorVec,
-        (x1, z1, x2, z2) => this.visibility.hasWallLOS(x1, z1, x2, z2)
+        (x1, z1, x2, z2) => this.visibility.hasWallLOS(x1, z1, x2, z2),
+        activeFloor
       );
-      this.aimIndicator.update(playerPos.x, playerPos.z, this.lastAimYaw, cursor.x, cursor.z);
+      this.aimIndicator.update(playerPos.x, playerPos.z, this.lastAimYaw, cursor.x, cursor.z, activeFloor);
     }
+  }
+
+  private resolveTransitOptions(
+    shaft: EnterableTransitShaft,
+    currentFloor: number
+  ): { primary: number | null; secondary: number | null } {
+    const others = shaft.floors.filter((f) => f !== currentFloor);
+    if (others.length === 0) return { primary: null, secondary: null };
+    if (shaft.kind === 'ELEVATOR') {
+      const top = Math.max(...shaft.floors);
+      const primary = currentFloor !== top ? top : shaft.floors[0];
+      const secondary = others.find((f) => f !== primary) ?? null;
+      return { primary, secondary };
+    }
+    return { primary: others[0], secondary: others[1] ?? null };
+  }
+
+  private formatTransitPrompt(shaft: EnterableTransitShaft, currentFloor: number): string | null {
+    const { primary, secondary } = this.resolveTransitOptions(shaft, currentFloor);
+    if (primary === null) return null;
+    const prefix = shaft.kind === 'ELEVATOR' ? 'EXPRESS LIFT' : 'STAIRS';
+    const main = `[F] ${prefix} → ${formatFloorLabel(primary)}`;
+    if (secondary === null) return main;
+    const subPrefix = shaft.kind === 'ELEVATOR' ? 'LIFT' : 'STAIRS';
+    return `${main} • [G] ${subPrefix} → ${formatFloorLabel(secondary)}`;
   }
 
   private applyActiveDoorStates(openStates: readonly boolean[]): void {
@@ -841,8 +914,47 @@ export class GameSession {
     this.devTools?.syncDoorStates(openStates);
   }
 
-  private handleDoorInteractKey(): boolean {
+  private handleDoorOrTransitKey(secondary: boolean): boolean {
     const pos = this.prediction.getInterpolatedPosition();
+    const curFloor = this.prediction.getFloor();
+
+    // 1. Physical walk-in Elevator Cab / Stairwell Landing transit check
+    const activeTransit = this.prediction.findActiveTransitAt(pos.x, pos.z);
+    if (activeTransit) {
+      const { primary, secondary: secFloor } = this.resolveTransitOptions(activeTransit, curFloor);
+      const chosenFloor = secondary ? secFloor : primary;
+      if (chosenFloor !== null) {
+        if (this.mode === 'RAID') {
+          this.net.sendAction({
+            type: 'ACTION',
+            action: 'USE_TRANSIT',
+            targetEntityId: activeTransit.id,
+            toSlot: chosenFloor,
+          });
+          return true;
+        }
+        if (this.mode === 'LOCAL_WALK' || this.mode === 'SHOWCASE') {
+          this.localTransit = {
+            shaftId: activeTransit.id,
+            targetFloor: chosenFloor,
+            remainingMs: 1200,
+          };
+          this.audio.unlock();
+          this.audio.playSoundEvent({
+            x: activeTransit.x,
+            z: activeTransit.z,
+            floor: curFloor,
+            type: 'FLOOR_TRANSIT',
+          });
+          return true;
+        }
+      }
+      if (secondary) return false;
+    }
+
+    if (secondary) return false;
+
+    // 2. Interactive sliding door toggle check on active floor
     const nearDoor = this.prediction.findNearestInteractableDoor(pos.x, pos.z, 2.65);
     if (!nearDoor) return false;
 
@@ -868,7 +980,12 @@ export class GameSession {
       if (toggled) {
         this.applyActiveDoorStates(this.prediction.getDoorStates());
         this.audio.unlock();
-        this.audio.playSoundEvent({ x: toggled.x, z: toggled.z, type: 'DOOR_TOGGLE' });
+        this.audio.playSoundEvent({
+          x: toggled.x,
+          z: toggled.z,
+          floor: toggled.floor,
+          type: 'DOOR_TOGGLE',
+        });
       }
       return true;
     }
@@ -941,6 +1058,7 @@ export class GameSession {
         fps: this.fpsAvg,
         tick: this.mode === 'RAID' && this.latestSnap ? this.latestSnap.tick : null,
         playerPos: hasActivePlayer ? this.prediction.getInterpolatedPosition() : null,
+        playerFloor: hasActivePlayer ? this.prediction.getFloor() : 0,
         cameraPos: this.pipeline.camCtrl.getAnchor(),
         cameraHeight: this.pipeline.camCtrl.camera.position.y,
       });

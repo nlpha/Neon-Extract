@@ -23,6 +23,13 @@ import { placeZonesAndAnchors } from './worldgen/zonesAndAnchors.js';
 export { populateCityBlocks } from './worldgen/blockPopulation.js';
 export { buildCompoundPerimeter } from './worldgen/compounds.js';
 export { carveEnterableBuildings } from './worldgen/enterableBuildings.js';
+export {
+  FLOOR_VARIANT_BUILDERS,
+  chooseFloorVariant,
+  type FloorVariantBuilder,
+  type FloorVariantContext,
+  type FloorVariantPlan,
+} from './worldgen/floorVariants.js';
 export { createRng } from './worldgen/primitives.js';
 export { generateSkybridges } from './worldgen/skybridges.js';
 
@@ -140,15 +147,23 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
 
   populateCityBlocks(cityBlocks, arteries, boulevards, plazas, cityUtilities, corpTheme, rng, corpRng, blocks);
 
-  const skybridges = generateSkybridges(blocks, rng);
+  const ambientSkybridges = generateSkybridges(blocks, rng);
 
-  const { enterableBuildings, doors } = carveEnterableBuildings(
-    cityBlocks,
-    plazas,
-    boulevards,
-    rng,
-    blocks
+  const { enterableBuildings, doors, transits, walkableSkybridges, lootSpawns } =
+    carveEnterableBuildings(cityBlocks, plazas, boulevards, rng, blocks);
+
+  const filteredAmbient = ambientSkybridges.filter(
+    (amb) =>
+      !walkableSkybridges.some(
+        (wsb) =>
+          Math.abs(wsb.elevationY - amb.elevationY) < 6.0 &&
+          Math.hypot(wsb.x - amb.x, wsb.z - amb.z) < (wsb.length + amb.length) * 0.6 + 6.0
+      )
   );
+  const skybridges = [
+    ...walkableSkybridges,
+    ...filteredAmbient.slice(0, Math.max(0, 14 - walkableSkybridges.length)),
+  ];
 
   const { zones, objectiveAnchors } = placeZonesAndAnchors({
     blocks,
@@ -186,8 +201,9 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
     },
     enterableBuildings,
     doors,
+    transits,
     blocks,
     zones,
-    lootSpawns: [],
+    lootSpawns,
   };
 }

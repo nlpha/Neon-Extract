@@ -55,7 +55,8 @@ export function rasterizeNavGrid(
   map: MapDefinition,
   clearanceRadius: number,
   includeLowCover = true,
-  cellSizeOverride?: number
+  cellSizeOverride?: number,
+  targetFloor = 0
 ): RasterizedGrid {
   const cellSize = cellSizeOverride ?? map.navGridCellSize;
   const cols = Math.ceil(map.bounds.width / cellSize);
@@ -89,6 +90,7 @@ export function rasterizeNavGrid(
 
   const invCell = 1 / cellSize;
   for (const block of map.blocks) {
+    if ((block.floor ?? 0) !== targetFloor) continue;
     if (block.coverType === 'DECOR_ONLY') continue;
     if (!includeLowCover && block.coverType === 'LOW_COVER') continue;
     const b = getBlockAABB(block);
@@ -154,7 +156,7 @@ export function validateMap(map: MapDefinition): MapValidationResult {
   const halfD = map.bounds.depth * 0.5;
   const isOrganicLayout = Boolean(map.layout);
 
-  const fullWalls: Array<{ id: string; aabb: AABB2D; obb: OBB2D }> = [];
+  const fullWalls: Array<{ id: string; floor: number; aabb: AABB2D; obb: OBB2D }> = [];
 
   for (const block of map.blocks) {
     const aabb = getBlockAABB(block);
@@ -212,12 +214,13 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
 
     if (block.coverType === 'FULL_WALL') {
-      fullWalls.push({ id: block.id, aabb, obb: getBlockOBB(block) });
+      fullWalls.push({ id: block.id, floor: block.floor ?? 0, aabb, obb: getBlockOBB(block) });
     }
   }
 
   for (let i = 0; i < fullWalls.length; i++) {
     for (let j = i + 1; j < fullWalls.length; j++) {
+      if (fullWalls[i].floor !== fullWalls[j].floor) continue;
       if (!aabbStrictOverlap(fullWalls[i].aabb, fullWalls[j].aabb)) continue;
       if (!isOrganicLayout || obbsStrictOverlap(fullWalls[i].obb, fullWalls[j].obb, 1e-2)) {
         errors.push(`FULL_WALL blocks '${fullWalls[i].id}' and '${fullWalls[j].id}' overlap`);
@@ -407,6 +410,7 @@ export function validateMap(map: MapDefinition): MapValidationResult {
 
     const blockIdSet = new Set(map.blocks.map((b) => b.id));
     for (const eb of map.enterableBuildings ?? []) {
+      blockIdSet.add(eb.id);
       for (const uw of eb.upperWings) {
         blockIdSet.add(uw.id);
       }
@@ -544,7 +548,7 @@ export function validateMap(map: MapDefinition): MapValidationResult {
     }
   }
 
-  const doorObbs: Array<{ id: string; aabb: AABB2D; obb: OBB2D }> = [];
+  const doorObbs: Array<{ id: string; floor: number; aabb: AABB2D; obb: OBB2D }> = [];
   const extDoorsPerBuilding = new Map<string, number>();
   if (map.doors) {
     const doorIds = new Set<string>();
@@ -571,19 +575,21 @@ export function validateMap(map: MapDefinition): MapValidationResult {
         errors.push(`Door '${door.id}' lies outside map bounds`);
       }
       for (const fw of fullWalls) {
+        if (fw.floor !== door.floor) continue;
         if (!aabbStrictOverlap(dAabb, fw.aabb)) continue;
         if (obbsStrictOverlap(dObb, fw.obb, 2e-2)) {
           errors.push(`Door '${door.id}' overlaps FULL_WALL '${fw.id}'`);
         }
       }
       for (const prev of doorObbs) {
+        if (prev.floor !== door.floor) continue;
         if (!aabbStrictOverlap(dAabb, prev.aabb)) continue;
         if (obbsStrictOverlap(dObb, prev.obb, 2e-2)) {
           errors.push(`Door '${door.id}' overlaps Door '${prev.id}'`);
         }
       }
-      doorObbs.push({ id: door.id, aabb: dAabb, obb: dObb });
-      if (door.isExterior) {
+      doorObbs.push({ id: door.id, floor: door.floor, aabb: dAabb, obb: dObb });
+      if (door.isExterior && door.floor === 0) {
         extDoorsPerBuilding.set(door.buildingId, (extDoorsPerBuilding.get(door.buildingId) ?? 0) + 1);
       }
     }
@@ -761,9 +767,28 @@ export function validateMap(map: MapDefinition): MapValidationResult {
 
   if (primaryComp !== 0 && map.enterableBuildings) {
     const roomSearchCells = Math.max(3, Math.ceil(4.0 / connectivityCellSize));
+    const upperFloors = new Set<number>();
+
     for (const eb of map.enterableBuildings) {
+      for (const tr of eb.transits ?? []) {
+        if (!(tr.width >= 2.0 && tr.depth >= 2.0) || tr.floors.length < 2) {
+          errors.push(`EnterableBuilding '${eb.id}' transit '${tr.id}' has invalid dimensions or floors`);
+        }
+        if (tr.floors.includes(0)) {
+          const tIdx = findNearestWalkable(tr.x, tr.z, roomSearchCells);
+          if (tIdx === null || compId[tIdx] !== primaryComp) {
+            errors.push(
+              `EnterableBuilding '${eb.id}' 0F transit '${tr.id}' is not reachable from primary walkable component`
+            );
+          }
+        }
+      }
+
       for (const fl of eb.floors) {
-        if (fl.floor !== 0) continue;
+        if (fl.floor !== 0) {
+          upperFloors.add(fl.floor);
+          continue;
+        }
         for (const room of fl.rooms) {
           const idx = findNearestWalkable(room.x, room.z, roomSearchCells);
           if (idx === null || compId[idx] !== primaryComp) {
@@ -771,6 +796,92 @@ export function validateMap(map: MapDefinition): MapValidationResult {
               `EnterableBuilding '${eb.id}' room '${room.id}' is not reachable from primary walkable component`
             );
           }
+        }
+      }
+    }
+
+    // Upper-floor reachability: every upper-floor room & walkable skybridge must connect to a transit shaft
+    for (const uFloor of upperFloors) {
+      const uNav = rasterizeNavGrid(map, 0.85, true, connectivityCellSize, uFloor);
+      const uTotal = uNav.cols * uNav.rows;
+      const uReach = new Uint8Array(uTotal);
+      const uQueue = new Int32Array(uTotal);
+      let uHead = 0;
+      let uTail = 0;
+
+      const findUpperCell = (wx: number, wz: number, radCells = roomSearchCells): number | null => {
+        const s = worldToGrid(wx, wz, uNav);
+        const sIdx = s.row * uNav.cols + s.col;
+        if (uNav.blocked[sIdx] === 0) return sIdx;
+        for (let r = 1; r <= radCells; r++) {
+          for (let dr = -r; dr <= r; dr++) {
+            for (let dc = -r; dc <= r; dc++) {
+              const nc = s.col + dc;
+              const nr = s.row + dr;
+              if (nc >= 0 && nc < uNav.cols && nr >= 0 && nr < uNav.rows) {
+                const idx = nr * uNav.cols + nc;
+                if (uNav.blocked[idx] === 0) return idx;
+              }
+            }
+          }
+        }
+        return null;
+      };
+
+      for (const eb of map.enterableBuildings) {
+        for (const tr of eb.transits ?? []) {
+          if (!tr.floors.includes(uFloor)) continue;
+          const tIdx = findUpperCell(tr.x, tr.z);
+          if (tIdx === null) {
+            errors.push(`Upper floor ${uFloor} transit '${tr.id}' in '${eb.id}' is blocked`);
+          } else if (uReach[tIdx] === 0) {
+            uReach[tIdx] = 1;
+            uQueue[uTail++] = tIdx;
+          }
+        }
+      }
+
+      while (uHead < uTail) {
+        const curr = uQueue[uHead++];
+        const col = curr % uNav.cols;
+        const row = (curr - col) / uNav.cols;
+        if (col + 1 < uNav.cols && uReach[curr + 1] === 0 && uNav.blocked[curr + 1] === 0) {
+          uReach[curr + 1] = 1;
+          uQueue[uTail++] = curr + 1;
+        }
+        if (col - 1 >= 0 && uReach[curr - 1] === 0 && uNav.blocked[curr - 1] === 0) {
+          uReach[curr - 1] = 1;
+          uQueue[uTail++] = curr - 1;
+        }
+        if (row + 1 < uNav.rows && uReach[curr + uNav.cols] === 0 && uNav.blocked[curr + uNav.cols] === 0) {
+          uReach[curr + uNav.cols] = 1;
+          uQueue[uTail++] = curr + uNav.cols;
+        }
+        if (row - 1 >= 0 && uReach[curr - uNav.cols] === 0 && uNav.blocked[curr - uNav.cols] === 0) {
+          uReach[curr - uNav.cols] = 1;
+          uQueue[uTail++] = curr - uNav.cols;
+        }
+      }
+
+      for (const eb of map.enterableBuildings) {
+        for (const fl of eb.floors) {
+          if (fl.floor !== uFloor) continue;
+          for (const room of fl.rooms) {
+            const rIdx = findUpperCell(room.x, room.z);
+            if (rIdx === null || uReach[rIdx] === 0) {
+              errors.push(
+                `EnterableBuilding '${eb.id}' upper floor ${uFloor} room '${room.id}' is not reachable from any transit shaft`
+              );
+            }
+          }
+        }
+      }
+
+      for (const sb of map.layout?.skybridges ?? []) {
+        if (!sb.walkable || sb.floor !== uFloor) continue;
+        const sbIdx = findUpperCell(sb.x, sb.z, 3);
+        if (sbIdx === null || uReach[sbIdx] === 0) {
+          errors.push(`Walkable Skybridge '${sb.id}' on floor ${uFloor} is not reachable from transit shafts`);
         }
       }
     }

@@ -21,7 +21,7 @@
   - **Vanguard (Global Megacorp):** Ruggedness, raw stopping power, military-industrial brutality.
   - **Aegis (Local Giant):** Built and runs the city's grids and infrastructure; utilitarian, heavy-duty civic/industrial gear.
 - **External Arms Exporters (Zero Territory — Loot & Flavor Only):** Outside manufacturers that didn't build the city still flood it with weapons and gear: **Tianhe Arms** (high-end smart-weapons), **Helios Dynamics** (rail & energy hardware), and **Kombinat** (cheap, brutal mass-market street arms).
-- **Territory Cohesion & Layer Scope:** Each `540m × 540m` raid locks to **1 dominant corp** (`KUROGANE`, `VANGUARD`, or `AEGIS`) embedded in the shared decaying city. Map 1 is the Outer Industrial Layer (T1–T4 gear); Inner-City regions (T5+ tech) are future content teased beyond the Bulkhead Wall (which appears on Inner-adjacent sectors, while deep Outer sectors are bounded on all four edges by chaotic evacuation collapse/convoy blockades).
+- **Territory Cohesion & Layer Scope:** Each `800m x 800m` raid locks to **1 dominant corp** (`KUROGANE`, `VANGUARD`, or `AEGIS`) embedded in the shared decaying city. Map 1 is the Outer Industrial Layer (T1–T4 gear); Inner-City regions (T5+ tech) are future content teased beyond the Bulkhead Wall (which appears on Inner-adjacent sectors, while deep Outer sectors are bounded on all four edges by chaotic evacuation collapse/convoy blockades).
 
 ## Art Direction
 - **Theme:** Post-apocalyptic, dark brutalist cyberpunk mega-industrial city.

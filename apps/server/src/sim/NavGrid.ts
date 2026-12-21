@@ -2,6 +2,7 @@ import {
   SpatialRaycastGrid,
   circleIntersectsOBB,
   clampInt,
+  collectMapFloors,
   doorToColliderBlock,
   getBlockAABB,
   getBlockOBB,
@@ -29,6 +30,15 @@ interface NavDoorEntry {
   r1: number;
 }
 
+interface FloorNavPlane {
+  floor: number;
+  losGrid: SpatialRaycastGrid;
+  solidGrid: SpatialRaycastGrid;
+  walkableGrid: RasterizedGrid;
+  baseBlocked: Uint8Array;
+  doorEntries: NavDoorEntry[];
+}
+
 const DIRS: ReadonlyArray<readonly [number, number, number]> = [
   [1, 0, 1],
   [-1, 0, 1],
@@ -42,13 +52,13 @@ const DIRS: ReadonlyArray<readonly [number, number, number]> = [
 
 export class NavGrid {
   public readonly map: MapDefinition;
+  /** Default floor-0 grids exposed directly for backward compatibility. */
   public readonly losGrid: SpatialRaycastGrid;
   public readonly solidGrid: SpatialRaycastGrid;
   public readonly walkableGrid: RasterizedGrid;
 
-  private readonly baseBlocked: Uint8Array;
-  private readonly doorEntries: NavDoorEntry[] = [];
-  private readonly doorById = new Map<string, NavDoorEntry>();
+  private readonly planes = new Map<number, FloorNavPlane>();
+  private readonly doorById = new Map<string, { plane: FloorNavPlane; entry: NavDoorEntry }>();
 
   private readonly gScore: Float32Array;
   private readonly cameFrom: Int32Array;
@@ -62,65 +72,19 @@ export class NavGrid {
 
   constructor(map: MapDefinition) {
     this.map = map;
-    const losAABBs: AABB2D[] = [];
-    const allSolidAABBs: AABB2D[] = [];
-
-    for (const block of map.blocks) {
-      if (block.coverType === 'DECOR_ONLY' || block.coverType === 'LOW_OBSTACLE') continue;
-      const aabb = getBlockAABB(block);
-      allSolidAABBs.push(aabb);
-      if (block.coverType === 'FULL_WALL' || block.coverType === 'MID_COVER') {
-        losAABBs.push(aabb);
-      }
-    }
-
-    for (const door of map.doors ?? []) {
-      const asBlk = doorToColliderBlock(door);
-      const aabb = getBlockAABB(asBlk);
-      allSolidAABBs.push(aabb);
-      losAABBs.push(aabb);
-    }
-
-    this.losGrid = new SpatialRaycastGrid(losAABBs, map.bounds, 8);
-    this.solidGrid = new SpatialRaycastGrid(allSolidAABBs, map.bounds, 8);
-
     const cellSize = Math.min(SERVER_NAV_CELL_M, map.navGridCellSize);
-    this.walkableGrid = rasterizeNavGrid(map, NAV_CLEARANCE_R, true, cellSize);
-    this.baseBlocked = new Uint8Array(this.walkableGrid.blocked);
+    const floors = collectMapFloors(map);
 
-    const g = this.walkableGrid;
-    const invCell = 1 / g.cellSize;
-    for (const door of map.doors ?? []) {
-      const asBlk = doorToColliderBlock(door);
-      const aabb = getBlockAABB(asBlk);
-      const obb = getBlockOBB(asBlk);
-      const c0 = clampInt(Math.floor((aabb.minX - NAV_CLEARANCE_R + g.halfW) * invCell - 0.5), 0, g.cols - 1);
-      const c1 = clampInt(Math.ceil((aabb.maxX + NAV_CLEARANCE_R + g.halfW) * invCell - 0.5), 0, g.cols - 1);
-      const r0 = clampInt(Math.floor((aabb.minZ - NAV_CLEARANCE_R + g.halfD) * invCell - 0.5), 0, g.rows - 1);
-      const r1 = clampInt(Math.ceil((aabb.maxZ + NAV_CLEARANCE_R + g.halfD) * invCell - 0.5), 0, g.rows - 1);
-      const entry: NavDoorEntry = {
-        door,
-        aabb,
-        obb,
-        isOpen: door.initiallyOpen,
-        c0,
-        c1,
-        r0,
-        r1,
-      };
-      this.doorEntries.push(entry);
-      this.doorById.set(door.id, entry);
-      this.losGrid.setItemEnabled(door.id, !door.initiallyOpen);
-      this.solidGrid.setItemEnabled(door.id, !door.initiallyOpen);
+    for (const floor of floors) {
+      this.planes.set(floor, this.buildFloorPlane(map, floor, cellSize));
     }
 
-    for (const entry of this.doorEntries) {
-      if (!entry.isOpen) {
-        this.stampClosedDoor(entry);
-      }
-    }
+    const plane0 = this.planes.get(0)!;
+    this.losGrid = plane0.losGrid;
+    this.solidGrid = plane0.solidGrid;
+    this.walkableGrid = plane0.walkableGrid;
 
-    const total = this.walkableGrid.cols * this.walkableGrid.rows;
+    const total = plane0.walkableGrid.cols * plane0.walkableGrid.rows;
     this.gScore = new Float32Array(total);
     this.cameFrom = new Int32Array(total);
     this.closed = new Uint8Array(total);
@@ -131,8 +95,111 @@ export class NavGrid {
     this.heapF = new Float32Array(initCap);
   }
 
-  private stampClosedDoor(entry: NavDoorEntry): void {
-    const g = this.walkableGrid;
+  private buildFloorPlane(map: MapDefinition, floor: number, cellSize: number): FloorNavPlane {
+    const losAABBs: AABB2D[] = [];
+    const allSolidAABBs: AABB2D[] = [];
+
+    for (const block of map.blocks) {
+      if ((block.floor ?? 0) !== floor) continue;
+      if (block.coverType === 'DECOR_ONLY' || block.coverType === 'LOW_OBSTACLE') continue;
+      const aabb = getBlockAABB(block);
+      allSolidAABBs.push(aabb);
+      if (block.coverType === 'FULL_WALL' || block.coverType === 'MID_COVER') {
+        losAABBs.push(aabb);
+      }
+    }
+
+    const floorDoors = (map.doors ?? []).filter((d) => d.floor === floor);
+    for (const door of floorDoors) {
+      const asBlk = doorToColliderBlock(door);
+      const aabb = getBlockAABB(asBlk);
+      allSolidAABBs.push(aabb);
+      losAABBs.push(aabb);
+    }
+
+    const losGrid = new SpatialRaycastGrid(losAABBs, map.bounds, 8);
+    const solidGrid = new SpatialRaycastGrid(allSolidAABBs, map.bounds, 8);
+    const walkableGrid = rasterizeNavGrid(map, NAV_CLEARANCE_R, true, cellSize, floor);
+    const baseBlocked = new Uint8Array(walkableGrid.blocked);
+    const doorEntries: NavDoorEntry[] = [];
+
+    const invCell = 1 / walkableGrid.cellSize;
+    for (const door of floorDoors) {
+      const asBlk = doorToColliderBlock(door);
+      const aabb = getBlockAABB(asBlk);
+      const obb = getBlockOBB(asBlk);
+      const c0 = clampInt(
+        Math.floor((aabb.minX - NAV_CLEARANCE_R + walkableGrid.halfW) * invCell - 0.5),
+        0,
+        walkableGrid.cols - 1
+      );
+      const c1 = clampInt(
+        Math.ceil((aabb.maxX + NAV_CLEARANCE_R + walkableGrid.halfW) * invCell - 0.5),
+        0,
+        walkableGrid.cols - 1
+      );
+      const r0 = clampInt(
+        Math.floor((aabb.minZ - NAV_CLEARANCE_R + walkableGrid.halfD) * invCell - 0.5),
+        0,
+        walkableGrid.rows - 1
+      );
+      const r1 = clampInt(
+        Math.ceil((aabb.maxZ + NAV_CLEARANCE_R + walkableGrid.halfD) * invCell - 0.5),
+        0,
+        walkableGrid.rows - 1
+      );
+      const entry: NavDoorEntry = {
+        door,
+        aabb,
+        obb,
+        isOpen: door.initiallyOpen,
+        c0,
+        c1,
+        r0,
+        r1,
+      };
+      doorEntries.push(entry);
+      losGrid.setItemEnabled(door.id, !door.initiallyOpen);
+      solidGrid.setItemEnabled(door.id, !door.initiallyOpen);
+    }
+
+    const plane: FloorNavPlane = {
+      floor,
+      losGrid,
+      solidGrid,
+      walkableGrid,
+      baseBlocked,
+      doorEntries,
+    };
+
+    for (const entry of doorEntries) {
+      this.doorById.set(entry.door.id, { plane, entry });
+      if (!entry.isOpen) {
+        this.stampClosedDoor(plane, entry);
+      }
+    }
+
+    return plane;
+  }
+
+  private getPlane(floor = 0): FloorNavPlane {
+    return this.planes.get(floor) ?? this.planes.get(0)!;
+  }
+
+  public getLosGrid(floor = 0): SpatialRaycastGrid {
+    return this.getPlane(floor).losGrid;
+  }
+
+  public getSolidGrid(floor = 0): SpatialRaycastGrid {
+    return this.getPlane(floor).solidGrid;
+  }
+
+  public getWalkableGrid(floor = 0): RasterizedGrid {
+    return this.getPlane(floor).walkableGrid;
+  }
+
+  private stampClosedDoor(plane: FloorNavPlane, entry: NavDoorEntry): void {
+    const g = plane.walkableGrid;
     for (let row = entry.r0; row <= entry.r1; row++) {
       const cz = -g.halfD + (row + 0.5) * g.cellSize;
       const rowOff = row * g.cols;
@@ -147,21 +214,22 @@ export class NavGrid {
   }
 
   public setDoorOpen(doorId: string, isOpen: boolean): void {
-    const entry = this.doorById.get(doorId);
-    if (!entry || entry.isOpen === isOpen) return;
+    const found = this.doorById.get(doorId);
+    if (!found || found.entry.isOpen === isOpen) return;
+    const { plane, entry } = found;
     entry.isOpen = isOpen;
-    this.losGrid.setItemEnabled(doorId, !isOpen);
-    this.solidGrid.setItemEnabled(doorId, !isOpen);
+    plane.losGrid.setItemEnabled(doorId, !isOpen);
+    plane.solidGrid.setItemEnabled(doorId, !isOpen);
 
-    const g = this.walkableGrid;
+    const g = plane.walkableGrid;
     for (let row = entry.r0; row <= entry.r1; row++) {
       const rowOff = row * g.cols;
       for (let col = entry.c0; col <= entry.c1; col++) {
-        g.blocked[rowOff + col] = this.baseBlocked[rowOff + col];
+        g.blocked[rowOff + col] = plane.baseBlocked[rowOff + col];
       }
     }
 
-    for (const other of this.doorEntries) {
+    for (const other of plane.doorEntries) {
       if (other.isOpen) continue;
       if (
         other.c1 < entry.c0 ||
@@ -243,17 +311,17 @@ export class NavGrid {
     return topIdx;
   }
 
-  public hasWallLOS(x1: number, z1: number, x2: number, z2: number): boolean {
-    return this.losGrid.hasLineOfSight(x1, z1, x2, z2);
+  public hasWallLOS(x1: number, z1: number, x2: number, z2: number, floor = 0): boolean {
+    return this.getPlane(floor).losGrid.hasLineOfSight(x1, z1, x2, z2);
   }
 
-  public isWalkableWorld(x: number, z: number): boolean {
-    const { col, row } = worldToGrid(x, z, this.walkableGrid);
-    return this.walkableGrid.blocked[row * this.walkableGrid.cols + col] === 0;
+  public isWalkableWorld(x: number, z: number, floor = 0): boolean {
+    const g = this.getPlane(floor).walkableGrid;
+    const { col, row } = worldToGrid(x, z, g);
+    return g.blocked[row * g.cols + col] === 0;
   }
 
-  private findNearestWalkableIdx(wx: number, wz: number): number | null {
-    const g = this.walkableGrid;
+  private findNearestWalkableIdx(g: RasterizedGrid, wx: number, wz: number): number | null {
     const start = worldToGrid(wx, wz, g);
     const sIdx = start.row * g.cols + start.col;
     if (g.blocked[sIdx] === 0) return sIdx;
@@ -273,21 +341,19 @@ export class NavGrid {
     return null;
   }
 
-  /**
-   * 8-directional A* pathfinding using version-stamped buffers and typed-array min-heap.
-   */
   public findPath(
     startX: number,
     startZ: number,
     goalX: number,
-    goalZ: number
+    goalZ: number,
+    floor = 0
   ): Array<{ x: number; z: number }> {
-    const startIdx = this.findNearestWalkableIdx(startX, startZ);
-    const goalIdx = this.findNearestWalkableIdx(goalX, goalZ);
+    const g = this.getPlane(floor).walkableGrid;
+    const startIdx = this.findNearestWalkableIdx(g, startX, startZ);
+    const goalIdx = this.findNearestWalkableIdx(g, goalX, goalZ);
     if (startIdx === null || goalIdx === null) return [];
     if (startIdx === goalIdx) return [{ x: goalX, z: goalZ }];
 
-    const g = this.walkableGrid;
     const gScore = this.gScore;
     const cameFrom = this.cameFrom;
     const closed = this.closed;
@@ -327,7 +393,7 @@ export class NavGrid {
     while (this.heapSize > 0 && iterations++ < maxIterations) {
       const currentIdx = this.heapPopIdx();
       if (currentIdx === goalIdx) {
-        return this.reconstructPath(cameFrom, startIdx, goalIdx, goalX, goalZ);
+        return this.reconstructPath(g, cameFrom, startIdx, goalIdx, goalX, goalZ);
       }
 
       if (seenVersion[currentIdx] === sid && closed[currentIdx] === 1) continue;
@@ -379,12 +445,13 @@ export class NavGrid {
     }
 
     if (bestNodeIdx !== startIdx) {
-      return this.reconstructPath(cameFrom, startIdx, bestNodeIdx, null, null);
+      return this.reconstructPath(g, cameFrom, startIdx, bestNodeIdx, null, null);
     }
     return [];
   }
 
   private reconstructPath(
+    g: RasterizedGrid,
     cameFrom: Int32Array,
     startIdx: number,
     endIdx: number,
@@ -394,9 +461,9 @@ export class NavGrid {
     const raw: Array<{ x: number; z: number }> = [];
     let curr = endIdx;
     while (curr !== -1 && curr !== startIdx) {
-      const col = curr % this.walkableGrid.cols;
-      const row = (curr - col) / this.walkableGrid.cols;
-      raw.push(gridToWorld(col, row, this.walkableGrid));
+      const col = curr % g.cols;
+      const row = (curr - col) / g.cols;
+      raw.push(gridToWorld(col, row, g));
       curr = cameFrom[curr];
     }
     raw.reverse();

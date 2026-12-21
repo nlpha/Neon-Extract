@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { EntitySnapshot } from '@neon-extract/shared';
+import { floorToElevationY, type EntitySnapshot } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
 import { createSilhouetteMaterial } from './Shaders.js';
 
@@ -239,9 +239,10 @@ export class EntityRenderer {
     z: number,
     yaw: number,
     spawnProtected: boolean,
-    sandevistanActive: boolean
+    sandevistanActive: boolean,
+    elevationY = 0
   ): void {
-    this.localMesh.position.set(x, 0, z);
+    this.localMesh.position.set(x, elevationY, z);
     this.localMesh.rotation.y = -yaw;
     this.localAura.visible = spawnProtected || sandevistanActive;
   }
@@ -293,15 +294,16 @@ export class EntityRenderer {
       entry.mesh.visible = visible;
       if (!visible) continue;
 
-      entry.mesh.position.set(e.x, 0, e.z);
+      const baseY = floorToElevationY(e.floor ?? 0);
+      entry.mesh.position.set(e.x, baseY, e.z);
       if (e.kind === 'LOOT') {
         entry.mesh.rotation.y = timeSec * 2.2;
-        entry.mesh.position.y = Math.sin(timeSec * 4) * 0.08;
+        entry.mesh.position.y = baseY + Math.sin(timeSec * 4) * 0.08;
       } else if (e.kind === 'LOOT_CONTAINER') {
         entry.mesh.rotation.y = e.yaw;
       } else if (e.kind === 'AI_DRONE') {
         entry.mesh.rotation.y = -e.yaw;
-        entry.mesh.position.y = Math.sin(timeSec * 5 + e.x) * 0.1;
+        entry.mesh.position.y = baseY + Math.sin(timeSec * 5 + e.x) * 0.1;
       } else {
         entry.mesh.rotation.y = -e.yaw;
         if (entry.auraMesh) {

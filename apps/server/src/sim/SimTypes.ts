@@ -31,6 +31,7 @@ export interface PlayerSession {
   callsign: string;
   x: number;
   z: number;
+  floor: number;
   vx: number;
   vz: number;
   aimYaw: number;
@@ -70,6 +71,8 @@ export interface PlayerSession {
   channelTotalMs: number;
   pendingConsumableId: string | null;
   pendingCacheItemId: string | null;
+  pendingTransitId: string | null;
+  pendingTransitFloor: number | null;
 
   credits: number;
   extractProgress: number;
@@ -98,6 +101,7 @@ export interface FloorLoot {
   credits: number;
   x: number;
   z: number;
+  floor: number;
 }
 
 export interface LootContainer {
@@ -105,6 +109,7 @@ export interface LootContainer {
   kind: 'VAULT' | 'DEATH_BOX';
   x: number;
   z: number;
+  floor: number;
   credits: number;
   items: Array<InventoryItemInstance | null>;
   dirtyForViewers: boolean;
@@ -153,12 +158,17 @@ export interface SimState {
   getServerTime(): number;
   getDoorBits(): number[];
   toggleDoor(player: PlayerSession, targetDoorId?: string): boolean;
+  startTransit(player: PlayerSession, targetTransitId?: string, requestedFloor?: number): boolean;
+  completeTransit(player: PlayerSession): void;
+  isPlayerInsideTransit(player: PlayerSession, transitId: string): boolean;
+  removeBodyFromFloor(body: RAPIER.RigidBody, floor: number): void;
   nextEntityId(prefix: string): string;
   moveWithController(
     body: RAPIER.RigidBody,
     collider: RAPIER.Collider,
     dx: number,
-    dz: number
+    dz: number,
+    floor?: number
   ): { x: number; z: number };
 }
 

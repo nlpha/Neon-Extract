@@ -108,8 +108,8 @@ export class RenderPipeline {
     enforceNearestComposerTargets(this.composer);
   }
 
-  public updateShadowFocus = (focusX: number, focusZ: number): void => {
-    this.shadowFocusVec.set(focusX, 0, focusZ);
+  public updateShadowFocus = (focusX: number, focusZ: number, focusY = 0): void => {
+    this.shadowFocusVec.set(focusX, focusY, focusZ);
     const rightCoord = Math.round(this.shadowFocusVec.dot(this.lightRight) / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
     const upCoord = Math.round(this.shadowFocusVec.dot(this.lightUp) / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
     const depthCoord = this.shadowFocusVec.dot(this.lightDir);

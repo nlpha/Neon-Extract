@@ -268,14 +268,18 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
     populateCityBlocks([cb], [], [], [], [], theme, genRng, cRng, blocks);
   }
   const generatedBuildingBlocks = blocks.slice(blocksBeforeGen);
-  const skybridges = generateSkybridges(generatedBuildingBlocks, genRng);
-  const { enterableBuildings, doors } = carveEnterableBuildings(
+  const ambientSkybridges = generateSkybridges(generatedBuildingBlocks, genRng);
+  const { enterableBuildings, doors, transits, walkableSkybridges } = carveEnterableBuildings(
     allGeneratedBlocks,
     [],
     [],
     genRng,
     blocks
   );
+  const skybridges = [
+    ...walkableSkybridges,
+    ...ambientSkybridges.slice(0, Math.max(0, 14 - walkableSkybridges.length)),
+  ];
 
   const staticCityBlocks: CityBlock[] = [
     {
@@ -384,6 +388,7 @@ function buildShowcaseSceneData(): ShowcaseSceneData {
     },
     enterableBuildings,
     doors,
+    transits,
     blocks,
     zones: [
       { id: 'sc_spawn', type: 'SPAWN_AIRLOCK', x: -205, z: -275, radius: 2.5 },

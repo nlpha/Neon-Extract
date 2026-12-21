@@ -42,10 +42,11 @@ export function buildCovers(
   } = textures;
   const covers = map.blocks.filter(
     (b) =>
-      b.coverType === 'LOW_COVER' ||
-      b.coverType === 'LOW_OBSTACLE' ||
-      b.coverType === 'MID_COVER' ||
-      b.coverType === 'DECOR_ONLY'
+      (b.floor ?? 0) === 0 &&
+      (b.coverType === 'LOW_COVER' ||
+        b.coverType === 'LOW_OBSTACLE' ||
+        b.coverType === 'MID_COVER' ||
+        b.coverType === 'DECOR_ONLY')
   );
   if (covers.length === 0) return;
 

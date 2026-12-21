@@ -103,6 +103,7 @@ export function spawnInitialVaultContainers(sim: SimState): void {
       kind: 'VAULT',
       x: vz.x,
       z: vz.z,
+      floor: 0,
       credits: rolled.credits,
       items: rolled.items,
       dirtyForViewers: false,
@@ -119,6 +120,7 @@ export function restockVaultContainers(sim: SimState): void {
       kind: 'VAULT',
       x: vz.x,
       z: vz.z,
+      floor: 0,
       credits: rolled.credits,
       items: rolled.items,
       dirtyForViewers: true,
@@ -132,7 +134,8 @@ export function createDeathBox(
   z: number,
   credits: number,
   items: Array<InventoryItemInstance | null>,
-  prefix: string
+  prefix: string,
+  floor = 0
 ): void {
   const id = sim.nextEntityId(prefix);
   sim.containers.set(id, {
@@ -140,6 +143,7 @@ export function createDeathBox(
     kind: 'DEATH_BOX',
     x,
     z,
+    floor,
     credits,
     items,
     dirtyForViewers: false,
@@ -169,6 +173,8 @@ export function cancelPlayerChannel(p: PlayerSession): void {
   p.channelTotalMs = 0;
   p.pendingConsumableId = null;
   p.pendingCacheItemId = null;
+  p.pendingTransitId = null;
+  p.pendingTransitFloor = null;
 }
 
 export function setPlayerLoadoutSlot(
@@ -267,11 +273,14 @@ export function completePlayerChannel(sim: SimState, p: PlayerSession): void {
             credits: 0,
             x: p.x,
             z: p.z,
+            floor: p.floor,
           });
         }
       }
       p.inventoryDirty = true;
     }
+  } else if (type === 'FLOOR_TRANSIT') {
+    sim.completeTransit(p);
   }
   cancelPlayerChannel(p);
 }
@@ -289,6 +298,7 @@ export function handlePlayerAction(
       let targetLoot = null;
       let bestDist = 2.8;
       for (const loot of sim.loots.values()) {
+        if (loot.floor !== p.floor) continue;
         const d = Math.hypot(loot.x - p.x, loot.z - p.z);
         if (d <= bestDist && (!packet.targetEntityId || packet.targetEntityId === loot.id)) {
           bestDist = d;
@@ -312,6 +322,7 @@ export function handlePlayerAction(
       let target = null;
       let bestDist = 3.5;
       for (const c of sim.containers.values()) {
+        if (c.floor !== p.floor) continue;
         const d = Math.hypot(c.x - p.x, c.z - p.z);
         if (d <= bestDist && (!packet.targetEntityId || packet.targetEntityId === c.id)) {
           bestDist = d;
@@ -334,7 +345,7 @@ export function handlePlayerAction(
       const cid = packet.targetEntityId ?? p.openContainerId;
       if (!cid) return;
       const c = sim.containers.get(cid);
-      if (!c || Math.hypot(c.x - p.x, c.z - p.z) > 3.5) return;
+      if (!c || c.floor !== p.floor || Math.hypot(c.x - p.x, c.z - p.z) > 3.5) return;
 
       if (packet.fromSlot === -1) {
         if (c.credits > 0) {
@@ -481,12 +492,18 @@ export function handlePlayerAction(
         credits: 0,
         x: p.x + Math.cos(p.aimYaw) * 0.8,
         z: p.z + Math.sin(p.aimYaw) * 0.8,
+        floor: p.floor,
       });
       break;
     }
 
     case 'TOGGLE_DOOR': {
       sim.toggleDoor(p, packet.targetEntityId);
+      break;
+    }
+
+    case 'USE_TRANSIT': {
+      sim.startTransit(p, packet.targetEntityId, packet.toSlot);
       break;
     }
   }

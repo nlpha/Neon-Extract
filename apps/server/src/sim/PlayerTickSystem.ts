@@ -41,7 +41,7 @@ export function stepPlayers(ctx: TickContext): void {
       p.combatLogLingerMs -= dtMs;
       if (p.combatLogLingerMs <= 0) {
         p.alive = false;
-        sim.world.removeRigidBody(p.body);
+        sim.removeBodyFromFloor(p.body, p.floor);
         despawnedPlayerIds.push(p.id);
         continue;
       }
@@ -134,10 +134,12 @@ export function stepPlayers(ctx: TickContext): void {
         fromX: p.x,
         fromZ: p.z,
         weaponId: activeOsId,
+        floor: p.floor,
       });
       globalSoundEvents.push({
         x: p.x,
         z: p.z,
+        floor: p.floor,
         type: 'OS_PULSE',
         weaponId: activeOsId,
       });
@@ -146,12 +148,13 @@ export function stepPlayers(ctx: TickContext): void {
         p.osActiveMs = chip.durationSec * 1000;
         const halfFov = ((getPlayerFovDegFromLoadout(p.loadout) * Math.PI) / 180) / 2;
         const expiresAt = serverTime + chip.durationSec * 1000;
+        const losGrid = sim.navGrid.getLosGrid(p.floor);
         for (const other of sim.players.values()) {
-          if (!other.alive || other.id === p.id) continue;
+          if (!other.alive || other.id === p.id || other.floor !== p.floor) continue;
           if (
             Math.hypot(other.x - p.x, other.z - p.z) <= chip.pulseRangeM &&
             isAngleWithinFov(p.x, p.z, p.aimYaw, halfFov, other.x, other.z) &&
-            sim.navGrid.losGrid.hasEntityLOS(p.x, p.z, other.x, other.z, 0.55)
+            losGrid.hasEntityLOS(p.x, p.z, other.x, other.z, 0.55)
           ) {
             p.pendingIntelPings.push({
               kind: 'ORACLE_OUTLINE',
@@ -163,11 +166,11 @@ export function stepPlayers(ctx: TickContext): void {
           }
         }
         for (const d of sim.drones.values()) {
-          if (!d.alive) continue;
+          if (!d.alive || d.floor !== p.floor) continue;
           if (
             Math.hypot(d.x - p.x, d.z - p.z) <= chip.pulseRangeM &&
             isAngleWithinFov(p.x, p.z, p.aimYaw, halfFov, d.x, d.z) &&
-            sim.navGrid.losGrid.hasEntityLOS(p.x, p.z, d.x, d.z, 0.55)
+            losGrid.hasEntityLOS(p.x, p.z, d.x, d.z, 0.55)
           ) {
             p.pendingIntelPings.push({
               kind: 'ORACLE_OUTLINE',
@@ -198,7 +201,7 @@ export function stepPlayers(ctx: TickContext): void {
 
     const prevX = p.x;
     const prevZ = p.z;
-    const nextPos = sim.moveWithController(p.body, p.collider, stepDx, stepDz);
+    const nextPos = sim.moveWithController(p.body, p.collider, stepDx, stepDz, p.floor);
     p.x = nextPos.x;
     p.z = nextPos.z;
     p.vx = (p.x - prevX) / dtSec;
@@ -208,19 +211,24 @@ export function stepPlayers(ctx: TickContext): void {
     p.footstepAccumM += stepDist;
     if (p.footstepAccumM >= 2.1) {
       p.footstepAccumM = 0;
-      globalSoundEvents.push({ x: p.x, z: p.z, type: 'FOOTSTEP' });
+      globalSoundEvents.push({ x: p.x, z: p.z, floor: p.floor, type: 'FOOTSTEP' });
     }
 
-    // Close container if player walks away
+    // Close container if player walks away or switches floors
     if (p.openContainerId) {
       const c = sim.containers.get(p.openContainerId);
-      if (!c || Math.hypot(c.x - p.x, c.z - p.z) > 3.5) {
+      if (!c || c.floor !== p.floor || Math.hypot(c.x - p.x, c.z - p.z) > 3.5) {
         p.openContainerId = null;
       }
     }
 
-    // Channel progression (NEURAL_CACHE cancels on movement)
+    // Channel progression (NEURAL_CACHE cancels on movement; FLOOR_TRANSIT cancels if player leaves cab/landing)
     if (p.channelType === 'NEURAL_CACHE' && stepDist > 0.02) {
+      cancelPlayerChannel(p);
+    } else if (
+      p.channelType === 'FLOOR_TRANSIT' &&
+      (!p.pendingTransitId || !sim.isPlayerInsideTransit(p, p.pendingTransitId))
+    ) {
       cancelPlayerChannel(p);
     }
 
@@ -247,6 +255,7 @@ export function stepPlayers(ctx: TickContext): void {
         globalSoundEvents.push({
           x: p.x,
           z: p.z,
+          floor: p.floor,
           type: 'RELOAD',
           weaponId: weaponStats.def.id,
         });

@@ -238,6 +238,23 @@ export class SpatialAudio {
       this.attachNodeCleanup(osc, [osc, gain, panner]);
       osc.start(now);
       osc.stop(now + 0.19);
+    } else if (ev.type === 'FLOOR_TRANSIT') {
+      const panner = this.createSpatialPanner(ev.x, ev.z, 4.5, 26);
+      if (!panner) return;
+      // Dual-tone corporate elevator arrival chime + low servo hum
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, now); // D5
+      osc.frequency.setValueAtTime(880.0, now + 0.11); // A5
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      osc.connect(gain);
+      gain.connect(panner);
+      this.playNoiseBurst(panner, now, 'lowpass', 320, 140, 1.2, 0.12, 0.24);
+      this.attachNodeCleanup(osc, [osc, gain, panner]);
+      osc.start(now);
+      osc.stop(now + 0.36);
     }
   }
 

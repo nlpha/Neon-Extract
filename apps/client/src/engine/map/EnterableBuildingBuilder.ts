@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
+  floorToElevationY,
   getBlockAABB,
   type AABB2D,
-  type EnterableBuilding,
+  type EnterableFloorPlan,
+  type EnterableTransitShaft,
   type EnterableUpperWing,
   type MapColliderBlock,
   type MapDefinition,
@@ -16,7 +18,6 @@ import {
   METERS_PER_TILE_128,
   METERS_PER_TILE_64,
   POOL_ACCENT_AMBER,
-  POOL_ACCENT_CRIMSON,
   POOL_ACCENT_TEAL,
   POOL_ALLOY,
   POOL_CONCRETE,
@@ -28,6 +29,8 @@ import {
   hashBlockId,
   normalizeForMerge,
   type EnterableExteriorDoorProbe,
+  type EnterableFloorTierCutaway,
+  type EnterableShaftSegmentCutaway,
   type EnterableWallTrimEntry,
   type MapResourceTracker,
   type MergedBuildingEntry,
@@ -152,7 +155,7 @@ function composeUpperWingParts(
     });
   };
 
-  if (topY >= 12.0 && minSide >= 5.5) {
+  if (totalH >= 8.0 && minSide >= 5.5) {
     const corniceH = 0.28;
     const capH = 0.44;
     const shaftBase = baseY + corniceH;
@@ -203,6 +206,258 @@ function composeUpperWingParts(
   }
 }
 
+function createTrimmedWallEntry(
+  wb: MapColliderBlock,
+  baseY: number,
+  wallPool: number,
+  wallShade: number,
+  blueprintCapMat: THREE.Material,
+  getOpaqueMat: (poolIdx: number, shadeIdx: number) => THREE.Material,
+  unitBox: THREE.BoxGeometry,
+  tracker: MapResourceTracker,
+  parentGroup: THREE.Group,
+  wallShadowMatrices: THREE.Matrix4[]
+): EnterableWallTrimEntry | null {
+  const isCoreWall = wb.meshId === 'enterable_core' || wb.meshId === 'enterable_core_hq';
+  const effPool = isCoreWall ? POOL_DARK_STEEL : wallPool;
+  const effShade = isCoreWall ? -1 : wallShade;
+
+  const wMat = new THREE.Matrix4()
+    .makeTranslation(wb.x, baseY, wb.z)
+    .multiply(new THREE.Matrix4().makeRotationY(wb.rotationY));
+  const fullH = wb.visualHeight;
+  const bodyH = fullH - 0.12;
+  const stubH = 1.05;
+  const stubBodyH = stubH - 0.1;
+
+  const fullWallGeo = makeTransformedBox(
+    unitBox,
+    wMat,
+    0,
+    bodyH * 0.5,
+    0,
+    wb.width,
+    bodyH,
+    wb.depth,
+    getPoolMetersPerTile(effPool)
+  );
+  const fullCapGeo = makeTransformedBox(
+    unitBox,
+    wMat,
+    0,
+    fullH - 0.06,
+    0,
+    wb.width + 0.05,
+    0.12,
+    wb.depth + 0.05,
+    METERS_PER_TILE_64
+  );
+  const fullMerged = mergeGeometries([fullWallGeo, fullCapGeo], true);
+  fullWallGeo.dispose();
+  fullCapGeo.dispose();
+  if (!fullMerged) return null;
+  tracker.trackGeo(fullMerged);
+
+  const stubWallGeo = makeTransformedBox(
+    unitBox,
+    wMat,
+    0,
+    stubBodyH * 0.5,
+    0,
+    wb.width,
+    stubBodyH,
+    wb.depth,
+    getPoolMetersPerTile(effPool)
+  );
+  const stubCapGeo = makeTransformedBox(
+    unitBox,
+    wMat,
+    0,
+    stubH - 0.05,
+    0,
+    wb.width + 0.05,
+    0.1,
+    wb.depth + 0.05,
+    METERS_PER_TILE_64
+  );
+  const stubMerged = mergeGeometries([stubWallGeo, stubCapGeo], true);
+  stubWallGeo.dispose();
+  stubCapGeo.dispose();
+  if (!stubMerged) return null;
+  tracker.trackGeo(stubMerged);
+
+  const wallMats = [getOpaqueMat(effPool, effShade), blueprintCapMat];
+  const fullMesh = new THREE.Mesh(fullMerged, wallMats);
+  fullMesh.receiveShadow = true;
+  fullMesh.castShadow = false;
+
+  const stubMesh = new THREE.Mesh(stubMerged, wallMats);
+  stubMesh.receiveShadow = true;
+  stubMesh.castShadow = false;
+  stubMesh.visible = false;
+
+  parentGroup.add(fullMesh, stubMesh);
+  wallShadowMatrices.push(
+    new THREE.Matrix4()
+      .makeTranslation(wb.x, baseY + fullH * 0.5, wb.z)
+      .multiply(new THREE.Matrix4().makeRotationY(wb.rotationY))
+      .multiply(new THREE.Matrix4().makeScale(wb.width, fullH, wb.depth))
+  );
+
+  return {
+    aabb: getBlockAABB(wb),
+    baseY,
+    height: fullH,
+    fullMesh,
+    stubMesh,
+    isTrimmed: false,
+  };
+}
+
+function appendTransitChamberVisuals(
+  shaft: EnterableTransitShaft,
+  baseY: number,
+  unitBox: THREE.BoxGeometry,
+  partsOut: BucketedPart[]
+): void {
+  const mat = new THREE.Matrix4()
+    .makeTranslation(shaft.x, baseY, shaft.z)
+    .multiply(new THREE.Matrix4().makeRotationY(shaft.rotationY));
+  const doorSign = shaft.doorSide === 'S' ? 1 : -1;
+  const cw = Math.max(2.0, shaft.width - 0.25);
+  const cd = Math.max(1.8, shaft.depth - 0.25);
+
+  if (shaft.kind === 'ELEVATOR') {
+    // Recessed metallic elevator cab deck + glowing threshold light bar + vertical guide rails & control column
+    partsOut.push({
+      poolIdx: POOL_ALLOY,
+      shadeIdx: -1,
+      geo: makeTransformedBox(unitBox, mat, 0, 0.065, 0, cw, 0.05, cd, METERS_PER_TILE_64),
+    });
+    partsOut.push({
+      poolIdx: POOL_ACCENT_AMBER,
+      shadeIdx: -1,
+      geo: makeTransformedBox(
+        unitBox,
+        mat,
+        0,
+        0.095,
+        doorSign * (cd * 0.5 - 0.14),
+        Math.min(3.1, cw - 0.4),
+        0.03,
+        0.16,
+        METERS_PER_TILE_64
+      ),
+    });
+    // Back-wall vertical lift rails + glowing floor-selector kiosk inside cab
+    for (const s of [-1, 1]) {
+      partsOut.push({
+        poolIdx: POOL_ALLOY,
+        shadeIdx: -1,
+        geo: makeTransformedBox(
+          unitBox,
+          mat,
+          s * (cw * 0.34),
+          1.7,
+          -doorSign * (cd * 0.5 - 0.12),
+          0.22,
+          3.3,
+          0.18,
+          METERS_PER_TILE_64
+        ),
+      });
+    }
+    partsOut.push({
+      poolIdx: POOL_DARK_STEEL,
+      shadeIdx: -1,
+      geo: makeTransformedBox(
+        unitBox,
+        mat,
+        cw * 0.5 - 0.3,
+        0.95,
+        doorSign * (cd * 0.22),
+        0.26,
+        1.8,
+        0.34,
+        METERS_PER_TILE_64
+      ),
+    });
+    partsOut.push({
+      poolIdx: POOL_ACCENT_AMBER,
+      shadeIdx: -1,
+      geo: makeTransformedBox(
+        unitBox,
+        mat,
+        cw * 0.5 - 0.16,
+        1.25,
+        doorSign * (cd * 0.22),
+        0.05,
+        0.42,
+        0.22,
+        METERS_PER_TILE_64
+      ),
+    });
+  } else {
+    // Walk-in Stairwell Landing: concrete landing apron + 4 architectural stair flight treads at rear + teal rail strip
+    partsOut.push({
+      poolIdx: POOL_ROOF,
+      shadeIdx: -1,
+      geo: makeTransformedBox(unitBox, mat, 0, 0.06, 0, cw, 0.04, cd, METERS_PER_TILE_64),
+    });
+    partsOut.push({
+      poolIdx: POOL_ACCENT_TEAL,
+      shadeIdx: -1,
+      geo: makeTransformedBox(
+        unitBox,
+        mat,
+        0,
+        0.09,
+        doorSign * (cd * 0.5 - 0.14),
+        Math.min(3.1, cw - 0.4),
+        0.03,
+        0.14,
+        METERS_PER_TILE_64
+      ),
+    });
+    const flightW = Math.min(2.6, cw * 0.44);
+    for (let step = 0; step < 4; step++) {
+      const stepH = 0.2 + step * 0.22;
+      const stepZ = -doorSign * (cd * 0.12 + step * 0.22);
+      partsOut.push({
+        poolIdx: POOL_CONCRETE,
+        shadeIdx: 0,
+        geo: makeTransformedBox(
+          unitBox,
+          mat,
+          -flightW * 0.55,
+          stepH * 0.5,
+          stepZ,
+          flightW,
+          stepH,
+          0.24,
+          METERS_PER_TILE_64
+        ),
+      });
+    }
+    // Center stairwell divider balustrade
+    partsOut.push({
+      poolIdx: POOL_ALLOY,
+      shadeIdx: -1,
+      geo: makeTransformedBox(
+        unitBox,
+        mat,
+        0,
+        0.55,
+        -doorSign * (cd * 0.2),
+        0.14,
+        1.05,
+        cd * 0.52,
+        METERS_PER_TILE_64
+      ),
+    });
+  }
+}
+
 export function buildEnterableBuildings(
   ctx: EnterableBuilderContext,
   map: MapDefinition,
@@ -218,7 +473,6 @@ export function buildEnterableBuildings(
   const getOpaqueMat = ctx.cutaway.getOpaqueMat;
   if (!getOpaqueMat) return;
 
-  // High-contrast matte blueprint cut-cap material + deep-fog indoor floor materials
   const blueprintCapMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
       color: 0x161c24,
@@ -230,7 +484,6 @@ export function buildEnterableBuildings(
     })
   );
 
-  // Low fovDimFactor (0.04) keeps unopened rooms behind closed doors in pitch-black fog of war
   const corridorFloorMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
       color: 0x626e7c,
@@ -257,6 +510,30 @@ export function buildEnterableBuildings(
     })
   );
 
+  const upperLowCoverMat = ctx.tracker.trackMat(
+    createCyberpunkWorldMaterial({
+      color: 0x7c8591,
+      roughness: 0.92,
+      metalness: 0.08,
+      topSideContrast: true,
+      contactAO: true,
+      fovDimFactor: 0.18,
+      sharedUniforms,
+    })
+  );
+
+  const upperMidCoverMat = ctx.tracker.trackMat(
+    createCyberpunkWorldMaterial({
+      color: 0x56616e,
+      roughness: 0.85,
+      metalness: 0.18,
+      topSideContrast: true,
+      contactAO: true,
+      fovDimFactor: 0.18,
+      sharedUniforms,
+    })
+  );
+
   const depthPrepassMat = ctx.tracker.trackMat(
     new THREE.MeshBasicMaterial({
       colorWrite: false,
@@ -266,350 +543,473 @@ export function buildEnterableBuildings(
   );
 
   const blockById = new Map<string, MapColliderBlock>();
+  const upperCoversByFloor = new Map<number, MapColliderBlock[]>();
   for (const b of map.blocks) {
     blockById.set(b.id, b);
+    const fl = b.floor ?? 0;
+    if (
+      fl > 0 &&
+      (b.coverType === 'LOW_COVER' ||
+        b.coverType === 'MID_COVER' ||
+        b.coverType === 'LOW_OBSTACLE')
+    ) {
+      const list = upperCoversByFloor.get(fl) ?? [];
+      list.push(b);
+      upperCoversByFloor.set(fl, list);
+    }
   }
+
   const doorIndexById = new Map<string, number>();
   doors.forEach((d, idx) => doorIndexById.set(d.id, idx));
   ctx.cutaway.doorOpenStates = doors.map((d) => d.initiallyOpen);
 
-  const corridorFloorGeos: THREE.BufferGeometry[] = [];
-  const roomFloorGeos: THREE.BufferGeometry[] = [];
-  const staticFrameParts: BucketedPart[] = [];
-  const blueprintCapGeos: THREE.BufferGeometry[] = [];
+  // Map skybridge partner buildings by floor for synchronized high-floor cutaway
+  const partnersByBuilding = new Map<string, Map<number, string[]>>();
+  for (const sb of map.layout?.skybridges ?? []) {
+    if (!sb.walkable || sb.floor === undefined) continue;
+    const addLink = (a: string, b: string, fl: number) => {
+      let byFl = partnersByBuilding.get(a);
+      if (!byFl) {
+        byFl = new Map();
+        partnersByBuilding.set(a, byFl);
+      }
+      const list = byFl.get(fl) ?? [];
+      if (!list.includes(b)) list.push(b);
+      byFl.set(fl, list);
+    };
+    addLink(sb.fromBuildingId, sb.toBuildingId, sb.floor);
+    addLink(sb.toBuildingId, sb.fromBuildingId, sb.floor);
+  }
+
   const wallShadowMatrices: THREE.Matrix4[] = [];
+
+  const buildDoorInGroup = (door: MapDoor, dIdx: number, baseY: number, targetGroup: THREE.Group, frameParts: BucketedPart[], capGeos: THREE.BufferGeometry[]): void => {
+    const dMat = new THREE.Matrix4()
+      .makeTranslation(door.x, baseY, door.z)
+      .multiply(new THREE.Matrix4().makeRotationY(door.rotationY));
+    const frameDepth = door.isExterior ? 0.72 : 0.66;
+    const lintelBase = door.visualHeight;
+    const lintelTop = 3.82;
+    const lintelH = Math.max(0.24, lintelTop - lintelBase - 0.1);
+
+    frameParts.push({
+      poolIdx: POOL_ALLOY,
+      shadeIdx: -1,
+      geo: makeTransformedBox(unitBox, dMat, 0, lintelBase + lintelH * 0.5, 0, door.width + 0.28, lintelH, frameDepth, METERS_PER_TILE_64),
+    });
+    for (const sideS of [-1, 1]) {
+      frameParts.push({
+        poolIdx: POOL_ALLOY,
+        shadeIdx: -1,
+        geo: makeTransformedBox(unitBox, dMat, sideS * (door.width * 0.5 + 0.08), door.visualHeight * 0.5, 0, 0.16, door.visualHeight, frameDepth + 0.04, METERS_PER_TILE_64),
+      });
+    }
+    capGeos.push(
+      makeTransformedBox(unitBox, dMat, 0, lintelTop - 0.05, 0, door.width + 0.24, 0.1, frameDepth + 0.02, METERS_PER_TILE_64)
+    );
+
+    const ledW = Math.min(1.6, door.width * 0.55);
+    const ledY = lintelBase + 0.14;
+    const openLedGeo = makeTransformedBox(unitBox, dMat, 0, ledY, 0, ledW, 0.11, frameDepth + 0.08, METERS_PER_TILE_64);
+    ctx.tracker.trackGeo(openLedGeo);
+    const openIndicatorMesh = new THREE.Mesh(openLedGeo, getOpaqueMat(POOL_ACCENT_TEAL, -1));
+    openIndicatorMesh.visible = door.initiallyOpen;
+
+    const closedLedGeo = makeTransformedBox(unitBox, dMat, 0, ledY, 0, ledW, 0.11, frameDepth + 0.08, METERS_PER_TILE_64);
+    ctx.tracker.trackGeo(closedLedGeo);
+    const closedIndicatorMesh = new THREE.Mesh(closedLedGeo, getOpaqueMat(POOL_ACCENT_AMBER, -1));
+    closedIndicatorMesh.visible = !door.initiallyOpen;
+    targetGroup.add(openIndicatorMesh, closedIndicatorMesh);
+
+    const originMat = new THREE.Matrix4();
+    const leafPanelPool = door.kind === 'CARGO_DOOR' ? POOL_RUST_ALLOY : door.isExterior ? POOL_RUST_ALLOY : POOL_DARK_STEEL;
+    const leafParts: BucketedPart[] = [
+      {
+        poolIdx: leafPanelPool,
+        shadeIdx: -1,
+        geo: makeTransformedBox(unitBox, originMat, 0, door.visualHeight * 0.5, 0, door.width - 0.04, door.visualHeight - 0.04, door.depth, METERS_PER_TILE_64),
+      },
+      {
+        poolIdx: POOL_ALLOY,
+        shadeIdx: -1,
+        geo: makeTransformedBox(unitBox, originMat, 0, 1.35, 0, door.width - 0.02, 0.22, door.depth + 0.04, METERS_PER_TILE_64),
+      },
+      {
+        poolIdx: POOL_ALLOY,
+        shadeIdx: -1,
+        geo: makeTransformedBox(unitBox, originMat, -door.slideDir * (door.width * 0.5 - 0.14), door.visualHeight * 0.5, 0, 0.18, door.visualHeight - 0.08, door.depth + 0.05, METERS_PER_TILE_64),
+      },
+    ];
+    const builtLeaf = buildMergedBucketMesh(leafParts, getOpaqueMat, ctx.tracker);
+    if (!builtLeaf) return;
+
+    const leafMesh = new THREE.Mesh(builtLeaf.geo, builtLeaf.mats);
+    leafMesh.rotation.y = door.rotationY;
+    leafMesh.receiveShadow = true;
+    leafMesh.castShadow = true;
+
+    const slideDist = door.slideDir * door.width * 0.86;
+    const slideUx = Math.cos(door.rotationY);
+    const slideUz = -Math.sin(door.rotationY);
+    const openX = door.x + slideUx * slideDist;
+    const openZ = door.z + slideUz * slideDist;
+    const initProg = door.initiallyOpen ? 1 : 0;
+    leafMesh.position.set(
+      door.x + (openX - door.x) * initProg,
+      baseY,
+      door.z + (openZ - door.z) * initProg
+    );
+    leafMesh.scale.z = 1.0 - 0.18 * initProg;
+    targetGroup.add(leafMesh);
+
+    ctx.cutaway.doorVisuals.push({
+      doorId: door.id,
+      doorIndex: dIdx,
+      floor: door.floor,
+      baseY,
+      leafMesh,
+      openIndicatorMesh,
+      closedIndicatorMesh,
+      closedX: door.x,
+      closedZ: door.z,
+      openX,
+      openZ,
+      progress: initProg,
+      isOpen: door.initiallyOpen,
+    });
+  };
 
   for (const eb of enterables) {
     const isHq = eb.role === 'COMPOUND_HQ' || eb.meshId === 'demo_hq';
     const shadeIdx = hashBlockId(eb.id) % BUILDING_SHADE_PALETTE.length;
     const wallPool = isHq ? POOL_DARK_STEEL : POOL_CONCRETE;
     const wallShade = wallPool === POOL_CONCRETE ? shadeIdx : -1;
-    const ebWorldMat = new THREE.Matrix4()
-      .makeTranslation(eb.x, 0, eb.z)
-      .multiply(new THREE.Matrix4().makeRotationY(eb.rotationY));
 
-    // 1. Indoor 0F Room & Corridor Floor Slabs (y = 0.025..0.055m)
-    const floor0 = eb.floors.find((f) => f.floor === 0);
-    if (floor0) {
-      for (const rm of floor0.rooms) {
-        const rmMat = new THREE.Matrix4()
-          .makeTranslation(rm.x, 0, rm.z)
-          .multiply(new THREE.Matrix4().makeRotationY(rm.rotationY));
-        const isCorr = rm.kind === 'CORRIDOR' || rm.kind === 'LOBBY' || rm.kind === 'CORE_RING';
-        const inset = isCorr ? 0.02 : 0.14;
-        const fw = Math.max(0.5, rm.width - inset);
-        const fd = Math.max(0.5, rm.depth - inset);
-        const fGeo = makeTransformedBox(unitBox, rmMat, 0, 0.03, 0, fw, 0.04, fd, METERS_PER_TILE_128);
-        if (isCorr) corridorFloorGeos.push(fGeo);
-        else roomFloorGeos.push(fGeo);
-      }
-    }
+    const floorTiers: EnterableFloorTierCutaway[] = [];
+    const sortedFloors = [...eb.floors].sort((a, b) => a.floor - b.floor);
 
-    // 2. Central Solid Elevator & 34F Express-Shaft Core
-    const wallEntries: EnterableWallTrimEntry[] = [];
-    if (eb.core) {
-      const c = eb.core;
-      const coreMat = new THREE.Matrix4()
-        .makeTranslation(c.x, 0, c.z)
-        .multiply(new THREE.Matrix4().makeRotationY(c.rotationY));
-      const coreParts: BucketedPart[] = [];
-      const bodyH = c.visualHeight - 0.12;
-      coreParts.push({
-        poolIdx: POOL_DARK_STEEL,
-        shadeIdx: -1,
-        geo: makeTransformedBox(unitBox, coreMat, 0, bodyH * 0.5, 0, c.width, bodyH, c.depth, METERS_PER_TILE_128),
-      });
-      // Corner columns
-      const colS = 0.55;
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          coreParts.push({
-            poolIdx: POOL_ALLOY,
-            shadeIdx: -1,
-            geo: makeTransformedBox(
-              unitBox,
-              coreMat,
-              sx * (c.width * 0.5 - colS * 0.5 + 0.02),
-              bodyH * 0.5,
-              sz * (c.depth * 0.5 - colS * 0.5 + 0.02),
-              colS,
-              bodyH,
-              colS,
-              METERS_PER_TILE_64
-            ),
-          });
-        }
-      }
-      // 34F Express Lift Portal on expressDoorSide
-      const side = c.expressDoorSide;
-      const alongX = side === 'N' || side === 'S';
-      const faceSign = side === 'S' || side === 'E' ? 1 : -1;
-      const liftW = Math.min(2.6, (alongX ? c.width : c.depth) - 1.4);
-      const liftH = 2.95;
-      if (liftW >= 1.6) {
-        const lx = alongX ? 0 : faceSign * (c.width * 0.5 + 0.03);
-        const lz = alongX ? faceSign * (c.depth * 0.5 + 0.03) : 0;
-        // Split elevator leaves
-        for (const leafSign of [-1, 1]) {
-          const leafOff = leafSign * (liftW * 0.25 + 0.02);
-          coreParts.push({
-            poolIdx: POOL_ALLOY,
-            shadeIdx: -1,
-            geo: makeTransformedBox(
-              unitBox,
-              coreMat,
-              alongX ? leafOff : lx,
-              liftH * 0.5,
-              alongX ? lz : leafOff,
-              alongX ? liftW * 0.48 : 0.08,
-              liftH,
-              alongX ? 0.08 : liftW * 0.48,
-              METERS_PER_TILE_64
-            ),
-          });
-        }
-        // Express floor status header strip (crimson/amber standby)
-        coreParts.push({
-          poolIdx: isHq ? POOL_ACCENT_CRIMSON : POOL_ACCENT_AMBER,
+    for (const fl of sortedFloors) {
+      const tierGroup = new THREE.Group();
+      const ceilingCapGroup = new THREE.Group();
+      ctx.group.add(tierGroup, ceilingCapGroup);
+
+      const baseY = fl.elevationY;
+      const flX = fl.x ?? eb.x;
+      const flZ = fl.z ?? eb.z;
+      const flW = fl.width ?? eb.width;
+      const flD = fl.depth ?? eb.depth;
+      const flRot = fl.rotationY ?? eb.rotationY;
+      const flCos = Math.cos(flRot);
+      const flSin = Math.sin(flRot);
+
+      const flWorldMat = new THREE.Matrix4()
+        .makeTranslation(flX, 0, flZ)
+        .multiply(new THREE.Matrix4().makeRotationY(flRot));
+
+      const corrGeos: THREE.BufferGeometry[] = [];
+      const rmGeos: THREE.BufferGeometry[] = [];
+      const frameParts: BucketedPart[] = [];
+      const capGeos: THREE.BufferGeometry[] = [];
+      const wallEntries: EnterableWallTrimEntry[] = [];
+
+      // Structural under-slab deck on upper floors (y = baseY - 0.24 .. baseY + 0.01) so upper floors sit on a solid concrete plate
+      if (fl.floor > 0) {
+        frameParts.push({
+          poolIdx: POOL_ALLOY,
           shadeIdx: -1,
-          geo: makeTransformedBox(
-            unitBox,
-            coreMat,
-            lx,
-            liftH + 0.22,
-            lz,
-            alongX ? liftW + 0.3 : 0.1,
-            0.14,
-            alongX ? 0.1 : liftW + 0.3,
-            METERS_PER_TILE_64
-          ),
+          geo: makeTransformedBox(unitBox, flWorldMat, 0, baseY - 0.12, 0, flW + 0.06, 0.24, flD + 0.06, METERS_PER_TILE_64),
         });
       }
 
-      blueprintCapGeos.push(
-        makeTransformedBox(
+      // 1. Indoor Room & Corridor Floor Slabs
+      for (const rm of fl.rooms) {
+        const rmMat = new THREE.Matrix4()
+          .makeTranslation(rm.x, baseY, rm.z)
+          .multiply(new THREE.Matrix4().makeRotationY(rm.rotationY));
+        const isCorr =
+          rm.kind === 'CORRIDOR' ||
+          rm.kind === 'LOBBY' ||
+          rm.kind === 'ATRIUM' ||
+          rm.kind === 'CORE_RING';
+        const inset = isCorr ? 0.02 : 0.12;
+        const fw = Math.max(0.5, rm.width - inset);
+        const fd = Math.max(0.5, rm.depth - inset);
+        const fGeo = makeTransformedBox(unitBox, rmMat, 0, 0.03, 0, fw, 0.04, fd, METERS_PER_TILE_128);
+        if (isCorr) corrGeos.push(fGeo);
+        else rmGeos.push(fGeo);
+      }
+
+      // 2. Physical Walk-In Elevator Cab & Stairwell Landing interior architectural details
+      for (const tr of eb.transits ?? []) {
+        if (!tr.floors.includes(fl.floor)) continue;
+        appendTransitChamberVisuals(tr, baseY, unitBox, frameParts);
+      }
+
+      // Legacy solid-core fallback (e.g. single-floor ShowcaseMap fixture without hollow core walls)
+      if (eb.core && (!eb.transits || eb.transits.length === 0) && fl.floor === 0) {
+        const c = eb.core;
+        const coreBlk = blockById.get(c.id);
+        if (coreBlk) {
+          const entry = createTrimmedWallEntry(
+            coreBlk,
+            baseY,
+            POOL_DARK_STEEL,
+            -1,
+            blueprintCapMat,
+            getOpaqueMat,
+            unitBox,
+            ctx.tracker,
+            tierGroup,
+            wallShadowMatrices
+          );
+          if (entry) wallEntries.push(entry);
+        }
+      }
+
+      // 3. Exterior, Interior & Hollow-Core Wall Segments on this floor
+      for (const wallId of eb.wallBlockIds) {
+        const wb = blockById.get(wallId);
+        if (!wb || (wb.floor ?? 0) !== fl.floor) continue;
+        if (eb.core && wallId === eb.core.id && (!eb.transits || eb.transits.length === 0)) continue;
+        const entry = createTrimmedWallEntry(
+          wb,
+          baseY,
+          wallPool,
+          wallShade,
+          blueprintCapMat,
+          getOpaqueMat,
           unitBox,
-          coreMat,
-          0,
-          c.visualHeight - 0.05,
-          0,
-          c.width + 0.06,
-          0.12,
-          c.depth + 0.06,
-          METERS_PER_TILE_64
-        )
-      );
-      staticFrameParts.push(...coreParts);
-      wallShadowMatrices.push(
-        new THREE.Matrix4()
-          .makeTranslation(c.x, c.visualHeight * 0.5, c.z)
-          .multiply(new THREE.Matrix4().makeRotationY(c.rotationY))
-          .multiply(new THREE.Matrix4().makeScale(c.width, c.visualHeight, c.depth))
-      );
-    }
+          ctx.tracker,
+          tierGroup,
+          wallShadowMatrices
+        );
+        if (entry) wallEntries.push(entry);
+      }
 
-    // 3. 0F Exterior & Interior Wall Segments (Full 3.8m + Blueprint Top Cap + 1.05m Camera-Side Stub)
-    for (const wallId of eb.wallBlockIds) {
-      if (eb.core && wallId === eb.core.id) continue;
-      const wb = blockById.get(wallId);
-      if (!wb) continue;
+      // 4. Doors belonging to this building & floor
+      for (const dId of eb.doorIds) {
+        const dIdx = doorIndexById.get(dId);
+        if (dIdx === undefined) continue;
+        const door = doors[dIdx];
+        if (door.floor !== fl.floor) continue;
+        buildDoorInGroup(door, dIdx, baseY, tierGroup, frameParts, capGeos);
+      }
 
-      const wMat = new THREE.Matrix4()
-        .makeTranslation(wb.x, 0, wb.z)
-        .multiply(new THREE.Matrix4().makeRotationY(wb.rotationY));
-      const fullH = wb.visualHeight;
-      const bodyH = fullH - 0.12;
-      const stubH = 1.05;
-      const stubBodyH = stubH - 0.1;
+      // 5. Upper-floor indoor cover props inside this building floor footprint
+      if (fl.floor > 0) {
+        const lowCoverGeos: THREE.BufferGeometry[] = [];
+        const midCoverGeos: THREE.BufferGeometry[] = [];
+        for (const cov of upperCoversByFloor.get(fl.floor) ?? []) {
+          const dx = cov.x - flX;
+          const dz = cov.z - flZ;
+          const lu = dx * flCos - dz * flSin;
+          const lv = dx * flSin + dz * flCos;
+          if (Math.abs(lu) > flW * 0.5 + 0.5 || Math.abs(lv) > flD * 0.5 + 0.5) continue;
+          const cMat = new THREE.Matrix4()
+            .makeTranslation(cov.x, baseY, cov.z)
+            .multiply(new THREE.Matrix4().makeRotationY(cov.rotationY));
+          const cGeo = makeTransformedBox(
+            unitBox,
+            cMat,
+            0,
+            cov.visualHeight * 0.5,
+            0,
+            cov.width,
+            cov.visualHeight,
+            cov.depth,
+            METERS_PER_TILE_64
+          );
+          if (cov.coverType === 'MID_COVER') midCoverGeos.push(cGeo);
+          else lowCoverGeos.push(cGeo);
+        }
+        if (lowCoverGeos.length > 0) {
+          const m = lowCoverGeos.length === 1 ? lowCoverGeos[0] : mergeGeometries(lowCoverGeos, false);
+          if (lowCoverGeos.length > 1) for (const g of lowCoverGeos) g.dispose();
+          if (m) {
+            ctx.tracker.trackGeo(m);
+            const mesh = new THREE.Mesh(m, upperLowCoverMat);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            tierGroup.add(mesh);
+          }
+        }
+        if (midCoverGeos.length > 0) {
+          const m = midCoverGeos.length === 1 ? midCoverGeos[0] : mergeGeometries(midCoverGeos, false);
+          if (midCoverGeos.length > 1) for (const g of midCoverGeos) g.dispose();
+          if (m) {
+            ctx.tracker.trackGeo(m);
+            const mesh = new THREE.Mesh(m, upperMidCoverMat);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            tierGroup.add(mesh);
+          }
+        }
+      }
 
-      const fullWallGeo = makeTransformedBox(
+      if (corrGeos.length > 0) {
+        const m = corrGeos.length === 1 ? corrGeos[0] : mergeGeometries(corrGeos, false);
+        if (corrGeos.length > 1) for (const g of corrGeos) g.dispose();
+        if (m) {
+          ctx.tracker.trackGeo(m);
+          const mesh = new THREE.Mesh(m, corridorFloorMat);
+          mesh.receiveShadow = true;
+          tierGroup.add(mesh);
+        }
+      }
+      if (rmGeos.length > 0) {
+        const m = rmGeos.length === 1 ? rmGeos[0] : mergeGeometries(rmGeos, false);
+        if (rmGeos.length > 1) for (const g of rmGeos) g.dispose();
+        if (m) {
+          ctx.tracker.trackGeo(m);
+          const mesh = new THREE.Mesh(m, roomFloorMat);
+          mesh.receiveShadow = true;
+          tierGroup.add(mesh);
+        }
+      }
+      if (capGeos.length > 0) {
+        const m = capGeos.length === 1 ? capGeos[0] : mergeGeometries(capGeos, false);
+        if (capGeos.length > 1) for (const g of capGeos) g.dispose();
+        if (m) {
+          ctx.tracker.trackGeo(m);
+          const mesh = new THREE.Mesh(m, blueprintCapMat);
+          mesh.receiveShadow = true;
+          tierGroup.add(mesh);
+        }
+      }
+      const builtFrames = buildMergedBucketMesh(frameParts, getOpaqueMat, ctx.tracker);
+      if (builtFrames) {
+        const frameMesh = new THREE.Mesh(builtFrames.geo, builtFrames.mats);
+        frameMesh.receiveShadow = true;
+        tierGroup.add(frameMesh);
+      }
+
+      // 6. Per-floor Ceiling / Roof Terrace Slab (sits at baseY + ceilingHeight; hides when viewing this floor)
+      const ceilSlabH = 0.24;
+      const ceilGeo = makeTransformedBox(
         unitBox,
-        wMat,
+        flWorldMat,
         0,
-        bodyH * 0.5,
+        baseY + fl.ceilingHeight + ceilSlabH * 0.5,
         0,
-        wb.width,
-        bodyH,
-        wb.depth,
-        getPoolMetersPerTile(wallPool)
-      );
-      const fullCapGeo = makeTransformedBox(
-        unitBox,
-        wMat,
-        0,
-        fullH - 0.06,
-        0,
-        wb.width + 0.05,
-        0.12,
-        wb.depth + 0.05,
-        METERS_PER_TILE_64
-      );
-      const fullMerged = mergeGeometries([fullWallGeo, fullCapGeo], true);
-      fullWallGeo.dispose();
-      fullCapGeo.dispose();
-      if (!fullMerged) continue;
-      ctx.tracker.trackGeo(fullMerged);
-
-      const stubWallGeo = makeTransformedBox(
-        unitBox,
-        wMat,
-        0,
-        stubBodyH * 0.5,
-        0,
-        wb.width,
-        stubBodyH,
-        wb.depth,
-        getPoolMetersPerTile(wallPool)
-      );
-      const stubCapGeo = makeTransformedBox(
-        unitBox,
-        wMat,
-        0,
-        stubH - 0.05,
-        0,
-        wb.width + 0.05,
-        0.1,
-        wb.depth + 0.05,
-        METERS_PER_TILE_64
-      );
-      const stubMerged = mergeGeometries([stubWallGeo, stubCapGeo], true);
-      stubWallGeo.dispose();
-      stubCapGeo.dispose();
-      if (!stubMerged) continue;
-      ctx.tracker.trackGeo(stubMerged);
-
-      const wallMats = [getOpaqueMat(wallPool, wallShade), blueprintCapMat];
-      const fullMesh = new THREE.Mesh(fullMerged, wallMats);
-      fullMesh.receiveShadow = true;
-      fullMesh.castShadow = false;
-
-      const stubMesh = new THREE.Mesh(stubMerged, wallMats);
-      stubMesh.receiveShadow = true;
-      stubMesh.castShadow = false;
-      stubMesh.visible = false;
-
-      ctx.group.add(fullMesh, stubMesh);
-      wallEntries.push({
-        aabb: getBlockAABB(wb),
-        height: fullH,
-        fullMesh,
-        stubMesh,
-        isTrimmed: false,
-      });
-
-      wallShadowMatrices.push(
-        new THREE.Matrix4()
-          .makeTranslation(wb.x, fullH * 0.5, wb.z)
-          .multiply(new THREE.Matrix4().makeRotationY(wb.rotationY))
-          .multiply(new THREE.Matrix4().makeScale(wb.width, fullH, wb.depth))
-      );
-    }
-
-    // 4. Stepped Upper Skyscraper / Warehouse Roof Shell (y = 3.8m .. topY)
-    const upperParts: BucketedPart[] = [];
-    const upperWingsMeta: Array<{ aabb: AABB2D; height: number }> = [];
-
-    // Unified 0F ceiling cap slab bridging any multi-wing podium terrace at y = ceilingHeight
-    const ceilSlabH = 0.24;
-    upperParts.push({
-      poolIdx: POOL_ROOF,
-      shadeIdx: -1,
-      geo: makeTransformedBox(
-        unitBox,
-        ebWorldMat,
-        0,
-        eb.ceilingHeight + ceilSlabH * 0.5,
-        0,
-        eb.width + 0.02,
+        flW + 0.02,
         ceilSlabH,
-        eb.depth + 0.02,
+        flD + 0.02,
         METERS_PER_TILE_64
-      ),
-    });
-
-    const ebFootprintBlock: MapColliderBlock = {
-      id: eb.id,
-      meshId: eb.meshId,
-      x: eb.x,
-      z: eb.z,
-      width: eb.width,
-      depth: eb.depth,
-      visualHeight: eb.ceilingHeight + ceilSlabH,
-      rotationY: eb.rotationY,
-      coverType: 'FULL_WALL',
-    };
-    upperWingsMeta.push({ aabb: getBlockAABB(ebFootprintBlock), height: eb.ceilingHeight + ceilSlabH });
-
-    const upperShadowGeos: THREE.BufferGeometry[] = [];
-    for (const uw of eb.upperWings) {
-      composeUpperWingParts(unitBox, uw, shadeIdx, upperParts);
-      const uwBlk: MapColliderBlock = {
-        id: uw.id,
-        meshId: uw.meshId,
-        x: uw.x,
-        z: uw.z,
-        width: uw.width,
-        depth: uw.depth,
-        visualHeight: uw.topY,
-        rotationY: uw.rotationY,
-        coverType: 'FULL_WALL',
-      };
-      upperWingsMeta.push({ aabb: getBlockAABB(uwBlk), height: uw.topY });
-
-      const uwMat = new THREE.Matrix4()
-        .makeTranslation(uw.x, 0, uw.z)
-        .multiply(new THREE.Matrix4().makeRotationY(uw.rotationY));
-      const shH = Math.max(0.5, uw.topY - uw.baseY);
-      upperShadowGeos.push(
-        makeTransformedBox(unitBox, uwMat, 0, uw.baseY + shH * 0.5, 0, uw.width, shH, uw.depth, METERS_PER_TILE_128)
       );
+      ctx.tracker.trackGeo(ceilGeo);
+      const ceilMesh = new THREE.Mesh(ceilGeo, getOpaqueMat(POOL_ROOF, -1));
+      ceilMesh.receiveShadow = true;
+      ceilingCapGroup.add(ceilMesh);
+
+      floorTiers.push({
+        floor: fl.floor,
+        elevationY: baseY,
+        ceilingY: baseY + fl.ceilingHeight,
+        cx: flX,
+        cz: flZ,
+        halfW: flW * 0.5,
+        halfD: flD * 0.5,
+        cos: flCos,
+        sin: flSin,
+        tierGroup,
+        ceilingCapGroup,
+        wallEntries,
+      });
     }
 
-    const builtUpper = buildMergedBucketMesh(upperParts, getOpaqueMat, ctx.tracker);
-    if (!builtUpper) continue;
-
-    const solidUpperMesh = new THREE.Mesh(builtUpper.geo, builtUpper.mats);
-    solidUpperMesh.castShadow = false;
-    solidUpperMesh.receiveShadow = true;
-    solidUpperMesh.renderOrder = 0;
-
-    const prepassUpperMesh = new THREE.Mesh(builtUpper.geo, depthPrepassMat);
-    prepassUpperMesh.castShadow = false;
-    prepassUpperMesh.receiveShadow = false;
-    prepassUpperMesh.renderOrder = 8;
-    prepassUpperMesh.visible = false;
-    ctx.group.add(prepassUpperMesh, solidUpperMesh);
-
-    let upperRoofShadowMesh: THREE.Mesh | null = null;
-    if (upperShadowGeos.length > 0) {
-      const mergedSh =
-        upperShadowGeos.length === 1 ? upperShadowGeos[0] : mergeGeometries(upperShadowGeos, false);
-      if (upperShadowGeos.length > 1) {
-        for (const g of upperShadowGeos) g.dispose();
-      }
-      if (mergedSh) {
-        ctx.tracker.trackGeo(mergedSh);
-        upperRoofShadowMesh = new THREE.Mesh(mergedSh, shadowProxyMat);
-        upperRoofShadowMesh.castShadow = true;
-        upperRoofShadowMesh.receiveShadow = false;
-        ctx.group.add(upperRoofShadowMesh);
-      }
+    // 7. Group Stepped Upper Shaft Segments by baseY so Mid-Shafts stay visible below highFloor while Crowns slice off!
+    const wingsByBaseY = new Map<number, EnterableUpperWing[]>();
+    for (const uw of eb.upperWings) {
+      const key = Math.round(uw.baseY * 10) / 10;
+      const list = wingsByBaseY.get(key) ?? [];
+      list.push(uw);
+      wingsByBaseY.set(key, list);
     }
 
-    const upperShell: MergedBuildingEntry = {
-      wings: upperWingsMeta,
-      solidMesh: solidUpperMesh,
-      prepassMesh: prepassUpperMesh,
-      stencilMeshes: [],
-      opaqueMats: builtUpper.mats,
-      poolKeys: builtUpper.poolKeys,
-      ghostMats: null,
-      ghostStencilMats: null,
-      fadeFactor: 0,
-      holdTimerSec: 0,
-      isGhostVisible: false,
-    };
+    const shaftSegments: EnterableShaftSegmentCutaway[] = [];
+    for (const [segBaseY, segWings] of [...wingsByBaseY.entries()].sort((a, b) => a[0] - b[0])) {
+      const segParts: BucketedPart[] = [];
+      const segWingsMeta: Array<{ aabb: AABB2D; height: number }> = [];
+      const segShadowGeos: THREE.BufferGeometry[] = [];
+      let maxTopY = segBaseY + 1.0;
 
+      for (const uw of segWings) {
+        if (uw.topY > maxTopY) maxTopY = uw.topY;
+        composeUpperWingParts(unitBox, uw, shadeIdx, segParts);
+        const uwBlk: MapColliderBlock = {
+          id: uw.id,
+          meshId: uw.meshId,
+          x: uw.x,
+          z: uw.z,
+          width: uw.width,
+          depth: uw.depth,
+          visualHeight: uw.topY,
+          rotationY: uw.rotationY,
+          coverType: 'FULL_WALL',
+        };
+        segWingsMeta.push({ aabb: getBlockAABB(uwBlk), height: uw.topY });
+
+        const uwMat = new THREE.Matrix4()
+          .makeTranslation(uw.x, 0, uw.z)
+          .multiply(new THREE.Matrix4().makeRotationY(uw.rotationY));
+        const shH = Math.max(0.5, uw.topY - uw.baseY);
+        segShadowGeos.push(
+          makeTransformedBox(unitBox, uwMat, 0, uw.baseY + shH * 0.5, 0, uw.width, shH, uw.depth, METERS_PER_TILE_128)
+        );
+      }
+
+      const builtSeg = buildMergedBucketMesh(segParts, getOpaqueMat, ctx.tracker);
+      if (!builtSeg) continue;
+
+      const solidMesh = new THREE.Mesh(builtSeg.geo, builtSeg.mats);
+      solidMesh.castShadow = false;
+      solidMesh.receiveShadow = true;
+      solidMesh.renderOrder = 0;
+
+      const prepassMesh = new THREE.Mesh(builtSeg.geo, depthPrepassMat);
+      prepassMesh.castShadow = false;
+      prepassMesh.receiveShadow = false;
+      prepassMesh.renderOrder = 8;
+      prepassMesh.visible = false;
+      ctx.group.add(prepassMesh, solidMesh);
+
+      let shadowMesh: THREE.Mesh | null = null;
+      if (segShadowGeos.length > 0) {
+        const mergedSh =
+          segShadowGeos.length === 1 ? segShadowGeos[0] : mergeGeometries(segShadowGeos, false);
+        if (segShadowGeos.length > 1) for (const g of segShadowGeos) g.dispose();
+        if (mergedSh) {
+          ctx.tracker.trackGeo(mergedSh);
+          shadowMesh = new THREE.Mesh(mergedSh, shadowProxyMat);
+          shadowMesh.castShadow = true;
+          shadowMesh.receiveShadow = false;
+          ctx.group.add(shadowMesh);
+        }
+      }
+
+      const shell: MergedBuildingEntry = {
+        wings: segWingsMeta,
+        solidMesh,
+        prepassMesh,
+        stencilMeshes: [],
+        opaqueMats: builtSeg.mats,
+        poolKeys: builtSeg.poolKeys,
+        ghostMats: null,
+        ghostStencilMats: null,
+        fadeFactor: 0,
+        holdTimerSec: 0,
+        isGhostVisible: false,
+      };
+
+      shaftSegments.push({
+        baseY: segBaseY,
+        topY: maxTopY,
+        shell,
+        shadowMesh,
+      });
+    }
+
+    // 8. Register 0F exterior doors for Option B anti-door-camp aim-peek
     const cos = Math.cos(eb.rotationY);
     const sin = Math.sin(eb.rotationY);
     const exteriorDoors: EnterableExteriorDoorProbe[] = [];
@@ -617,8 +1017,7 @@ export function buildEnterableBuildings(
       const dIdx = doorIndexById.get(dId);
       if (dIdx === undefined) continue;
       const door = doors[dIdx];
-      if (!door.isExterior) continue;
-      // Door normal pointing inward toward (eb.x, eb.z)
+      if (!door.isExterior || door.floor !== 0) continue;
       const doorNx = Math.sin(door.rotationY);
       const doorNz = Math.cos(door.rotationY);
       const toCenterDot = (eb.x - door.x) * doorNx + (eb.z - door.z) * doorNz;
@@ -641,232 +1040,111 @@ export function buildEnterableBuildings(
       halfD: eb.depth * 0.5,
       cos,
       sin,
-      upperShell,
-      upperRoofShadowMesh,
-      wallEntries,
+      floorTiers,
+      shaftSegments,
       exteriorDoors,
-      isInteriorSliced: false,
+      skybridgePartnerIdsByFloor: partnersByBuilding.get(eb.id) ?? new Map(),
+      slicedAtFloor: null,
     });
   }
 
-  // 5. Build Interactive Door Frames & Sliding Pocket-Door Leaves
-  for (let dIdx = 0; dIdx < doors.length; dIdx++) {
-    const door = doors[dIdx];
-    const dMat = new THREE.Matrix4()
-      .makeTranslation(door.x, 0, door.z)
-      .multiply(new THREE.Matrix4().makeRotationY(door.rotationY));
-    const frameDepth = door.isExterior ? 0.72 : 0.66;
-    const lintelBase = door.visualHeight;
-    const lintelTop = 3.82;
-    const lintelH = Math.max(0.24, lintelTop - lintelBase - 0.1);
+  // 9. Build Walkable High-Altitude Skybridges (deck + blueprint-trimmed side walls + sliceable roof canopy)
+  const sbWallBlocks = map.blocks.filter((b) => b.meshId === 'enterable_skybridge_wall');
+  for (const sb of map.layout?.skybridges ?? []) {
+    if (!sb.walkable || sb.floor === undefined) continue;
+    const baseY = floorToElevationY(sb.floor);
+    const sbMat = new THREE.Matrix4()
+      .makeTranslation(sb.x, 0, sb.z)
+      .multiply(new THREE.Matrix4().makeRotationY(sb.rotationY));
 
-    // Overhead portal lintel + side jambs + blueprint top cap continuity
-    staticFrameParts.push({
-      poolIdx: POOL_ALLOY,
-      shadeIdx: -1,
-      geo: makeTransformedBox(
-        unitBox,
-        dMat,
-        0,
-        lintelBase + lintelH * 0.5,
-        0,
-        door.width + 0.28,
-        lintelH,
-        frameDepth,
-        METERS_PER_TILE_64
-      ),
-    });
-    for (const sideS of [-1, 1]) {
-      staticFrameParts.push({
-        poolIdx: POOL_ALLOY,
-        shadeIdx: -1,
-        geo: makeTransformedBox(
-          unitBox,
-          dMat,
-          sideS * (door.width * 0.5 + 0.08),
-          door.visualHeight * 0.5,
-          0,
-          0.16,
-          door.visualHeight,
-          frameDepth + 0.04,
-          METERS_PER_TILE_64
-        ),
-      });
-    }
-    blueprintCapGeos.push(
-      makeTransformedBox(
-        unitBox,
-        dMat,
-        0,
-        lintelTop - 0.05,
-        0,
-        door.width + 0.24,
-        0.1,
-        frameDepth + 0.02,
-        METERS_PER_TILE_64
-      )
-    );
-
-    // Open vs Closed frame status LED strips (visible on both faces of portal header)
-    const ledW = Math.min(1.6, door.width * 0.55);
-    const ledY = lintelBase + 0.14;
-    const openLedGeo = makeTransformedBox(
+    // Under-deck girder beam + walkable interior alloy floor plate
+    const girderGeo = makeTransformedBox(
       unitBox,
-      dMat,
+      sbMat,
       0,
-      ledY,
+      baseY - sb.thickness * 0.5,
       0,
-      ledW,
-      0.11,
-      frameDepth + 0.08,
+      sb.length,
+      sb.thickness,
+      sb.width + 0.16,
       METERS_PER_TILE_64
     );
-    ctx.tracker.trackGeo(openLedGeo);
-    const openIndicatorMesh = new THREE.Mesh(openLedGeo, getOpaqueMat(POOL_ACCENT_TEAL, -1));
-    openIndicatorMesh.visible = door.initiallyOpen;
+    ctx.tracker.trackGeo(girderGeo);
+    const girderMesh = new THREE.Mesh(girderGeo, getOpaqueMat(POOL_ALLOY, -1));
+    girderMesh.castShadow = true;
+    girderMesh.receiveShadow = true;
 
-    const closedLedGeo = makeTransformedBox(
+    const floorGeo = makeTransformedBox(
       unitBox,
-      dMat,
+      sbMat,
       0,
-      ledY,
+      baseY + 0.03,
       0,
-      ledW,
-      0.11,
-      frameDepth + 0.08,
+      sb.length - 0.04,
+      0.04,
+      Math.max(1.0, sb.width - 1.0),
+      METERS_PER_TILE_128
+    );
+    ctx.tracker.trackGeo(floorGeo);
+    const floorMesh = new THREE.Mesh(floorGeo, corridorFloorMat);
+    floorMesh.receiveShadow = true;
+
+    // Overhead bridge roof canopy (sliced off when player occupies sb.floor)
+    const roofGeo = makeTransformedBox(
+      unitBox,
+      sbMat,
+      0,
+      baseY + 3.8 + 0.14,
+      0,
+      sb.length,
+      0.28,
+      sb.width + 0.12,
       METERS_PER_TILE_64
     );
-    ctx.tracker.trackGeo(closedLedGeo);
-    const closedIndicatorMesh = new THREE.Mesh(closedLedGeo, getOpaqueMat(POOL_ACCENT_AMBER, -1));
-    closedIndicatorMesh.visible = !door.initiallyOpen;
-    ctx.group.add(openIndicatorMesh, closedIndicatorMesh);
+    ctx.tracker.trackGeo(roofGeo);
+    const roofMesh = new THREE.Mesh(roofGeo, getOpaqueMat(POOL_ROOF, -1));
+    roofMesh.castShadow = true;
+    roofMesh.receiveShadow = true;
 
-    // Sliding Door Leaf Mesh (centered in local space so position/rotation animate cleanly)
-    const originMat = new THREE.Matrix4();
-    const leafPanelPool = door.kind === 'CARGO_DOOR' ? POOL_RUST_ALLOY : door.isExterior ? POOL_RUST_ALLOY : POOL_DARK_STEEL;
-    const leafParts: BucketedPart[] = [
-      {
-        poolIdx: leafPanelPool,
-        shadeIdx: -1,
-        geo: makeTransformedBox(
-          unitBox,
-          originMat,
-          0,
-          door.visualHeight * 0.5,
-          0,
-          door.width - 0.04,
-          door.visualHeight - 0.04,
-          door.depth,
-          METERS_PER_TILE_64
-        ),
-      },
-      {
-        poolIdx: POOL_ALLOY,
-        shadeIdx: -1,
-        geo: makeTransformedBox(
-          unitBox,
-          originMat,
-          0,
-          1.35,
-          0,
-          door.width - 0.02,
-          0.22,
-          door.depth + 0.04,
-          METERS_PER_TILE_64
-        ),
-      },
-      {
-        poolIdx: POOL_ALLOY,
-        shadeIdx: -1,
-        geo: makeTransformedBox(
-          unitBox,
-          originMat,
-          -door.slideDir * (door.width * 0.5 - 0.14),
-          door.visualHeight * 0.5,
-          0,
-          0.18,
-          door.visualHeight - 0.08,
-          door.depth + 0.05,
-          METERS_PER_TILE_64
-        ),
-      },
-    ];
-    const builtLeaf = buildMergedBucketMesh(leafParts, getOpaqueMat, ctx.tracker);
-    if (!builtLeaf) continue;
+    ctx.group.add(girderMesh, floorMesh, roofMesh);
 
-    const leafMesh = new THREE.Mesh(builtLeaf.geo, builtLeaf.mats);
-    leafMesh.rotation.y = door.rotationY;
-    leafMesh.receiveShadow = true;
-    leafMesh.castShadow = true;
+    const sbWallEntries: EnterableWallTrimEntry[] = [];
+    for (const wb of sbWallBlocks) {
+      if ((wb.floor ?? 0) !== sb.floor) continue;
+      if (Math.hypot(wb.x - sb.x, wb.z - sb.z) > sb.length * 0.6 + sb.width) continue;
+      const entry = createTrimmedWallEntry(
+        wb,
+        baseY,
+        POOL_ALLOY,
+        -1,
+        blueprintCapMat,
+        getOpaqueMat,
+        unitBox,
+        ctx.tracker,
+        ctx.group,
+        wallShadowMatrices
+      );
+      if (entry) sbWallEntries.push(entry);
+    }
 
-    const slideDist = door.slideDir * door.width * 0.86;
-    const slideUx = Math.cos(door.rotationY);
-    const slideUz = -Math.sin(door.rotationY);
-    const openX = door.x + slideUx * slideDist;
-    const openZ = door.z + slideUz * slideDist;
-    const initProg = door.initiallyOpen ? 1 : 0;
-    leafMesh.position.set(
-      door.x + (openX - door.x) * initProg,
-      0,
-      door.z + (openZ - door.z) * initProg
-    );
-    leafMesh.scale.z = 1.0 - 0.18 * initProg;
-    ctx.group.add(leafMesh);
-
-    ctx.cutaway.doorVisuals.push({
-      doorId: door.id,
-      doorIndex: dIdx,
-      leafMesh,
-      openIndicatorMesh,
-      closedIndicatorMesh,
-      closedX: door.x,
-      closedZ: door.z,
-      openX,
-      openZ,
-      progress: initProg,
-      isOpen: door.initiallyOpen,
+    ctx.cutaway.walkableSkybridges.push({
+      bridgeId: sb.id,
+      floor: sb.floor,
+      elevationY: baseY,
+      fromBuildingId: sb.fromBuildingId,
+      toBuildingId: sb.toBuildingId,
+      cx: sb.x,
+      cz: sb.z,
+      halfW: sb.length * 0.5,
+      halfD: sb.width * 0.5,
+      cos: Math.cos(sb.rotationY),
+      sin: Math.sin(sb.rotationY),
+      roofMesh,
+      wallEntries: sbWallEntries,
+      isSliced: false,
     });
   }
 
-  // Merge static indoor floor slabs, door/core frames, blueprint caps, and 0F wall shadow proxies
-  if (corridorFloorGeos.length > 0) {
-    const m =
-      corridorFloorGeos.length === 1 ? corridorFloorGeos[0] : mergeGeometries(corridorFloorGeos, false);
-    if (corridorFloorGeos.length > 1) for (const g of corridorFloorGeos) g.dispose();
-    if (m) {
-      ctx.tracker.trackGeo(m);
-      const mesh = new THREE.Mesh(m, corridorFloorMat);
-      mesh.receiveShadow = true;
-      ctx.group.add(mesh);
-    }
-  }
-  if (roomFloorGeos.length > 0) {
-    const m = roomFloorGeos.length === 1 ? roomFloorGeos[0] : mergeGeometries(roomFloorGeos, false);
-    if (roomFloorGeos.length > 1) for (const g of roomFloorGeos) g.dispose();
-    if (m) {
-      ctx.tracker.trackGeo(m);
-      const mesh = new THREE.Mesh(m, roomFloorMat);
-      mesh.receiveShadow = true;
-      ctx.group.add(mesh);
-    }
-  }
-  if (blueprintCapGeos.length > 0) {
-    const m =
-      blueprintCapGeos.length === 1 ? blueprintCapGeos[0] : mergeGeometries(blueprintCapGeos, false);
-    if (blueprintCapGeos.length > 1) for (const g of blueprintCapGeos) g.dispose();
-    if (m) {
-      ctx.tracker.trackGeo(m);
-      const mesh = new THREE.Mesh(m, blueprintCapMat);
-      mesh.receiveShadow = true;
-      ctx.group.add(mesh);
-    }
-  }
-  const builtStaticFrames = buildMergedBucketMesh(staticFrameParts, getOpaqueMat, ctx.tracker);
-  if (builtStaticFrames) {
-    const frameMesh = new THREE.Mesh(builtStaticFrames.geo, builtStaticFrames.mats);
-    frameMesh.receiveShadow = true;
-    ctx.group.add(frameMesh);
-  }
   if (wallShadowMatrices.length > 0) {
     const shInst = ctx.tracker.trackInst(
       new THREE.InstancedMesh(unitBox, shadowProxyMat, wallShadowMatrices.length)

@@ -3,6 +3,7 @@ import {
   SUBDERMALS,
   WEAPONS,
   findDistrictAt,
+  formatFloorLabel,
   type ClientActionPacket,
   type ContainerSyncPacket,
   type InventorySyncPacket,
@@ -275,7 +276,9 @@ export class HUD {
     padScreenPos: { x: number; y: number; inFront: boolean } | null,
     promptText: string | null
   ): void {
-    const telemetry = `FPS: ${Math.round(fps)} | TICK: ${snap.tick}`;
+    const curFloor = snap.self.floor ?? 0;
+    const floorTag = formatFloorLabel(curFloor);
+    const telemetry = `FPS: ${Math.round(fps)} | TICK: ${snap.tick} | LVL: ${floorTag}`;
     if (telemetry !== this.prevTelemetry) {
       this.prevTelemetry = telemetry;
       this.telemetryEl.textContent = telemetry;
@@ -291,12 +294,16 @@ export class HUD {
     }
 
     const dist = this.activeMap ? findDistrictAt(this.activeMap, snap.self.x, snap.self.z) : null;
-    const distKey = dist ? `${dist.id}:${dist.dangerTier}` : '';
+    const distKey = `${dist ? `${dist.id}:${dist.dangerTier}` : ''}:f${curFloor}`;
     if (distKey !== this.prevDistrictKey) {
       this.prevDistrictKey = distKey;
       if (dist) {
         this.districtPillEl.className = `district-pill tier-${dist.dangerTier}`;
-        this.districtPillEl.textContent = `${dist.name} • T${dist.dangerTier}`;
+        this.districtPillEl.textContent =
+          curFloor > 0 ? `${dist.name} • ${floorTag}` : `${dist.name} • T${dist.dangerTier}`;
+      } else if (curFloor > 0) {
+        this.districtPillEl.className = `district-pill tier-${curFloor > 1 ? 3 : 2}`;
+        this.districtPillEl.textContent = `TOWER INTERIOR • ${floorTag}`;
       } else {
         this.districtPillEl.className = 'district-pill hidden';
         this.districtPillEl.textContent = '';
@@ -409,12 +416,18 @@ export class HUD {
       this.channelPanelEl.classList.toggle('hidden', !showChan);
     }
     if (showChan) {
+      const destLabel =
+        snap.self.transitTargetFloor !== undefined
+          ? formatFloorLabel(snap.self.transitTargetFloor)
+          : 'UPPER LEVEL';
       const chanLabel =
-        snap.self.channelType === 'NEURAL_CACHE'
-          ? 'SECURING IN NEURAL CACHE...'
-          : snap.self.channelType === 'MED_STIM'
-            ? 'APPLYING MED-STIM...'
-            : 'CHARGING SHIELD CELL...';
+        snap.self.channelType === 'FLOOR_TRANSIT'
+          ? `TRANSIT TO ${destLabel}...`
+          : snap.self.channelType === 'NEURAL_CACHE'
+            ? 'SECURING IN NEURAL CACHE...'
+            : snap.self.channelType === 'MED_STIM'
+              ? 'APPLYING MED-STIM...'
+              : 'CHARGING SHIELD CELL...';
       const chanWidth = `${Math.round(snap.self.channelProgress * 100)}%`;
       if (chanLabel !== this.prevChannelLabel) {
         this.prevChannelLabel = chanLabel;

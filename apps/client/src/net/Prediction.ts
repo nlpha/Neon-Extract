@@ -7,9 +7,11 @@ import {
   buildRapierMapColliders,
   circleIntersectsOBB,
   clampMoveInput,
+  collectMapFloors,
   decodeDoorBits,
   doorToColliderBlock,
   getBlockOBB,
+  type EnterableTransitShaft,
   type MapDefinition,
   type MapDoor,
   type OBB2D,
@@ -24,15 +26,23 @@ interface PendingInput {
   moveSpeedMultiplier: number;
 }
 
+interface ClientFloorPlane {
+  floor: number;
+  world: RAPIER.World;
+  charController: RAPIER.KinematicCharacterController;
+}
+
 export class PredictionEngine {
-  private world: RAPIER.World;
-  private charController: RAPIER.KinematicCharacterController;
+  private readonly map: MapDefinition;
+  private readonly floorPlanes = new Map<number, ClientFloorPlane>();
+  private currentFloor = 0;
   private playerBody: RAPIER.RigidBody;
   private playerCollider: RAPIER.Collider;
   private readonly doors: readonly MapDoor[];
   private readonly doorHandles: RapierDoorHandle[];
   private readonly doorObbs: OBB2D[];
   private readonly doorOpenStates: boolean[];
+  private readonly transits: Array<{ shaft: EnterableTransitShaft; obb: OBB2D }>;
 
   private prevPos = { x: 0, z: 0 };
   private currPos = { x: 0, z: 0 };
@@ -44,22 +54,93 @@ export class PredictionEngine {
   private currentMoveSpeedMult = 1.0;
 
   private constructor(map: MapDefinition) {
-    this.world = new RAPIER.World({ x: 0, y: 0 });
-    this.charController = this.world.createCharacterController(0.02);
-    buildRapierMapColliders(RAPIER, this.world, map);
+    this.map = map;
+    for (const fl of collectMapFloors(map)) {
+      const world = new RAPIER.World({ x: 0, y: 0 });
+      const charController = world.createCharacterController(0.02);
+      buildRapierMapColliders(RAPIER, world, map, fl);
+      this.floorPlanes.set(fl, { floor: fl, world, charController });
+    }
+
     this.doors = map.doors ?? [];
-    this.doorHandles = buildRapierDoorColliders(RAPIER, this.world, this.doors);
+    this.doorHandles = buildRapierDoorColliders(
+      RAPIER,
+      (fl) => this.getPlane(fl).world,
+      this.doors
+    );
     this.doorObbs = this.doors.map((d) => getBlockOBB(doorToColliderBlock(d)));
     this.doorOpenStates = this.doorHandles.map((h) => h.isOpen);
 
-    this.playerBody = this.world.createRigidBody(
+    const allTransits =
+      map.transits ?? (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
+    this.transits = allTransits.map((shaft) => ({
+      shaft,
+      obb: getBlockOBB({
+        id: shaft.id,
+        meshId: 'transit',
+        x: shaft.x,
+        z: shaft.z,
+        width: shaft.width,
+        depth: shaft.depth,
+        visualHeight: 3.8,
+        rotationY: shaft.rotationY,
+        coverType: 'DECOR_ONLY',
+      }),
+    }));
+
+    const plane0 = this.getPlane(0);
+    this.playerBody = plane0.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0)
     );
-    this.playerCollider = this.world.createCollider(
+    this.playerCollider = plane0.world.createCollider(
       RAPIER.ColliderDesc.ball(PLAYER_RADIUS_M),
       this.playerBody
     );
-    this.world.step();
+    for (const p of this.floorPlanes.values()) p.world.step();
+  }
+
+  private getPlane(floor: number): ClientFloorPlane {
+    let plane = this.floorPlanes.get(floor);
+    if (!plane) {
+      const world = new RAPIER.World({ x: 0, y: 0 });
+      const charController = world.createCharacterController(0.02);
+      buildRapierMapColliders(RAPIER, world, this.map, floor);
+      plane = { floor, world, charController };
+      this.floorPlanes.set(floor, plane);
+    }
+    return plane;
+  }
+
+  public getFloor(): number {
+    return this.currentFloor;
+  }
+
+  public setFloor(nextFloor: number, x?: number, z?: number): void {
+    const nx = x ?? this.currPos.x;
+    const nz = z ?? this.currPos.z;
+    if (this.currentFloor !== nextFloor) {
+      const oldPlane = this.getPlane(this.currentFloor);
+      oldPlane.world.removeRigidBody(this.playerBody);
+
+      const newPlane = this.getPlane(nextFloor);
+      this.playerBody = newPlane.world.createRigidBody(
+        RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(nx, nz)
+      );
+      this.playerCollider = newPlane.world.createCollider(
+        RAPIER.ColliderDesc.ball(PLAYER_RADIUS_M),
+        this.playerBody
+      );
+      newPlane.world.step();
+      this.currentFloor = nextFloor;
+    } else {
+      this.playerBody.setTranslation({ x: nx, y: nz }, true);
+      this.getPlane(this.currentFloor).world.step();
+    }
+    this.prevPos = { x: nx, z: nz };
+    this.currPos = { x: nx, z: nz };
+    this.visualOffsetX = 0;
+    this.visualOffsetZ = 0;
+    this.pendingInputs = [];
   }
 
   public getDoorStates(): readonly boolean[] {
@@ -67,26 +148,27 @@ export class PredictionEngine {
   }
 
   public syncDoorStates(openStates: readonly boolean[]): boolean {
-    let changed = false;
+    const dirtyFloors = new Set<number>();
     const len = Math.min(this.doorHandles.length, openStates.length);
     for (let i = 0; i < len; i++) {
       const next = openStates[i];
       if (this.doorOpenStates[i] !== next) {
         this.doorOpenStates[i] = next;
         this.doorHandles[i].setOpen(next);
-        changed = true;
+        dirtyFloors.add(this.doors[i].floor);
       }
     }
-    if (changed) {
-      this.world.step();
+    for (const fl of dirtyFloors) {
+      this.getPlane(fl).world.step();
     }
-    return changed;
+    return dirtyFloors.size > 0;
   }
 
   public findNearestInteractableDoor(px: number, pz: number, reachPad = 2.65): MapDoor | null {
     let best: MapDoor | null = null;
     let bestDist = Infinity;
     for (let i = 0; i < this.doors.length; i++) {
+      if (this.doors[i].floor !== this.currentFloor) continue;
       if (!circleIntersectsOBB(px, pz, reachPad, this.doorObbs[i])) continue;
       const d = Math.hypot(this.doors[i].x - px, this.doors[i].z - pz);
       if (d < bestDist) {
@@ -97,11 +179,21 @@ export class PredictionEngine {
     return best;
   }
 
+  public findActiveTransitAt(px: number, pz: number, pad = 0.32): EnterableTransitShaft | null {
+    for (const entry of this.transits) {
+      if (!entry.shaft.floors.includes(this.currentFloor)) continue;
+      if (circleIntersectsOBB(px, pz, pad, entry.obb)) {
+        return entry.shaft;
+      }
+    }
+    return null;
+  }
+
   public toggleLocalDoor(doorId: string): MapDoor | null {
     const idx = this.doors.findIndex((d) => d.id === doorId);
     if (idx === -1) return null;
     const door = this.doors[idx];
-    if (door.lockKind !== 'NONE') return null;
+    if (door.floor !== this.currentFloor || door.lockKind !== 'NONE') return null;
     const nextOpen = !this.doorOpenStates[idx];
     if (!nextOpen) {
       const pos = this.getInterpolatedPosition();
@@ -111,7 +203,7 @@ export class PredictionEngine {
     }
     this.doorOpenStates[idx] = nextOpen;
     this.doorHandles[idx].setOpen(nextOpen);
-    this.world.step();
+    this.getPlane(this.currentFloor).world.step();
     return door;
   }
 
@@ -120,14 +212,8 @@ export class PredictionEngine {
     return new PredictionEngine(map);
   }
 
-  public resetPosition(x: number, z: number): void {
-    this.prevPos = { x, z };
-    this.currPos = { x, z };
-    this.visualOffsetX = 0;
-    this.visualOffsetZ = 0;
-    this.playerBody.setTranslation({ x, y: z }, true);
-    this.world.step();
-    this.pendingInputs = [];
+  public resetPosition(x: number, z: number, floor = 0): void {
+    this.setFloor(floor, x, z);
     this.accumulatorMs = 0;
   }
 
@@ -137,23 +223,21 @@ export class PredictionEngine {
     const speed = BASE_PLAYER_SPEED_MPS * speedMult;
     const dx = clamped.moveX * speed * dtSec;
     const dz = clamped.moveZ * speed * dtSec;
+    const plane = this.getPlane(this.currentFloor);
 
     if (Math.abs(dx) > 1e-6 || Math.abs(dz) > 1e-6) {
-      this.charController.computeColliderMovement(this.playerCollider, { x: dx, y: dz });
-      const corr = this.charController.computedMovement();
+      plane.charController.computeColliderMovement(this.playerCollider, { x: dx, y: dz });
+      const corr = plane.charController.computedMovement();
       const tr = this.playerBody.translation();
       const nx = tr.x + corr.x;
       const nz = tr.y + corr.y;
       this.playerBody.setNextKinematicTranslation({ x: nx, y: nz });
-      this.world.step();
+      plane.world.step();
     }
     const after = this.playerBody.translation();
     return { x: after.x, z: after.y };
   }
 
-  /**
-   * Advances fixed 50ms prediction accumulator, invoking onFixedStep(seqMove) for each 20Hz tick.
-   */
   public advanceFrame(
     dtMs: number,
     moveX: number,
@@ -190,6 +274,11 @@ export class PredictionEngine {
     if (snapshot.doorBits && this.doors.length > 0) {
       this.syncDoorStates(decodeDoorBits(snapshot.doorBits, this.doors));
     }
+    const srvFloor = snapshot.self.floor ?? 0;
+    if (srvFloor !== this.currentFloor) {
+      this.setFloor(srvFloor, snapshot.self.x, snapshot.self.z);
+      return;
+    }
     this.currentMoveSpeedMult = snapshot.self.moveSpeedMultiplier;
     const ackSeq = snapshot.lastProcessedInputSeq;
     this.pendingInputs = this.pendingInputs.filter((p) => p.seq > ackSeq);
@@ -202,9 +291,9 @@ export class PredictionEngine {
       return;
     }
 
-    // Rewind local collider to authoritative server position, replay unacked inputs
+    const plane = this.getPlane(this.currentFloor);
     this.playerBody.setTranslation({ x: snapshot.self.x, y: snapshot.self.z }, true);
-    this.world.step();
+    plane.world.step();
 
     let replayed = { x: snapshot.self.x, z: snapshot.self.z };
     for (const inp of this.pendingInputs) {
@@ -215,13 +304,11 @@ export class PredictionEngine {
     const dz = replayed.z - this.currPos.z;
     const err = Math.hypot(dx, dz);
     if (err > 1.5) {
-      // Snap on large divergence (e.g., initial spawn)
       this.currPos = { ...replayed };
       this.prevPos = { ...replayed };
       this.visualOffsetX = 0;
       this.visualOffsetZ = 0;
     } else if (err > 1e-4) {
-      // Absorb reconciliation delta into visualOffset so rendering remains continuous
       this.prevPos.x += dx;
       this.prevPos.z += dz;
       this.currPos.x = replayed.x;
@@ -240,7 +327,10 @@ export class PredictionEngine {
   }
 
   public dispose(): void {
-    this.world.removeCharacterController(this.charController);
-    this.world.free();
+    for (const plane of this.floorPlanes.values()) {
+      plane.world.removeCharacterController(plane.charController);
+      plane.world.free();
+    }
+    this.floorPlanes.clear();
   }
 }

@@ -1224,6 +1224,7 @@ export function buildOrganicLayoutLayer(
   const skybridgeDeckGeos: THREE.BufferGeometry[] = [];
   const skybridgeParapetGeos: THREE.BufferGeometry[] = [];
   for (const sb of layout.skybridges ?? []) {
+    if (sb.walkable) continue; // Walkable high-altitude skybridges are built with dollhouse roof cutaway in EnterableBuildingBuilder
     const deck = new THREE.BoxGeometry(sb.length, sb.thickness, sb.width);
     deck.rotateY(sb.rotationY);
     deck.translate(sb.x, sb.elevationY, sb.z);

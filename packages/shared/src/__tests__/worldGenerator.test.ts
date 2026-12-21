@@ -466,3 +466,52 @@ test('Enterable 0F hot-spot buildings generate unified multi-room labyrinths, pr
     `Expected ~28% initial open doors across seeds, got ${(openRatio * 100).toFixed(1)}%`
   );
 });
+
+test('Multi-floor enterable buildings generate 0F Grand Lobby variants, 1F podiums, high-altitude Express floors, walk-in transit shafts, and walkable skybridges', () => {
+  const seeds = ['mf-alpha', 'mf-bravo', 'mf-charlie', 'mf-delta', 'mf-echo', 'mf-foxtrot'];
+  let sawGrandLobby0F = false;
+  let sawSecurityLabyrinth0F = false;
+  let sawFloor1 = false;
+  let sawHighExpressFloor = false;
+  let sawElevatorShaft = false;
+  let sawStairShaft = false;
+  let sawWalkableSkybridge = false;
+
+  for (let i = 0; i < seeds.length; i++) {
+    const corpTheme = CORP_THEMES[i % CORP_THEMES.length];
+    const map = generateOuterLayerMap({ seed: seeds[i], corpTheme });
+    const res = validateMap(map);
+    assert.equal(res.valid, true, `Seed ${seeds[i]} failed validation: ${res.errors.join('; ')}`);
+
+    for (const eb of map.enterableBuildings ?? []) {
+      const f0 = eb.floors.find((f) => f.floor === 0);
+      assert.ok(f0, `Enterable '${eb.id}' must include 0F`);
+      if (f0.variant === 'GRAND_LOBBY') sawGrandLobby0F = true;
+      if (f0.variant === 'SECURITY_LABYRINTH') sawSecurityLabyrinth0F = true;
+
+      if (eb.floors.some((f) => f.floor === 1)) sawFloor1 = true;
+      if (eb.floors.some((f) => f.floor >= 14)) sawHighExpressFloor = true;
+
+      for (const tr of eb.transits ?? []) {
+        if (tr.kind === 'ELEVATOR') sawElevatorShaft = true;
+        if (tr.kind === 'STAIRS') sawStairShaft = true;
+        assert.ok(tr.floors.length >= 2 && tr.floors.includes(0));
+      }
+    }
+
+    for (const sb of map.layout?.skybridges ?? []) {
+      if (sb.walkable) {
+        sawWalkableSkybridge = true;
+        assert.ok((sb.floor ?? 0) >= 14, `Walkable skybridge '${sb.id}' should connect high floors`);
+      }
+    }
+  }
+
+  assert.ok(sawGrandLobby0F, 'Expected spacious GRAND_LOBBY 0F variant across seeds');
+  assert.ok(sawSecurityLabyrinth0F, 'Expected CQB SECURITY_LABYRINTH 0F variant across seeds');
+  assert.ok(sawFloor1, 'Expected 1F podium floors across seeds');
+  assert.ok(sawHighExpressFloor, 'Expected high-altitude (14F-36F) Express floors across seeds');
+  assert.ok(sawElevatorShaft, 'Expected physical walk-in ELEVATOR shafts across seeds');
+  assert.ok(sawStairShaft, 'Expected physical walk-in STAIRS landings across seeds');
+  assert.ok(sawWalkableSkybridge, 'Expected walkable high-altitude skybridges across seeds');
+});

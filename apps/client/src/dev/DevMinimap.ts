@@ -58,6 +58,7 @@ export interface MinimapOverlayState {
   camZ: number;
   camYaw: number;
   playerPos: { x: number; z: number } | null;
+  playerFloor?: number;
   scaleRulerActive: boolean;
   nearestComplex: FusedBuildingComplex | null;
   doorOpenStates?: readonly boolean[];
@@ -275,6 +276,7 @@ export class DevMinimap {
     }
 
     for (const b of mapDef.blocks) {
+      if ((b.floor ?? 0) !== 0) continue;
       if (b.meshId === 'pit_void_barrier') continue;
       if (b.coverType === 'FULL_WALL') {
         const isEnterablePart = b.meshId.startsWith('enterable_');
@@ -331,11 +333,11 @@ export class DevMinimap {
       }
       ctx.setLineDash([]);
 
-      ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = 2.6;
       for (const sb of layout.skybridges ?? []) {
         const ux = Math.cos(sb.rotationY) * sb.length * 0.5;
         const uz = -Math.sin(sb.rotationY) * sb.length * 0.5;
+        ctx.strokeStyle = sb.walkable ? '#22d3ee' : '#f8fafc';
+        ctx.lineWidth = sb.walkable ? 3.4 : 2.6;
         ctx.beginPath();
         ctx.moveTo(sx(sb.x - ux), sz(sb.z - uz));
         ctx.lineTo(sx(sb.x + ux), sz(sb.z + uz));
@@ -416,9 +418,38 @@ export class DevMinimap {
     const t = createMinimapTransform(mapDef);
     const { sx, sz, scale } = t;
 
+    const activeFloor = state.playerFloor ?? 0;
+
+    // When player is on an upper floor, overlay that floor's walls on top of the base map
+    if (activeFloor > 0) {
+      for (const b of mapDef.blocks) {
+        if ((b.floor ?? 0) !== activeFloor || b.coverType !== 'FULL_WALL') continue;
+        ctx.save();
+        ctx.translate(sx(b.x), sz(b.z));
+        ctx.rotate(-b.rotationY);
+        const bw = Math.max(1.2, b.width * scale);
+        const bd = Math.max(1.2, b.depth * scale);
+        ctx.fillStyle = b.meshId.includes('core') ? '#475569' : '#38bdf8';
+        ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
+        ctx.restore();
+      }
+    }
+
+    // Draw Elevator & Stairwell transit markers serving activeFloor
+    const allTransits =
+      mapDef.transits ?? (mapDef.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
+    for (const tr of allTransits) {
+      if (!tr.floors.includes(activeFloor)) continue;
+      ctx.beginPath();
+      ctx.arc(sx(tr.x), sz(tr.z), 3.0, 0, Math.PI * 2);
+      ctx.fillStyle = tr.kind === 'ELEVATOR' ? '#f43f5e' : '#38bdf8';
+      ctx.fill();
+    }
+
     const doors = mapDef.doors ?? [];
     for (let i = 0; i < doors.length; i++) {
       const door = doors[i];
+      if (door.floor !== activeFloor) continue;
       const isOpen = state.doorOpenStates ? (state.doorOpenStates[i] ?? door.initiallyOpen) : door.initiallyOpen;
       ctx.save();
       ctx.translate(sx(door.x), sz(door.z));

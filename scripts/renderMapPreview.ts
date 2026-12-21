@@ -391,15 +391,20 @@ function renderMapToSvg(
         rotationY: rm.rotationY,
       });
       const rmPts = rmCorners.map((c) => `${tx(c.x).toFixed(1)},${ty(c.z).toFixed(1)}`).join(' ');
-      const isCorr = rm.kind === 'CORRIDOR' || rm.kind === 'LOBBY' || rm.kind === 'CORE_RING';
+      const isCorr =
+        rm.kind === 'CORRIDOR' ||
+        rm.kind === 'LOBBY' ||
+        rm.kind === 'ATRIUM' ||
+        rm.kind === 'CORE_RING';
       parts.push(
         `<polygon points="${rmPts}" fill="${isCorr ? '#0f293a' : '#132030'}" fill-opacity="0.82" stroke="#1e3a5f" stroke-opacity="0.5" stroke-width="0.5" />`
       );
     }
   }
 
-  // 5. Solid Colliders (Walls, Highway Wrecks, Medians, Boxcars, Utility Piers/Transformers)
+  // 5. Solid Colliders (0F Ground Walls, Highway Wrecks, Medians, Boxcars, Utility Piers/Transformers)
   for (const b of map.blocks) {
+    if ((b.floor ?? 0) !== 0) continue;
     if (layout && b.meshId === 'pit_void_barrier') continue;
     const corners = getBlockCorners2D(b);
     const pts = corners.map((c) => `${tx(c.x).toFixed(1)},${ty(c.z).toFixed(1)}`).join(' ');
@@ -465,8 +470,9 @@ function renderMapToSvg(
     );
   }
 
-  // 5b. Interactive Sliding Doors (Teal = Initially Open, Amber = Closed)
+  // 5b. Interactive 0F Sliding Doors (Teal = Initially Open, Amber = Closed)
   for (const door of map.doors ?? []) {
+    if (door.floor !== 0) continue;
     const dCorners = getBlockCorners2D({
       x: door.x,
       z: door.z,
@@ -499,7 +505,7 @@ function renderMapToSvg(
       );
     }
 
-    // 6b. Overhead Tower-to-Tower Skybridges (y > 4m)
+    // 6b. Overhead Tower-to-Tower Skybridges (y > 4m; Cyan = Walkable High-Altitude Skybridge)
     for (const sb of layout.skybridges ?? []) {
       const corners = getBlockCorners2D({
         x: sb.x,
@@ -509,9 +515,15 @@ function renderMapToSvg(
         rotationY: sb.rotationY,
       });
       const pts = corners.map((c) => `${tx(c.x).toFixed(1)},${ty(c.z).toFixed(1)}`).join(' ');
-      parts.push(
-        `<polygon points="${pts}" fill="#e2e8f0" fill-opacity="0.24" stroke="#f8fafc" stroke-opacity="0.85" stroke-width="1.3" stroke-dasharray="4,2" />`
-      );
+      if (sb.walkable) {
+        parts.push(
+          `<polygon points="${pts}" fill="#22d3ee" fill-opacity="0.38" stroke="#22d3ee" stroke-opacity="0.98" stroke-width="1.8" />`
+        );
+      } else {
+        parts.push(
+          `<polygon points="${pts}" fill="#e2e8f0" fill-opacity="0.24" stroke="#f8fafc" stroke-opacity="0.85" stroke-width="1.3" stroke-dasharray="4,2" />`
+        );
+      }
     }
 
     // Compound Gates (green) & Blown-Out Breaches (amber-red diamond)
@@ -630,9 +642,13 @@ function renderMapToSvg(
       { text: `At-Grade Arteries: ${layout.arteries.map((a) => a.kind).join(' + ')}`, color: '#f59e0b', size: 12 },
       { text: `Civic Plazas: ${layout.plazas.length}`, color: '#7dd3fc', size: 12 },
       { text: `Overhead Pipes (y>4m): ${layout.overheadPipes.length}`, color: '#2dd4bf', size: 12 },
-      { text: `Skybridges (y>4m): ${layout.skybridges.length}`, color: '#f8fafc', size: 12 },
       {
-        text: `Enterable 0F Hot Spots: ${map.enterableBuildings?.length ?? 0} (Doors: ${map.doors?.length ?? 0}, Open: ${(map.doors ?? []).filter((d) => d.initiallyOpen).length})`,
+        text: `Skybridges: ${layout.skybridges.length} (Walkable High-Floor: ${layout.skybridges.filter((s) => s.walkable).length})`,
+        color: '#22d3ee',
+        size: 12,
+      },
+      {
+        text: `Enterable Hot Spots: ${map.enterableBuildings?.length ?? 0} (${(map.enterableBuildings ?? []).reduce((a, e) => a + e.floors.length, 0)} floors, ${map.transits?.length ?? 0} lifts/stairs, ${map.doors?.length ?? 0} doors)`,
         color: '#34d399',
         size: 12,
         bold: true,

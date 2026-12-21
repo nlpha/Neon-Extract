@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import {
   SpatialRaycastGrid,
+  collectMapFloors,
   doorToColliderBlock,
+  floorToElevationY,
   getBlockAABB,
   type AABB2D,
   type CombatEventPacket,
@@ -189,6 +191,8 @@ export class VfxManager {
   public readonly group = new THREE.Group();
 
   private solidGrid: SpatialRaycastGrid | null = null;
+  private readonly solidGrids = new Map<number, SpatialRaycastGrid>();
+  private activeFloor = 0;
   private blockById = new Map<string, AABB2D>();
   private doors: readonly MapDoor[] = [];
 
@@ -221,32 +225,50 @@ export class VfxManager {
   }
 
   public setMap(map: MapDefinition): void {
-    const solidAABBs: AABB2D[] = [];
+    this.solidGrids.clear();
     this.blockById.clear();
     this.doors = map.doors ?? [];
+    const aabbsByFloor = new Map<number, AABB2D[]>();
+    for (const fl of collectMapFloors(map)) {
+      aabbsByFloor.set(fl, []);
+    }
     for (const b of map.blocks) {
       if (b.coverType !== 'DECOR_ONLY' && b.coverType !== 'LOW_OBSTACLE') {
+        const fl = b.floor ?? 0;
         const aabb = getBlockAABB(b);
-        solidAABBs.push(aabb);
+        const list = aabbsByFloor.get(fl) ?? [];
+        list.push(aabb);
+        aabbsByFloor.set(fl, list);
         if (aabb.id) this.blockById.set(aabb.id, aabb);
       }
     }
     for (const d of this.doors) {
       const aabb = getBlockAABB(doorToColliderBlock(d));
-      solidAABBs.push(aabb);
+      const list = aabbsByFloor.get(d.floor) ?? [];
+      list.push(aabb);
+      aabbsByFloor.set(d.floor, list);
       if (aabb.id) this.blockById.set(aabb.id, aabb);
     }
-    this.solidGrid = new SpatialRaycastGrid(solidAABBs, map.bounds, 8);
-    for (const d of this.doors) {
-      this.solidGrid.setItemEnabled(d.id, !d.initiallyOpen);
+    for (const [fl, aabbs] of aabbsByFloor) {
+      this.solidGrids.set(fl, new SpatialRaycastGrid(aabbs, map.bounds, 8));
     }
+    for (const d of this.doors) {
+      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !d.initiallyOpen);
+    }
+    this.solidGrid = this.solidGrids.get(this.activeFloor) ?? this.solidGrids.get(0) ?? null;
+  }
+
+  public setActiveFloor(floor: number): void {
+    this.activeFloor = floor;
+    this.group.position.y = floorToElevationY(floor);
+    this.solidGrid = this.solidGrids.get(floor) ?? this.solidGrids.get(0) ?? null;
   }
 
   public syncDoorStates(openStates: readonly boolean[]): void {
-    if (!this.solidGrid) return;
     const len = Math.min(this.doors.length, openStates.length);
     for (let i = 0; i < len; i++) {
-      this.solidGrid.setItemEnabled(this.doors[i].id, !openStates[i]);
+      const d = this.doors[i];
+      this.solidGrids.get(d.floor)?.setItemEnabled(d.id, !openStates[i]);
     }
   }
 

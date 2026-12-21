@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import RAPIER from '@dimforge/rapier2d-compat';
 import {
   BACKPACK_GRID_COLS,
@@ -14,6 +15,7 @@ import {
   buildRapierDoorColliders,
   buildRapierMapColliders,
   circleIntersectsOBB,
+  collectMapFloors,
   doorToColliderBlock,
   encodeDoorBits,
   getBlockOBB,
@@ -22,6 +24,7 @@ import {
   type ClientInputPacket,
   type CombatEventPacket,
   type ContainerSyncPacket,
+  type EnterableTransitShaft,
   type EquippedLoadout,
   type InventoryItemInstance,
   type InventorySyncPacket,
@@ -65,6 +68,14 @@ export type {
   SimulationStepOutput,
 } from './SimTypes.js';
 
+const FLOOR_TRANSIT_MS = 1200;
+
+interface FloorPhysicsPlane {
+  floor: number;
+  world: RAPIER.World;
+  charController: RAPIER.KinematicCharacterController;
+}
+
 let rapierInitialized = false;
 
 export class SimulationWorld {
@@ -74,6 +85,7 @@ export class SimulationWorld {
 
   private readonly world: RAPIER.World;
   private readonly charController: RAPIER.KinematicCharacterController;
+  private readonly floorPlanes = new Map<number, FloorPhysicsPlane>();
   private readonly rewindHistory = new RewindHistory(32);
 
   public tick = 0;
@@ -94,7 +106,7 @@ export class SimulationWorld {
   private spawnZones: MapZone[];
   private extractPads: MapZone[];
   private vaultZones: MapZone[];
-  private patrolWaypoints: Array<{ x: number; z: number }>;
+  private patrolWaypointsByFloor = new Map<number, Array<{ x: number; z: number }>>();
 
   private nextEntityCounter = 1;
   private droneRespawnQueue: Array<{ respawnAtMs: number }> = [];
@@ -104,6 +116,8 @@ export class SimulationWorld {
   private readonly doorObbs: OBB2D[];
   private readonly doorIndexById = new Map<string, number>();
   private doorBits: number[];
+  private readonly transitEntries: Array<{ shaft: EnterableTransitShaft; obb: OBB2D }> = [];
+  private readonly transitById = new Map<string, { shaft: EnterableTransitShaft; obb: OBB2D }>();
   private readonly pendingActionSounds: SoundEventPacket[] = [];
 
   private readonly simState: SimState;
@@ -116,18 +130,60 @@ export class SimulationWorld {
     this.map = map;
     this.instanceId = instanceId;
     this.navGrid = new NavGrid(map);
-    this.world = new RAPIER.World({ x: 0, y: 0 });
-    this.charController = this.world.createCharacterController(0.02);
+
+    const floors = collectMapFloors(map);
+    for (const fl of floors) {
+      const w = new RAPIER.World({ x: 0, y: 0 });
+      const cc = w.createCharacterController(0.02);
+      buildRapierMapColliders(RAPIER, w, map, fl);
+      this.floorPlanes.set(fl, { floor: fl, world: w, charController: cc });
+    }
+    const plane0 = this.floorPlanes.get(0)!;
+    this.world = plane0.world;
+    this.charController = plane0.charController;
 
     this.spawnZones = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
     this.extractPads = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
     this.vaultZones = map.zones.filter((z) => z.type === 'RD_VAULT');
-    const anchorWaypoints = (map.layout?.objectiveAnchors ?? []).map((a) => ({ x: a.x, z: a.z }));
-    this.patrolWaypoints = [
-      ...map.lootSpawns.map((l) => ({ x: l.x, z: l.z })),
-      ...anchorWaypoints,
+
+    const groundWps: Array<{ x: number; z: number }> = [
+      ...map.lootSpawns.filter((l) => (l.floor ?? 0) === 0).map((l) => ({ x: l.x, z: l.z })),
+      ...(map.layout?.objectiveAnchors ?? []).map((a) => ({ x: a.x, z: a.z })),
       ...this.extractPads.map((e) => ({ x: e.x, z: e.z })),
     ];
+    this.patrolWaypointsByFloor.set(0, groundWps.length > 0 ? groundWps : [{ x: 0, z: -28 }]);
+
+    for (const eb of map.enterableBuildings ?? []) {
+      for (const fl of eb.floors) {
+        if (fl.floor === 0) continue;
+        const list = this.patrolWaypointsByFloor.get(fl.floor) ?? [];
+        for (const rm of fl.rooms) {
+          if (rm.kind === 'ELEVATOR_CAB' || rm.kind === 'STAIR_LANDING') continue;
+          list.push({ x: rm.x, z: rm.z });
+        }
+        if (list.length > 0) this.patrolWaypointsByFloor.set(fl.floor, list);
+      }
+    }
+
+    const allTransits =
+      map.transits ??
+      (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
+    for (const shaft of allTransits) {
+      const obb = getBlockOBB({
+        id: shaft.id,
+        meshId: 'transit',
+        x: shaft.x,
+        z: shaft.z,
+        width: shaft.width,
+        depth: shaft.depth,
+        visualHeight: 3.8,
+        rotationY: shaft.rotationY,
+        coverType: 'DECOR_ONLY',
+      });
+      const entry = { shaft, obb };
+      this.transitEntries.push(entry);
+      this.transitById.set(shaft.id, entry);
+    }
 
     this.simState = {
       map: this.map,
@@ -145,19 +201,28 @@ export class SimulationWorld {
       getServerTime: () => this.serverTime,
       getDoorBits: () => this.doorBits,
       toggleDoor: (player, targetDoorId) => this.toggleDoorForPlayer(player, targetDoorId),
+      startTransit: (player, targetTransitId, requestedFloor) =>
+        this.startTransitForPlayer(player, targetTransitId, requestedFloor),
+      completeTransit: (player) => this.completeTransitForPlayer(player),
+      isPlayerInsideTransit: (player, transitId) => this.isPlayerInsideTransit(player, transitId),
+      removeBodyFromFloor: (body, floor) => this.getPlane(floor).world.removeRigidBody(body),
       nextEntityId: (prefix: string) => `${prefix}_${this.nextEntityCounter++}`,
-      moveWithController: (body, collider, dx, dz) =>
-        this.moveWithController(body, collider, dx, dz),
+      moveWithController: (body, collider, dx, dz, floor = 0) =>
+        this.moveWithController(body, collider, dx, dz, floor),
     };
 
-    buildRapierMapColliders(RAPIER, this.world, this.map);
-    this.doorHandles = buildRapierDoorColliders(RAPIER, this.world, this.map.doors);
+    this.doorHandles = buildRapierDoorColliders(
+      RAPIER,
+      (fl) => this.getPlane(fl).world,
+      this.map.doors
+    );
     this.doorObbs = (this.map.doors ?? []).map((d) => getBlockOBB(doorToColliderBlock(d)));
     this.doorHandles.forEach((h, idx) => this.doorIndexById.set(h.door.id, idx));
     this.doorBits = encodeDoorBits(this.doorHandles.map((h) => h.isOpen));
-    this.world.step();
+    this.stepAllPhysicsWorlds();
 
     spawnInitialVaultContainers(this.simState);
+    this.spawnInitialFloorLoot();
     this.spawnInitialDrones();
   }
 
@@ -172,6 +237,24 @@ export class SimulationWorld {
     return new SimulationWorld(map, instanceId);
   }
 
+  private getPlane(floor: number): FloorPhysicsPlane {
+    let plane = this.floorPlanes.get(floor);
+    if (!plane) {
+      const w = new RAPIER.World({ x: 0, y: 0 });
+      const cc = w.createCharacterController(0.02);
+      buildRapierMapColliders(RAPIER, w, this.map, floor);
+      plane = { floor, world: w, charController: cc };
+      this.floorPlanes.set(floor, plane);
+    }
+    return plane;
+  }
+
+  private stepAllPhysicsWorlds(): void {
+    for (const plane of this.floorPlanes.values()) {
+      plane.world.step();
+    }
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -179,25 +262,83 @@ export class SimulationWorld {
     this.drones.clear();
     this.loots.clear();
     this.containers.clear();
-    this.world.removeCharacterController(this.charController);
-    this.world.free();
+    for (const plane of this.floorPlanes.values()) {
+      plane.world.removeCharacterController(plane.charController);
+      plane.world.free();
+    }
+    this.floorPlanes.clear();
   }
 
-  private spawnInitialDrones(): void {
-    const initialCount = 4;
-    for (let i = 0; i < initialCount; i++) {
-      this.spawnDrone();
+  private spawnInitialFloorLoot(): void {
+    for (const ls of this.map.lootSpawns) {
+      if (Math.random() > 0.65) continue;
+      const floor = ls.floor ?? 0;
+      const id = this.simState.nextEntityId('loot');
+      const roll = Math.random();
+      if (roll < 0.25) {
+        this.loots.set(id, {
+          id,
+          item: null,
+          credits: ls.tier === 3 ? 280 : ls.tier === 2 ? 160 : 85,
+          x: ls.x,
+          z: ls.z,
+          floor,
+        });
+      } else {
+        const itemId =
+          ls.tier >= 3
+            ? roll < 0.6
+              ? 'prototype_core_shard'
+              : 'corp_ledger_shard'
+            : ls.tier === 2
+              ? roll < 0.55
+                ? 'corp_ledger_shard'
+                : roll < 0.8
+                  ? 'shield_cell'
+                  : 'med_stim'
+              : roll < 0.5
+                ? 'data_shard_encrypted'
+                : 'med_stim';
+        this.loots.set(id, {
+          id,
+          item: {
+            instanceId: crypto.randomUUID(),
+            itemId,
+            tier: itemId === 'med_stim' || itemId === 'shield_cell' ? 1 : ls.tier,
+            quantity: 1,
+            starterBound: false,
+          },
+          credits: 0,
+          x: ls.x,
+          z: ls.z,
+          floor,
+        });
+      }
     }
   }
 
-  private spawnDrone(): void {
+  private spawnInitialDrones(): void {
+    const groundCount = 4;
+    for (let i = 0; i < groundCount; i++) {
+      this.spawnDrone(0);
+    }
+    // Spawn up to 2 indoor guardian drones on upper/high-altitude floors when available
+    const upperFloors = [...this.patrolWaypointsByFloor.keys()].filter(
+      (fl) => fl > 0 && (this.patrolWaypointsByFloor.get(fl)?.length ?? 0) >= 2
+    );
+    upperFloors.sort((a, b) => b - a);
+    for (const fl of upperFloors.slice(0, 2)) {
+      this.spawnDrone(fl);
+    }
+  }
+
+  private spawnDrone(targetFloor = 0): void {
     const id = this.simState.nextEntityId('drone');
+    const floorLootCands = this.map.lootSpawns.filter((l) => (l.floor ?? 0) === targetFloor);
+    const floorWaypoints =
+      this.patrolWaypointsByFloor.get(targetFloor) ?? [{ x: 0, z: -28 }];
     const candidates =
-      this.map.lootSpawns.length > 0
-        ? this.map.lootSpawns
-        : this.patrolWaypoints.length > 0
-          ? this.patrolWaypoints
-          : [{ x: 0, z: -28 }];
+      floorLootCands.length > 0 ? floorLootCands : floorWaypoints;
     let chosen = candidates[Math.floor(Math.random() * candidates.length)];
 
     if (this.players.size > 0) {
@@ -205,7 +346,7 @@ export class SimulationWorld {
       for (const c of candidates) {
         let minD = Infinity;
         for (const p of this.players.values()) {
-          if (!p.alive) continue;
+          if (!p.alive || p.floor !== targetFloor) continue;
           minD = Math.min(minD, Math.hypot(p.x - c.x, p.z - c.z));
         }
         if (minD > bestMinDist) {
@@ -215,14 +356,16 @@ export class SimulationWorld {
       }
     }
 
-    const x = chosen.x + (Math.random() - 0.5) * 2.0;
-    const z = chosen.z + (Math.random() - 0.5) * 2.0;
-    const body = this.world.createRigidBody(
+    const jitter = targetFloor === 0 ? 1.6 : 0.4;
+    const x = chosen.x + (Math.random() - 0.5) * jitter;
+    const z = chosen.z + (Math.random() - 0.5) * jitter;
+    const plane = this.getPlane(targetFloor);
+    const body = plane.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, z)
     );
-    const collider = this.world.createCollider(RAPIER.ColliderDesc.ball(DRONE_RADIUS_M), body);
+    const collider = plane.world.createCollider(RAPIER.ColliderDesc.ball(DRONE_RADIUS_M), body);
 
-    const drone = new AIDrone(id, x, z, this.patrolWaypoints, body, collider);
+    const drone = new AIDrone(id, x, z, floorWaypoints, body, collider, targetFloor);
     this.drones.set(id, drone);
   }
 
@@ -238,11 +381,11 @@ export class SimulationWorld {
     for (const sz of this.spawnZones) {
       let minD = Infinity;
       for (const p of this.players.values()) {
-        if (!p.alive) continue;
+        if (!p.alive || p.floor !== 0) continue;
         minD = Math.min(minD, Math.hypot(p.x - sz.x, p.z - sz.z));
       }
       for (const d of this.drones.values()) {
-        if (!d.alive) continue;
+        if (!d.alive || d.floor !== 0) continue;
         minD = Math.min(minD, Math.hypot(d.x - sz.x, d.z - sz.z));
       }
       if (minD > bestMinDist) {
@@ -273,6 +416,7 @@ export class SimulationWorld {
       callsign,
       x,
       z,
+      floor: 0,
       vx: 0,
       vz: 0,
       aimYaw: Math.atan2(-z, -x),
@@ -309,6 +453,8 @@ export class SimulationWorld {
       channelTotalMs: 0,
       pendingConsumableId: null,
       pendingCacheItemId: null,
+      pendingTransitId: null,
+      pendingTransitFloor: null,
       credits: 0,
       extractProgress: 0,
       extractContested: false,
@@ -360,7 +506,7 @@ export class SimulationWorld {
     const p = this.players.get(playerId);
     if (!p) return;
     if (p.alive) {
-      this.world.removeRigidBody(p.body);
+      this.getPlane(p.floor).world.removeRigidBody(p.body);
     }
     this.players.delete(playerId);
   }
@@ -432,6 +578,112 @@ export class SimulationWorld {
     handlePlayerAction(this.simState, playerId, packet);
   }
 
+  private isPlayerInsideTransit(player: PlayerSession, transitId: string): boolean {
+    const entry = this.transitById.get(transitId);
+    if (!entry) return false;
+    if (!entry.shaft.floors.includes(player.floor)) return false;
+    return circleIntersectsOBB(player.x, player.z, 0.35, entry.obb);
+  }
+
+  private resolveDefaultTransitDestination(shaft: EnterableTransitShaft, currentFloor: number): number | null {
+    const others = shaft.floors.filter((f) => f !== currentFloor);
+    if (others.length === 0) return null;
+    if (shaft.kind === 'ELEVATOR') {
+      const top = Math.max(...shaft.floors);
+      return currentFloor !== top ? top : shaft.floors[0];
+    }
+    return others[0];
+  }
+
+  private startTransitForPlayer(
+    player: PlayerSession,
+    targetTransitId?: string,
+    requestedFloor?: number
+  ): boolean {
+    if (!player.alive || player.channelType !== 'NONE') return false;
+
+    let entry: { shaft: EnterableTransitShaft; obb: OBB2D } | undefined;
+    if (targetTransitId) {
+      const cand = this.transitById.get(targetTransitId);
+      if (
+        cand &&
+        cand.shaft.floors.includes(player.floor) &&
+        circleIntersectsOBB(player.x, player.z, 0.35, cand.obb)
+      ) {
+        entry = cand;
+      }
+    } else {
+      for (const cand of this.transitEntries) {
+        if (!cand.shaft.floors.includes(player.floor)) continue;
+        if (circleIntersectsOBB(player.x, player.z, 0.35, cand.obb)) {
+          entry = cand;
+          break;
+        }
+      }
+    }
+    if (!entry) return false;
+
+    const destFloor =
+      requestedFloor !== undefined &&
+      entry.shaft.floors.includes(requestedFloor) &&
+      requestedFloor !== player.floor
+        ? requestedFloor
+        : this.resolveDefaultTransitDestination(entry.shaft, player.floor);
+    if (destFloor === null) return false;
+
+    player.channelType = 'FLOOR_TRANSIT';
+    player.channelTotalMs = FLOOR_TRANSIT_MS;
+    player.channelRemainingMs = FLOOR_TRANSIT_MS;
+    player.pendingTransitId = entry.shaft.id;
+    player.pendingTransitFloor = destFloor;
+    player.openContainerId = null;
+
+    this.pendingActionSounds.push({
+      x: entry.shaft.x,
+      z: entry.shaft.z,
+      floor: player.floor,
+      type: 'FLOOR_TRANSIT',
+    });
+    return true;
+  }
+
+  public setPlayerFloor(player: PlayerSession, nextFloor: number): void {
+    if (!player.alive || player.floor === nextFloor) return;
+    const oldPlane = this.getPlane(player.floor);
+    oldPlane.world.removeRigidBody(player.body);
+
+    const nextPlane = this.getPlane(nextFloor);
+    const body = nextPlane.world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(player.x, player.z)
+    );
+    const collider = nextPlane.world.createCollider(
+      RAPIER.ColliderDesc.ball(PLAYER_RADIUS_M),
+      body
+    );
+    nextPlane.world.step();
+
+    player.floor = nextFloor;
+    player.body = body;
+    player.collider = collider;
+    player.openContainerId = null;
+  }
+
+  private completeTransitForPlayer(player: PlayerSession): void {
+    if (!player.alive || !player.pendingTransitId || player.pendingTransitFloor === null) return;
+    const entry = this.transitById.get(player.pendingTransitId);
+    const destFloor = player.pendingTransitFloor;
+    if (!entry || !entry.shaft.floors.includes(destFloor)) return;
+    if (!circleIntersectsOBB(player.x, player.z, 0.4, entry.obb)) return;
+
+    this.setPlayerFloor(player, destFloor);
+    this.pendingActionSounds.push({
+      x: entry.shaft.x,
+      z: entry.shaft.z,
+      floor: destFloor,
+      type: 'FLOOR_TRANSIT',
+    });
+  }
+
   private toggleDoorForPlayer(player: PlayerSession, targetDoorId?: string): boolean {
     if (!player.alive || this.doorHandles.length === 0) return false;
     const reachPad = 2.65;
@@ -440,6 +692,7 @@ export class SimulationWorld {
     if (targetDoorId) {
       const idx = this.doorIndexById.get(targetDoorId);
       if (idx === undefined) return false;
+      if (this.doorHandles[idx].door.floor !== player.floor) return false;
       if (!circleIntersectsOBB(player.x, player.z, reachPad, this.doorObbs[idx])) {
         return false;
       }
@@ -447,6 +700,7 @@ export class SimulationWorld {
     } else {
       let bestDist = Infinity;
       for (let i = 0; i < this.doorHandles.length; i++) {
+        if (this.doorHandles[i].door.floor !== player.floor) continue;
         if (!circleIntersectsOBB(player.x, player.z, reachPad, this.doorObbs[i])) continue;
         const d = Math.hypot(this.doorHandles[i].door.x - player.x, this.doorHandles[i].door.z - player.z);
         if (d < bestDist) {
@@ -463,14 +717,15 @@ export class SimulationWorld {
     const nextOpen = !handle.isOpen;
     if (!nextOpen) {
       const doorObb = this.doorObbs[chosenIdx];
+      const doorFloor = handle.door.floor;
       for (const p of this.players.values()) {
-        if (!p.alive) continue;
+        if (!p.alive || p.floor !== doorFloor) continue;
         if (circleIntersectsOBB(p.x, p.z, PLAYER_RADIUS_M + 0.08, doorObb)) {
           return false;
         }
       }
       for (const d of this.drones.values()) {
-        if (!d.alive) continue;
+        if (!d.alive || d.floor !== doorFloor) continue;
         if (circleIntersectsOBB(d.x, d.z, DRONE_RADIUS_M + 0.08, doorObb)) {
           return false;
         }
@@ -483,6 +738,7 @@ export class SimulationWorld {
     this.pendingActionSounds.push({
       x: handle.door.x,
       z: handle.door.z,
+      floor: handle.door.floor,
       type: 'DOOR_TOGGLE',
     });
     return true;
@@ -492,11 +748,13 @@ export class SimulationWorld {
     body: RAPIER.RigidBody,
     collider: RAPIER.Collider,
     dx: number,
-    dz: number
+    dz: number,
+    floor = 0
   ): { x: number; z: number } {
     if (Math.abs(dx) > 1e-6 || Math.abs(dz) > 1e-6) {
-      this.charController.computeColliderMovement(collider, { x: dx, y: dz });
-      const corrected = this.charController.computedMovement();
+      const plane = this.getPlane(floor);
+      plane.charController.computeColliderMovement(collider, { x: dx, y: dz });
+      const corrected = plane.charController.computedMovement();
       const cur = body.translation();
       const nx = cur.x + corrected.x;
       const nz = cur.y + corrected.y;
@@ -591,8 +849,8 @@ export class SimulationWorld {
 
     stepPlayers(tickCtx);
 
-    // 3. Step Rapier world for players
-    this.world.step();
+    // 3. Step Rapier worlds for players across all active floors
+    this.stepAllPhysicsWorlds();
     for (const p of this.players.values()) {
       if (!p.alive) continue;
       const tr = p.body.translation();
@@ -604,17 +862,22 @@ export class SimulationWorld {
     const playerTargets: DroneTargetInfo[] = [];
     for (const p of this.players.values()) {
       if (!p.alive) continue;
-      playerTargets.push({ id: p.id, x: p.x, z: p.z, camo: false });
+      playerTargets.push({ id: p.id, x: p.x, z: p.z, floor: p.floor, camo: false });
     }
 
     for (const ev of globalSoundEvents) {
+      const evFloor = ev.floor ?? 0;
       if (ev.type === 'GUNSHOT') {
         for (const d of this.drones.values()) {
-          d.alertSound(ev.x, ev.z, 22 * 22);
+          if (d.floor === evFloor) d.alertSound(ev.x, ev.z, 22 * 22);
         }
       } else if (ev.type === 'DOOR_TOGGLE') {
         for (const d of this.drones.values()) {
-          d.alertSound(ev.x, ev.z, 14 * 14);
+          if (d.floor === evFloor) d.alertSound(ev.x, ev.z, 14 * 14);
+        }
+      } else if (ev.type === 'FLOOR_TRANSIT') {
+        for (const d of this.drones.values()) {
+          if (d.floor === evFloor) d.alertSound(ev.x, ev.z, 18 * 18);
         }
       }
     }
@@ -624,7 +887,7 @@ export class SimulationWorld {
       const { desiredDx, desiredDz, shot } = d.update(dtSec, this.navGrid, playerTargets);
       const prevX = d.x;
       const prevZ = d.z;
-      const nextPos = this.moveWithController(d.body, d.collider, desiredDx, desiredDz);
+      const nextPos = this.moveWithController(d.body, d.collider, desiredDx, desiredDz, d.floor);
       d.x = nextPos.x;
       d.z = nextPos.z;
       d.vx = (d.x - prevX) / dtSec;
@@ -642,7 +905,7 @@ export class SimulationWorld {
       }
     }
 
-    this.world.step();
+    this.stepAllPhysicsWorlds();
     for (const d of this.drones.values()) {
       if (!d.alive) continue;
       const tr = d.body.translation();
@@ -667,6 +930,7 @@ export class SimulationWorld {
         kind: 'PLAYER',
         x: p.x,
         z: p.z,
+        floor: p.floor,
         radius: PLAYER_RADIUS_M,
         alive: p.alive,
         spawnProtected: p.spawnProtectMs > 0,
@@ -678,6 +942,7 @@ export class SimulationWorld {
         kind: 'AI_DRONE',
         x: d.x,
         z: d.z,
+        floor: d.floor,
         radius: d.radius,
         alive: d.alive,
         spawnProtected: false,
