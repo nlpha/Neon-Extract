@@ -1,13 +1,23 @@
 import './style.css';
-import type { MapDefinition } from '@neon-extract/shared';
+import {
+  CORP_THEMES,
+  MAP_ORIENTATIONS,
+  generateOuterLayerMap,
+  type CorpTheme,
+  type MapDefinition,
+  type MapOrientationDeg,
+} from '@neon-extract/shared';
 import { GameSession } from './app/GameSession.js';
 import { RenderPipeline } from './app/RenderPipeline.js';
 import { AssetLoader, CLIENT_ASSET_MANIFEST } from './engine/AssetLoader.js';
 import { createShowcaseSceneData } from './engine/ShowcaseMap.js';
 
-async function loadInitialMap(searchParams: URLSearchParams): Promise<MapDefinition> {
+async function loadInitialMap(
+  searchParams: URLSearchParams,
+  allowLocalFallback: boolean
+): Promise<MapDefinition> {
   const reqSeed = searchParams.get('seed')?.trim();
-  const reqCorp = searchParams.get('corp')?.trim();
+  const reqCorp = searchParams.get('corp')?.trim()?.toUpperCase();
   const reqRotRaw = searchParams.get('rot')?.trim();
   if (reqSeed || reqCorp || reqRotRaw) {
     try {
@@ -39,6 +49,20 @@ async function loadInitialMap(searchParams: URLSearchParams): Promise<MapDefinit
   if (searchParams.get('showcase') === '1') {
     return createShowcaseSceneData().map;
   }
+  if (allowLocalFallback) {
+    const corpTheme: CorpTheme = CORP_THEMES.includes(reqCorp as CorpTheme)
+      ? (reqCorp as CorpTheme)
+      : 'KUROGANE';
+    const parsedRot = reqRotRaw ? Number(reqRotRaw) : 0;
+    const orientationDeg: MapOrientationDeg = MAP_ORIENTATIONS.includes(parsedRot as MapOrientationDeg)
+      ? (parsedRot as MapOrientationDeg)
+      : 0;
+    return generateOuterLayerMap({
+      seed: reqSeed || 'dev-local',
+      corpTheme,
+      orientationDeg,
+    });
+  }
   throw new Error('Failed to fetch /api/map from server');
 }
 
@@ -47,7 +71,7 @@ async function bootstrap(): Promise<void> {
   const searchParams = new URLSearchParams(window.location.search);
   const isDevToolsEnabled = import.meta.env.DEV || searchParams.get('dev') === '1';
 
-  const mapDef = await loadInitialMap(searchParams);
+  const mapDef = await loadInitialMap(searchParams, isDevToolsEnabled);
 
   const assetLoader = new AssetLoader();
   const budgetReport = await assetLoader.preloadManifest(CLIENT_ASSET_MANIFEST);

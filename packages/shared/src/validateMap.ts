@@ -31,6 +31,8 @@ export interface RasterizedGrid {
   cellSize: number;
   halfW: number;
   halfD: number;
+  originX: number;
+  originZ: number;
   blocked: Uint8Array;
 }
 
@@ -39,15 +41,105 @@ export function worldToGrid(
   z: number,
   grid: RasterizedGrid
 ): { col: number; row: number } {
-  const col = Math.max(0, Math.min(grid.cols - 1, Math.floor((x + grid.halfW) / grid.cellSize)));
-  const row = Math.max(0, Math.min(grid.rows - 1, Math.floor((z + grid.halfD) / grid.cellSize)));
+  const col = Math.max(0, Math.min(grid.cols - 1, Math.floor((x - grid.originX) / grid.cellSize)));
+  const row = Math.max(0, Math.min(grid.rows - 1, Math.floor((z - grid.originZ) / grid.cellSize)));
   return { col, row };
 }
 
 export function gridToWorld(col: number, row: number, grid: RasterizedGrid): { x: number; z: number } {
   return {
-    x: -grid.halfW + (col + 0.5) * grid.cellSize,
-    z: -grid.halfD + (row + 0.5) * grid.cellSize,
+    x: grid.originX + (col + 0.5) * grid.cellSize,
+    z: grid.originZ + (row + 0.5) * grid.cellSize,
+  };
+}
+
+function computeFloorTightBounds(
+  map: MapDefinition,
+  targetFloor: number,
+  pad: number,
+  halfW: number,
+  halfD: number
+): { minX: number; maxX: number; minZ: number; maxZ: number } | null {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  const includeAabb = (a: AABB2D): void => {
+    if (a.minX < minX) minX = a.minX;
+    if (a.maxX > maxX) maxX = a.maxX;
+    if (a.minZ < minZ) minZ = a.minZ;
+    if (a.maxZ > maxZ) maxZ = a.maxZ;
+  };
+
+  for (const block of map.blocks) {
+    if ((block.floor ?? 0) !== targetFloor) continue;
+    if (block.coverType === 'DECOR_ONLY') continue;
+    includeAabb(getBlockAABB(block));
+  }
+  for (const door of map.doors ?? []) {
+    if (door.floor !== targetFloor) continue;
+    includeAabb(getBlockAABB(doorToColliderBlock(door)));
+  }
+  for (const eb of map.enterableBuildings ?? []) {
+    for (const fl of eb.floors) {
+      if (fl.floor !== targetFloor) continue;
+      for (const rm of fl.rooms) {
+        includeAabb(
+          getBlockAABB({
+            id: rm.id,
+            meshId: '',
+            x: rm.x,
+            z: rm.z,
+            width: rm.width,
+            depth: rm.depth,
+            visualHeight: 4,
+            rotationY: rm.rotationY,
+            coverType: 'FULL_WALL',
+          })
+        );
+      }
+    }
+    for (const tr of eb.transits ?? []) {
+      if (!tr.floors.includes(targetFloor)) continue;
+      includeAabb(
+        getBlockAABB({
+          id: tr.id,
+          meshId: '',
+          x: tr.x,
+          z: tr.z,
+          width: tr.width,
+          depth: tr.depth,
+          visualHeight: 4,
+          rotationY: tr.rotationY,
+          coverType: 'FULL_WALL',
+        })
+      );
+    }
+  }
+  for (const sb of map.layout?.skybridges ?? []) {
+    if (!sb.walkable || sb.floor !== targetFloor) continue;
+    includeAabb(
+      getBlockAABB({
+        id: sb.id,
+        meshId: '',
+        x: sb.x,
+        z: sb.z,
+        width: sb.length,
+        depth: sb.width,
+        visualHeight: 4,
+        rotationY: sb.rotationY,
+        coverType: 'FULL_WALL',
+      })
+    );
+  }
+
+  if (!Number.isFinite(minX)) return null;
+  return {
+    minX: Math.max(-halfW, minX - pad),
+    maxX: Math.min(halfW, maxX + pad),
+    minZ: Math.max(-halfD, minZ - pad),
+    maxZ: Math.min(halfD, maxZ + pad),
   };
 }
 
@@ -56,35 +148,59 @@ export function rasterizeNavGrid(
   clearanceRadius: number,
   includeLowCover = true,
   cellSizeOverride?: number,
-  targetFloor = 0
+  targetFloor = 0,
+  tightBounds = false
 ): RasterizedGrid {
   const cellSize = cellSizeOverride ?? map.navGridCellSize;
-  const cols = Math.ceil(map.bounds.width / cellSize);
-  const rows = Math.ceil(map.bounds.depth / cellSize);
   const halfW = map.bounds.width * 0.5;
   const halfD = map.bounds.depth * 0.5;
+
+  let originX = -halfW;
+  let originZ = -halfD;
+  let cols = Math.ceil(map.bounds.width / cellSize);
+  let rows = Math.ceil(map.bounds.depth / cellSize);
+  let isTightUpper = false;
+
+  if (tightBounds && targetFloor > 0) {
+    const pad = Math.max(8, clearanceRadius * 2 + cellSize * 2);
+    const bounds = computeFloorTightBounds(map, targetFloor, pad, halfW, halfD);
+    if (!bounds) {
+      const blocked = new Uint8Array(4).fill(1);
+      return { cols: 2, rows: 2, cellSize, halfW, halfD, originX: -cellSize, originZ: -cellSize, blocked };
+    }
+    originX = Math.max(-halfW, Math.floor(bounds.minX / cellSize) * cellSize);
+    originZ = Math.max(-halfD, Math.floor(bounds.minZ / cellSize) * cellSize);
+    cols = Math.max(2, Math.ceil((bounds.maxX - originX) / cellSize));
+    rows = Math.max(2, Math.ceil((bounds.maxZ - originZ) / cellSize));
+    isTightUpper = true;
+  }
+
   const blocked = new Uint8Array(cols * rows);
 
-  const minValidCol = Math.ceil((clearanceRadius - cellSize * 0.5) / cellSize);
-  const maxValidCol = Math.floor((map.bounds.width - clearanceRadius - cellSize * 0.5) / cellSize);
-
   for (let row = 0; row < rows; row++) {
-    const cz = -halfD + (row + 0.5) * cellSize;
-    const rowBlocked = cz - clearanceRadius < -halfD || cz + clearanceRadius > halfD;
+    const cz = originZ + (row + 0.5) * cellSize;
+    const rowBlocked =
+      cz - clearanceRadius < -halfD ||
+      cz + clearanceRadius > halfD ||
+      (isTightUpper && (row === 0 || row === rows - 1));
     const rowOffset = row * cols;
     if (rowBlocked) {
       blocked.fill(1, rowOffset, rowOffset + cols);
       continue;
     }
-    const leftEnd = clampInt(minValidCol, 0, cols);
-    for (let col = 0; col < leftEnd; col++) {
-      const cx = -halfW + (col + 0.5) * cellSize;
-      if (cx - clearanceRadius < -halfW) blocked[rowOffset + col] = 1;
+    if (isTightUpper) {
+      blocked[rowOffset] = 1;
+      blocked[rowOffset + cols - 1] = 1;
     }
-    const rightStart = clampInt(maxValidCol, 0, cols);
-    for (let col = rightStart; col < cols; col++) {
-      const cx = -halfW + (col + 0.5) * cellSize;
+    for (let col = 0; col < cols; col++) {
+      const cx = originX + (col + 0.5) * cellSize;
+      if (cx - clearanceRadius < -halfW) blocked[rowOffset + col] = 1;
+      else break;
+    }
+    for (let col = cols - 1; col >= 0; col--) {
+      const cx = originX + (col + 0.5) * cellSize;
       if (cx + clearanceRadius > halfW) blocked[rowOffset + col] = 1;
+      else break;
     }
   }
 
@@ -95,19 +211,19 @@ export function rasterizeNavGrid(
     if (!includeLowCover && block.coverType === 'LOW_COVER') continue;
     const b = getBlockAABB(block);
 
-    const c0 = clampInt(Math.floor((b.minX - clearanceRadius + halfW) * invCell - 0.5), 0, cols - 1);
-    const c1 = clampInt(Math.ceil((b.maxX + clearanceRadius + halfW) * invCell - 0.5), 0, cols - 1);
-    const r0 = clampInt(Math.floor((b.minZ - clearanceRadius + halfD) * invCell - 0.5), 0, rows - 1);
-    const r1 = clampInt(Math.ceil((b.maxZ + clearanceRadius + halfD) * invCell - 0.5), 0, rows - 1);
+    const c0 = clampInt(Math.floor((b.minX - clearanceRadius - originX) * invCell - 0.5), 0, cols - 1);
+    const c1 = clampInt(Math.ceil((b.maxX + clearanceRadius - originX) * invCell - 0.5), 0, cols - 1);
+    const r0 = clampInt(Math.floor((b.minZ - clearanceRadius - originZ) * invCell - 0.5), 0, rows - 1);
+    const r1 = clampInt(Math.ceil((b.maxZ + clearanceRadius - originZ) * invCell - 0.5), 0, rows - 1);
 
     if (b.obb) {
       const obb = b.obb;
       for (let row = r0; row <= r1; row++) {
-        const cz = -halfD + (row + 0.5) * cellSize;
+        const cz = originZ + (row + 0.5) * cellSize;
         const rowOffset = row * cols;
         for (let col = c0; col <= c1; col++) {
           if (blocked[rowOffset + col] === 1) continue;
-          const cx = -halfW + (col + 0.5) * cellSize;
+          const cx = originX + (col + 0.5) * cellSize;
           if (circleIntersectsOBB(cx, cz, clearanceRadius, obb)) {
             blocked[rowOffset + col] = 1;
           }
@@ -115,12 +231,12 @@ export function rasterizeNavGrid(
       }
     } else {
       for (let row = r0; row <= r1; row++) {
-        const cz = -halfD + (row + 0.5) * cellSize;
+        const cz = originZ + (row + 0.5) * cellSize;
         if (cz + clearanceRadius <= b.minZ || cz - clearanceRadius >= b.maxZ) continue;
         const rowOffset = row * cols;
         for (let col = c0; col <= c1; col++) {
           if (blocked[rowOffset + col] === 1) continue;
-          const cx = -halfW + (col + 0.5) * cellSize;
+          const cx = originX + (col + 0.5) * cellSize;
           if (cx + clearanceRadius > b.minX && cx - clearanceRadius < b.maxX) {
             blocked[rowOffset + col] = 1;
           }
@@ -129,7 +245,7 @@ export function rasterizeNavGrid(
     }
   }
 
-  return { cols, rows, cellSize, halfW, halfD, blocked };
+  return { cols, rows, cellSize, halfW, halfD, originX, originZ, blocked };
 }
 
 function aabbStrictOverlap(a: AABB2D, b: AABB2D): boolean {
@@ -623,6 +739,7 @@ function validateConnectivity(
       }
     }
     for (const anchor of map.layout.objectiveAnchors) {
+      if ((anchor.floor ?? 0) !== 0) continue;
       const idx = findNearestWalkableIdx(navGrid, anchor.x, anchor.z, 2);
       if (idx === null || compId[idx] !== primaryComp) {
         errors.push(`ObjectiveAnchor '${anchor.id}' is not reachable from spawns (>=2.0m clearance)`);
@@ -744,6 +861,22 @@ function validateConnectivity(
         const sbIdx = findNearestWalkableIdx(uNav, sb.x, sb.z, 3);
         if (sbIdx === null || uReach[sbIdx] === 0) {
           errors.push(`Walkable Skybridge '${sb.id}' on floor ${uFloor} is not reachable from transit shafts`);
+        }
+      }
+
+      for (const anchor of map.layout?.objectiveAnchors ?? []) {
+        if ((anchor.floor ?? 0) !== uFloor) continue;
+        const aIdx = findNearestWalkableIdx(uNav, anchor.x, anchor.z, 3);
+        if (aIdx === null || uReach[aIdx] === 0) {
+          errors.push(`ObjectiveAnchor '${anchor.id}' on floor ${uFloor} is not reachable from transit shafts`);
+        }
+      }
+
+      for (const zone of map.zones) {
+        if ((zone.floor ?? 0) !== uFloor) continue;
+        const zIdx = findNearestWalkableIdx(uNav, zone.x, zone.z, 3);
+        if (zIdx === null || uReach[zIdx] === 0) {
+          errors.push(`Zone '${zone.id}' on floor ${uFloor} is not reachable from transit shafts`);
         }
       }
 

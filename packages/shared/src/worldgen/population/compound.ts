@@ -1,4 +1,10 @@
-import type { CityBlock, MapColliderBlock } from '../../mapSchema.js';
+import type {
+  CityBlock,
+  CompoundLayoutVariant,
+  CompoundTier,
+  CorpTheme,
+  MapColliderBlock,
+} from '../../mapSchema.js';
 import { pick, randRange, round2, type Rng } from '../primitives.js';
 import {
   BlockPlacer,
@@ -115,6 +121,83 @@ function placeSteppedCitadelAt(
       return blk;
     },
   });
+}
+
+type WeightedCompoundVariant = readonly [variant: CompoundLayoutVariant, weight: number];
+
+/**
+ * Corp-specific compound silhouette bias tables (expandable as new compound layouts arrive in Phase 5).
+ * Every variant keeps non-zero weight so each corp maintains map-to-map variety.
+ */
+export const CORP_COMPOUND_VARIANT_WEIGHTS: Record<
+  CorpTheme,
+  Record<CompoundTier, readonly WeightedCompoundVariant[]>
+> = {
+  KUROGANE: {
+    GIANT: [
+      ['TWIN_TOWER_PLAZA', 0.68],
+      ['HQ_GRID', 0.32],
+    ],
+    LARGE: [
+      ['MAIN_TOWER', 0.45],
+      ['OFFICE_GRID', 0.38],
+      ['FACTORY_YARD', 0.17],
+    ],
+    STANDARD: [
+      ['CENTER_HQ', 0.46],
+      ['TWIN_WINGS', 0.36],
+      ['CARGO_DEPOT', 0.18],
+    ],
+  },
+  VANGUARD: {
+    GIANT: [
+      ['TWIN_TOWER_PLAZA', 0.35],
+      ['HQ_GRID', 0.65],
+    ],
+    LARGE: [
+      ['MAIN_TOWER', 0.34],
+      ['OFFICE_GRID', 0.2],
+      ['FACTORY_YARD', 0.46],
+    ],
+    STANDARD: [
+      ['CENTER_HQ', 0.24],
+      ['TWIN_WINGS', 0.44],
+      ['CARGO_DEPOT', 0.32],
+    ],
+  },
+  AEGIS: {
+    GIANT: [
+      ['TWIN_TOWER_PLAZA', 0.38],
+      ['HQ_GRID', 0.62],
+    ],
+    LARGE: [
+      ['MAIN_TOWER', 0.22],
+      ['OFFICE_GRID', 0.36],
+      ['FACTORY_YARD', 0.42],
+    ],
+    STANDARD: [
+      ['CENTER_HQ', 0.34],
+      ['TWIN_WINGS', 0.22],
+      ['CARGO_DEPOT', 0.44],
+    ],
+  },
+};
+
+function pickCorpCompoundVariant(
+  corpTheme: CorpTheme | undefined,
+  tier: CompoundTier,
+  rng: Rng
+): CompoundLayoutVariant | undefined {
+  if (!corpTheme) return undefined;
+  const table = CORP_COMPOUND_VARIANT_WEIGHTS[corpTheme][tier];
+  let total = 0;
+  for (const [, w] of table) total += w;
+  let r = rng() * total;
+  for (const [v, w] of table) {
+    r -= w;
+    if (r <= 0) return v;
+  }
+  return table[table.length - 1][0];
 }
 
 export function populateCompoundBlock(
@@ -250,7 +333,9 @@ export function populateCompoundBlock(
   if (coreRect && coreRect.spanU >= 24 && coreRect.spanV >= 20) {
     const { frame: subFrame, spanU, spanV } = coreRect;
     const rawRoll = rng();
-    const reqVar = cb.blockLayoutVariant;
+    const reqVar =
+      (cb.blockLayoutVariant as CompoundLayoutVariant | undefined) ??
+      pickCorpCompoundVariant(cb.corpTheme, tier, rng);
     const roll =
       reqVar === 'TWIN_TOWER_PLAZA'
         ? 0.2

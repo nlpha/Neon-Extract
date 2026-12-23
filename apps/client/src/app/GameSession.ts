@@ -30,7 +30,8 @@ import {
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 import { SpatialAudio } from '../audio/SpatialAudio.js';
-import { DevTools } from '../dev/DevTools.js';
+import { DevTools, type DevRegenerateOptions } from '../dev/DevTools.js';
+import { installNeonDebugBridge } from '../dev/DebugBridge.js';
 import { AimIndicator } from '../engine/AimIndicator.js';
 import type { AssetLoader } from '../engine/AssetLoader.js';
 import { AIM_PLANE_Y } from '../engine/CameraController.js';
@@ -235,101 +236,118 @@ export class GameSession {
       }
     );
 
+    const regenerateMap = async (regenOpts: DevRegenerateOptions): Promise<void> => {
+      if (this.mode === 'SHOWCASE') {
+        await this.exitShowcaseMode();
+      }
+      if (this.mode === 'RAID') {
+        this.resetRaidSession();
+        this.net.close();
+        this.hud.hideRaidHud();
+        this.mode = 'LOCAL_WALK';
+      }
+
+      const curLayout = this.baseMap.layout;
+      const buildClientMap = (seedOverride?: string): MapDefinition =>
+        generateOuterLayerMap({
+          seed:
+            seedOverride ??
+            regenOpts.seed ??
+            curLayout?.seed ??
+            `sec-${Math.random().toString(16).slice(2, 8)}`,
+          corpTheme: regenOpts.corpTheme ?? curLayout?.corpTheme ?? CORP_THEMES[0],
+          orientationDeg: curLayout?.orientationDeg ?? 0,
+          skeletonStyle: regenOpts.skeletonStyle,
+          hasBulkhead: regenOpts.hasBulkhead,
+          hasRail: regenOpts.hasRail,
+          railCrossesHighway: regenOpts.railCrossesHighway,
+        });
+
+      let nextMap: MapDefinition | null = null;
+      let usedLocal = Boolean(regenOpts.forceLocal || this.mode === 'LOCAL_WALK');
+
+      if (!regenOpts.forceLocal) {
+        try {
+          const res = await fetch('/api/dev/regenerate-map', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(regenOpts),
+          });
+          if (res.ok) {
+            const srvMap = (await res.json()) as MapDefinition;
+            if (
+              srvMap.bounds.width === OUTER_LAYER_MAP_SIZE_M &&
+              srvMap.bounds.depth === OUTER_LAYER_MAP_SIZE_M
+            ) {
+              const verifyClient = srvMap.layout
+                ? generateOuterLayerMap({
+                    seed: srvMap.layout.seed,
+                    corpTheme: srvMap.layout.corpTheme,
+                    orientationDeg: srvMap.layout.orientationDeg,
+                    skeletonStyle: regenOpts.skeletonStyle ?? srvMap.layout.skeletonStyle,
+                    hasBulkhead:
+                      regenOpts.hasBulkhead ?? (srvMap.layout.bulkheadEdge !== null),
+                    hasRail:
+                      regenOpts.hasRail ??
+                      srvMap.layout.arteries.some((a) => a.kind === 'FREIGHT_RAIL'),
+                    railCrossesHighway: regenOpts.railCrossesHighway,
+                  })
+                : null;
+              if (!verifyClient || verifyClient.blocks.length === srvMap.blocks.length) {
+                nextMap = srvMap;
+                usedLocal = false;
+              } else {
+                nextMap = verifyClient;
+                usedLocal = true;
+              }
+            }
+          }
+        } catch {
+          // Fall back to direct client-side worldgen below
+        }
+      }
+
+      if (!nextMap) {
+        nextMap = buildClientMap();
+        usedLocal = true;
+      }
+
+      this.baseMap = nextMap;
+      this.isLocalSandboxMap = usedLocal;
+      this.extractPads = nextMap.zones.filter((z) => z.type === 'EXTRACTION_PAD');
+      await this.swapSceneMap(nextMap, usedLocal);
+      if (this.mode === 'LOCAL_WALK') {
+        const spawn = nextMap.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
+        const safe = this.snapToWalkable(nextMap, spawn?.x ?? 0, spawn?.z ?? 0);
+        this.prediction.resetPosition(safe.x, safe.z);
+      }
+    };
+
+    const teleportLocalPlayer = async (wx: number, wz: number, floor?: number): Promise<void> => {
+      if (this.mode !== 'LOCAL_WALK' && this.mode !== 'SHOWCASE') {
+        await this.enterLocalWalkMode({ x: wx, z: wz });
+      }
+      this.devTools?.disableFreeCam();
+      const targetFloor = floor ?? 0;
+      if (targetFloor > 0) {
+        this.prediction.setFloor(targetFloor, wx, wz);
+        this.pipeline.camCtrl.snapTo(wx, wz, this.prediction.getElevationY());
+      } else {
+        const activeMap =
+          this.mode === 'SHOWCASE' && this.showcaseData ? this.showcaseData.map : this.baseMap;
+        const safe = this.snapToWalkable(activeMap, wx, wz);
+        this.prediction.resetPosition(safe.x, safe.z, 0);
+        this.pipeline.camCtrl.snapTo(safe.x, safe.z, 0);
+      }
+    };
+
     this.devTools = opts.enableDevTools
       ? new DevTools(
           this.appEl,
           this.pipeline.scene,
           this.pipeline.camCtrl,
           opts.mapDef,
-          async (regenOpts) => {
-            if (this.mode === 'SHOWCASE') {
-              await this.exitShowcaseMode();
-            }
-            if (this.mode === 'RAID') {
-              this.resetRaidSession();
-              this.net.close();
-              this.hud.hideRaidHud();
-              this.mode = 'LOCAL_WALK';
-            }
-
-            const curLayout = this.baseMap.layout;
-            const buildClientMap = (seedOverride?: string): MapDefinition =>
-              generateOuterLayerMap({
-                seed:
-                  seedOverride ??
-                  regenOpts.seed ??
-                  curLayout?.seed ??
-                  `sec-${Math.random().toString(16).slice(2, 8)}`,
-                corpTheme:
-                  regenOpts.corpTheme ??
-                  curLayout?.corpTheme ??
-                  CORP_THEMES[0],
-                orientationDeg: curLayout?.orientationDeg ?? 0,
-                skeletonStyle: regenOpts.skeletonStyle,
-                hasBulkhead: regenOpts.hasBulkhead,
-                hasRail: regenOpts.hasRail,
-                railCrossesHighway: regenOpts.railCrossesHighway,
-              });
-
-            let nextMap: MapDefinition | null = null;
-            let usedLocal = Boolean(regenOpts.forceLocal || this.mode === 'LOCAL_WALK');
-
-            if (!regenOpts.forceLocal) {
-              try {
-                const res = await fetch('/api/dev/regenerate-map', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(regenOpts),
-                });
-                if (res.ok) {
-                  const srvMap = (await res.json()) as MapDefinition;
-                  if (
-                    srvMap.bounds.width === OUTER_LAYER_MAP_SIZE_M &&
-                    srvMap.bounds.depth === OUTER_LAYER_MAP_SIZE_M
-                  ) {
-                    const verifyClient = srvMap.layout
-                      ? generateOuterLayerMap({
-                          seed: srvMap.layout.seed,
-                          corpTheme: srvMap.layout.corpTheme,
-                          orientationDeg: srvMap.layout.orientationDeg,
-                          skeletonStyle: regenOpts.skeletonStyle ?? srvMap.layout.skeletonStyle,
-                          hasBulkhead:
-                            regenOpts.hasBulkhead ?? (srvMap.layout.bulkheadEdge !== null),
-                          hasRail:
-                            regenOpts.hasRail ??
-                            srvMap.layout.arteries.some((a) => a.kind === 'FREIGHT_RAIL'),
-                          railCrossesHighway: regenOpts.railCrossesHighway,
-                        })
-                      : null;
-                    if (!verifyClient || verifyClient.blocks.length === srvMap.blocks.length) {
-                      nextMap = srvMap;
-                      usedLocal = false;
-                    } else {
-                      nextMap = verifyClient;
-                      usedLocal = true;
-                    }
-                  }
-                }
-              } catch {
-                // Fall back to direct client-side worldgen below
-              }
-            }
-
-            if (!nextMap) {
-              nextMap = buildClientMap();
-              usedLocal = true;
-            }
-
-            this.baseMap = nextMap;
-            this.isLocalSandboxMap = usedLocal;
-            this.extractPads = nextMap.zones.filter((z) => z.type === 'EXTRACTION_PAD');
-            await this.swapSceneMap(nextMap, usedLocal);
-            if (this.mode === 'LOCAL_WALK') {
-              const spawn = nextMap.zones.find((z) => z.type === 'SPAWN_AIRLOCK');
-              const safe = this.snapToWalkable(nextMap, spawn?.x ?? 0, spawn?.z ?? 0);
-              this.prediction.resetPosition(safe.x, safe.z);
-            }
-          },
+          regenerateMap,
           {
             onToggleLocalWalk: async () => {
               if (this.mode === 'LOCAL_WALK') {
@@ -338,16 +356,7 @@ export class GameSession {
                 await this.enterLocalWalkMode();
               }
             },
-            onTeleportPlayer: async (wx, wz) => {
-              if (this.mode !== 'LOCAL_WALK' && this.mode !== 'SHOWCASE') {
-                await this.enterLocalWalkMode({ x: wx, z: wz });
-                return;
-              }
-              const activeMap =
-                this.mode === 'SHOWCASE' && this.showcaseData ? this.showcaseData.map : this.baseMap;
-              const safe = this.snapToWalkable(activeMap, wx, wz);
-              this.prediction.resetPosition(safe.x, safe.z);
-            },
+            onTeleportPlayer: (wx, wz) => teleportLocalPlayer(wx, wz, 0),
             onToggleFullBright: () => {
               this.toggleShowcaseFov();
               return this.showcaseFullBright;
@@ -357,6 +366,127 @@ export class GameSession {
           }
         )
       : null;
+
+    if (opts.enableDevTools && this.devTools) {
+      const devToolsRef = this.devTools;
+      installNeonDebugBridge({
+        getActiveMap: () =>
+          this.mode === 'SHOWCASE' && this.showcaseData ? this.showcaseData.map : this.baseMap,
+        getShowcaseLabels: () =>
+          this.mode === 'SHOWCASE' && this.showcaseData
+            ? this.showcaseData.labels.map((l) => ({
+                text: l.text,
+                assetId: l.assetId,
+                x: l.x,
+                y: l.y,
+                z: l.z,
+              }))
+            : [],
+        getTelemetryBase: () => {
+          const map =
+            this.mode === 'SHOWCASE' && this.showcaseData ? this.showcaseData.map : this.baseMap;
+          const hasActivePlayer =
+            (this.mode === 'RAID' && this.latestSnap !== null) ||
+            (this.mode === 'SHOWCASE' && this.showcaseData !== null) ||
+            this.mode === 'LOCAL_WALK';
+          const pPos = hasActivePlayer ? this.prediction.getInterpolatedPosition() : null;
+          const anchor = this.pipeline.camCtrl.getAnchor();
+          const info = this.pipeline.renderer.info;
+          return {
+            mode: this.mode,
+            fps: Math.round(this.fpsAvg * 10) / 10,
+            tick: this.mode === 'RAID' && this.latestSnap ? this.latestSnap.tick : null,
+            map: {
+              id: map.id,
+              seed: map.layout?.seed ?? null,
+              corpTheme: map.layout?.corpTheme ?? null,
+              skeletonStyle: map.layout?.skeletonStyle ?? null,
+              bulkheadEdge: map.layout?.bulkheadEdge ?? null,
+              blocks: map.blocks.length,
+              enterables: map.enterableBuildings?.length ?? 0,
+              doors: map.doors?.length ?? 0,
+              transits: map.transits?.length ?? 0,
+              lootSpawns: map.lootSpawns.length,
+            },
+            player: pPos
+              ? {
+                  x: Math.round(pPos.x * 100) / 100,
+                  z: Math.round(pPos.z * 100) / 100,
+                  floor: this.prediction.getFloor(),
+                  elevationY: Math.round(this.prediction.getElevationY() * 100) / 100,
+                }
+              : null,
+            camera: {
+              x: Math.round(anchor.x * 100) / 100,
+              z: Math.round(anchor.z * 100) / 100,
+              y: Math.round(this.pipeline.camCtrl.camera.position.y * 100) / 100,
+              yawDeg: Math.round((((this.pipeline.camCtrl.yaw * 180) / Math.PI) % 360 + 360) % 360),
+              freeCam: devToolsRef.freeCamActive,
+              devZoom: this.pipeline.camCtrl.devZoom,
+            },
+            flags: {
+              localWalk: this.mode === 'LOCAL_WALK',
+              fullBright: this.showcaseFullBright,
+              hudVisible: devToolsRef.hudVisible,
+              minimapVisible: devToolsRef.minimapVisible,
+            },
+            render: {
+              drawCalls: this.pipeline.lastSceneRenderStats.calls,
+              triangles: this.pipeline.lastSceneRenderStats.triangles,
+              lines: this.pipeline.lastSceneRenderStats.lines,
+              points: this.pipeline.lastSceneRenderStats.points,
+              geometries: info.memory.geometries,
+              textures: info.memory.textures,
+            },
+          };
+        },
+        regenerateMap,
+        setCamera: (camOpts) => {
+          if (camOpts.yawDeg !== undefined) {
+            this.pipeline.camCtrl.yaw = (camOpts.yawDeg * Math.PI) / 180;
+          }
+          if (camOpts.freeCam === false) {
+            devToolsRef.disableFreeCam();
+            return;
+          }
+          if (camOpts.freeCam === true || camOpts.x !== undefined || camOpts.z !== undefined || camOpts.height !== undefined) {
+            const cur = this.pipeline.camCtrl.getAnchor();
+            devToolsRef.flyTo(camOpts.x ?? cur.x, camOpts.z ?? cur.z, camOpts.height);
+          }
+        },
+        teleport: teleportLocalPlayer,
+        setLocalWalk: async (enabled) => {
+          if (enabled && this.mode !== 'LOCAL_WALK') {
+            await this.enterLocalWalkMode();
+          } else if (!enabled && this.mode === 'LOCAL_WALK') {
+            await this.exitLocalWalkMode(true);
+          }
+        },
+        setFullBright: (enabled) => {
+          this.showcaseFullBright = enabled;
+          this.updateShowcaseMeta();
+        },
+        setShowcase: async (enabled) => {
+          if (enabled) {
+            if (this.mode === 'LOCAL_WALK') await this.exitLocalWalkMode(false);
+            await this.enterShowcaseMode();
+          } else if (this.mode === 'SHOWCASE') {
+            await this.exitShowcaseMode();
+          }
+        },
+        setHudVisible: (visible) => devToolsRef.setHudVisible(visible),
+        setMinimapVisible: (visible) => devToolsRef.setMinimapVisible(visible),
+        toggleDoorNearPlayer: () => this.handleDoorOrTransitKey(false),
+        setAllDoorsOpen: (open) => {
+          const doors = this.prediction.getDoorStates();
+          if (doors.length === 0) return 0;
+          const next = new Array<boolean>(doors.length).fill(open);
+          this.prediction.syncDoorStates(next);
+          this.applyActiveDoorStates(this.prediction.getDoorStates());
+          return next.length;
+        },
+      });
+    }
 
     this.input = new InputController({
       camCtrl: this.pipeline.camCtrl,
@@ -395,10 +525,49 @@ export class GameSession {
         .catch(() => undefined);
       await this.enterShowcaseMode();
     } else {
-      await this.api.ensureGuestAuth();
-      await this.lobby.refresh();
+      try {
+        await this.api.ensureGuestAuth();
+        await this.lobby.refresh();
+      } catch (err) {
+        if (!this.devTools) throw err;
+        this.isLocalSandboxMap = true;
+      }
       if (qs.get('walk') === '1') {
         await this.enterLocalWalkMode();
+      }
+      if (this.devTools) {
+        const hudParam = qs.get('hud');
+        if (hudParam === '0' || hudParam === 'false') {
+          this.devTools.setHudVisible(false);
+        }
+        const brightParam = qs.get('bright');
+        if (brightParam === '0' || brightParam === 'false') {
+          this.showcaseFullBright = false;
+        } else if (brightParam === '1' || brightParam === 'true') {
+          this.showcaseFullBright = true;
+        }
+        const tpRaw = qs.get('tp')?.trim();
+        if (tpRaw) {
+          const parts = tpRaw.split(',').map((s) => Number(s.trim()));
+          if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+            const fl = parts.length >= 3 && Number.isFinite(parts[2]) ? Math.round(parts[2]) : 0;
+            await window.__neonDebug?.teleport(parts[0], parts[1], fl);
+          }
+        }
+        const camRaw = qs.get('cam')?.trim();
+        if (camRaw) {
+          const parts = camRaw.split(',').map((s) => Number(s.trim()));
+          if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+            this.lobby.hide();
+            window.__neonDebug?.setCamera({
+              x: parts[0],
+              z: parts[1],
+              height: parts.length >= 3 && Number.isFinite(parts[2]) ? parts[2] : undefined,
+              yawDeg: parts.length >= 4 && Number.isFinite(parts[3]) ? parts[3] : undefined,
+              freeCam: true,
+            });
+          }
+        }
       }
     }
     this.lastTime = performance.now();

@@ -4,6 +4,7 @@ import {
   type BoulevardCorridor,
   type CityBlock,
   type CivicPlaza,
+  type CorpTheme,
   type EnterableBuilding,
   type EnterableCore,
   type EnterableFloorPlan,
@@ -41,7 +42,8 @@ export function carveEnterableBuildings(
   plazas: readonly CivicPlaza[],
   boulevards: readonly BoulevardCorridor[],
   rng: Rng,
-  blocks: MapColliderBlock[]
+  blocks: MapColliderBlock[],
+  corpTheme?: CorpTheme
 ): CarveEnterableResult {
   const candidates = collectBlockCandidates(cityBlocks, plazas, boulevards, blocks, rng);
 
@@ -74,6 +76,7 @@ export function carveEnterableBuildings(
       width: cand.width,
       depth: cand.depth,
       role: cand.role,
+      corpTheme,
       core: cand.coreInBase,
       rng,
     });
@@ -293,6 +296,7 @@ export function carveEnterableBuildings(
           ebId,
           idPrefix,
           role,
+          corpTheme,
           flNum,
           flFrame,
           flW,

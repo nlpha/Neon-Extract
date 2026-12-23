@@ -17,6 +17,7 @@ TypeScript ESM monorepo (`"type": "module"`, use `.js` extensions in relative TS
 * **Client typecheck only:** `npm --workspace=@neon-extract/client exec -- tsc --noEmit`
 * **Dev servers:** `npm run dev:server` (HTTP/WS on `:3001`, SQLite at `apps/server/data/neon-extract.sqlite`), `npm run dev:client` (Vite; query params: `?dev=1`, `?showcase=1`, `?seed=...&corp=...&rot=...`)
 * **Map preview SVGs:** `npm run map:preview` (`scripts/renderMapPreview.ts`)
+* **1-shot 3D QA contact sheet:** `npm run qa:capture -- --seed=qa-visual-01 --corp=KUROGANE` (or `--mode=showcase`; auto-starts Vite, drives `window.__neonDebug` via headless Chrome/Edge, outputs `qa-output/contact-sheet.png` + `qa-report.json`)
 
 ## Workspace Map
 
@@ -41,10 +42,14 @@ TypeScript ESM monorepo (`"type": "module"`, use `.js` extensions in relative TS
 * **Procedural textures (`engine/textures/`):** `groundTextures.ts`, `wallTextures.ts`, `propTextures.ts`, `padTextures.ts`, `textureUtils.ts`
 * **Net & audio:** `net/NetClient.ts`, `net/ApiClient.ts`, `net/Prediction.ts`, `audio/SpatialAudio.ts`
 * **UI (`ui/`):** `HUD.ts`, `LobbyUI.ts`, `RaidModals.ts`, `GridBackpackWidget.ts`, `EquipmentDollWidget.ts`, `ShowcaseOverlay.ts`
-* **Dev:** `dev/` (`DevTools.ts`, `DevMinimap.ts`, `ScaleInspector.ts`)
+* **Dev:** `dev/` (`DevTools.ts`, `DebugBridge.ts` — dev-only `window.__neonDebug` API + `?dev=1` URL QA hooks (`?cam=x,z,h,yaw`, `?tp=x,z,floor`, `?hud=0`, `?walk=1`) + `body[data-neon-telemetry]` JSON mirror; works standalone with `dev:client`, `DevMinimap.ts`, `ScaleInspector.ts`)
 
 ## Navigation & Context Hygiene
 
 * **Docs:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md) hold high-level pillars and plans; treat `packages/` and `apps/` as the source of truth for implementation details.
 * **Avoid full reads of large files:** Use targeted symbol/regex search (or Serena MCP if enabled) and read only the needed line ranges, especially for 1,000+ line files (`enterableBuildings.ts`, `BuildingMeshBuilder.ts`, `OrganicLayoutBuilder.ts`, `VfxManager.ts`, `EnterableBuildingBuilder.ts`).
 * **Shared package builds:** Server and client import `@neon-extract/shared` from `packages/shared/dist`. Rebuild `shared` before testing changes that cross package boundaries.
+* **Token-efficient verification ladder:**
+  * Logic/sim/worldgen balance -> `npm test` (no browser needed).
+  * Macro layout/roads/compounds -> `npm run map:preview` SVGs.
+  * 3D art/shaders/cutaway/lighting -> `npm run qa:capture` and inspect the single `qa-output/contact-sheet.png` (medium res) + `qa-output/qa-report.json` instead of multi-turn browser agent loops. Reserve the interactive browser agent for multi-step UI interaction flows.

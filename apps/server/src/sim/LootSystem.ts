@@ -111,7 +111,7 @@ export function populateVaultContainers(sim: SimState, dirtyForViewers: boolean)
       kind: 'VAULT',
       x: vz.x,
       z: vz.z,
-      floor: 0,
+      floor: vz.floor ?? 0,
       credits: rolled.credits,
       items: rolled.items,
       dirtyForViewers,

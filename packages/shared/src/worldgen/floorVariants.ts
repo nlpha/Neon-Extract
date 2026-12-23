@@ -1,5 +1,6 @@
 import type {
   CardinalSide,
+  CorpTheme,
   EnterableBuildingRole,
   EnterableRoomKind,
 } from '../mapSchema.js';
@@ -38,6 +39,7 @@ export interface FloorVariantContext {
   width: number;
   depth: number;
   role: EnterableBuildingRole;
+  corpTheme?: CorpTheme;
   core: CoreLocalPlacement | null;
   primaryEntrySide?: CardinalSide;
   skybridgePortals?: readonly SkybridgePortalSlot[];
@@ -572,20 +574,103 @@ export const FLOOR_VARIANT_BUILDERS: Record<string, FloorVariantBuilder> = {
   SKY_RESEARCH_LAB: buildSkyResearchLabVariant,
 };
 
+export type WeightedVariantEntry = readonly [variantId: string, weight: number];
+
+export interface CorpFloorVariantProfile {
+  floor0: readonly WeightedVariantEntry[];
+  floor1: readonly WeightedVariantEntry[];
+  express: readonly WeightedVariantEntry[];
+}
+
+const DEFAULT_FLOOR_VARIANT_PROFILE: CorpFloorVariantProfile = {
+  floor0: [
+    ['GRAND_LOBBY', 0.68],
+    ['SECURITY_LABYRINTH', 0.32],
+  ],
+  floor1: [
+    ['PODIUM_OPERATIONS', 0.72],
+    ['SECURITY_LABYRINTH', 0.28],
+  ],
+  express: [
+    ['EXECUTIVE_VAULT', 0.52],
+    ['SKY_RESEARCH_LAB', 0.48],
+  ],
+};
+
+/**
+ * Corp-specific interior layout bias tables (expandable as new floor variants arrive in Phase 5).
+ * - KUROGANE: sleek spacious lobbies, podium ops, high-tech sky research labs.
+ * - VANGUARD: denser fortified security labyrinths and armored executive vaults.
+ * - AEGIS: utilitarian civic/industrial balance across lobbies, ops, and vaults.
+ */
+export const CORP_FLOOR_VARIANT_WEIGHTS: Record<CorpTheme, CorpFloorVariantProfile> = {
+  KUROGANE: {
+    floor0: [
+      ['GRAND_LOBBY', 0.78],
+      ['SECURITY_LABYRINTH', 0.22],
+    ],
+    floor1: [
+      ['PODIUM_OPERATIONS', 0.8],
+      ['SECURITY_LABYRINTH', 0.2],
+    ],
+    express: [
+      ['SKY_RESEARCH_LAB', 0.65],
+      ['EXECUTIVE_VAULT', 0.35],
+    ],
+  },
+  VANGUARD: {
+    floor0: [
+      ['GRAND_LOBBY', 0.5],
+      ['SECURITY_LABYRINTH', 0.5],
+    ],
+    floor1: [
+      ['PODIUM_OPERATIONS', 0.52],
+      ['SECURITY_LABYRINTH', 0.48],
+    ],
+    express: [
+      ['EXECUTIVE_VAULT', 0.68],
+      ['SKY_RESEARCH_LAB', 0.32],
+    ],
+  },
+  AEGIS: {
+    floor0: [
+      ['GRAND_LOBBY', 0.65],
+      ['SECURITY_LABYRINTH', 0.35],
+    ],
+    floor1: [
+      ['PODIUM_OPERATIONS', 0.7],
+      ['SECURITY_LABYRINTH', 0.3],
+    ],
+    express: [
+      ['EXECUTIVE_VAULT', 0.55],
+      ['SKY_RESEARCH_LAB', 0.45],
+    ],
+  },
+};
+
+function pickWeightedVariant(entries: readonly WeightedVariantEntry[], rng: Rng): string {
+  let total = 0;
+  for (const [, w] of entries) total += w;
+  let roll = rng() * total;
+  for (const [id, w] of entries) {
+    roll -= w;
+    if (roll <= 0) return id;
+  }
+  return entries[entries.length - 1][0];
+}
+
 export function chooseFloorVariant(ctx: FloorVariantContext): FloorVariantPlan {
   if (ctx.role === 'WAREHOUSE') {
     return FLOOR_VARIANT_BUILDERS.WAREHOUSE_CARGO(ctx);
   }
-  if (ctx.floor === 0) {
-    // ~68% Grand Corporate Lobby / Atrium Hall on G/F, ~32% CQB Security Lockdown Labyrinth
-    const key = ctx.rng() < 0.68 ? 'GRAND_LOBBY' : 'SECURITY_LABYRINTH';
-    return FLOOR_VARIANT_BUILDERS[key](ctx);
-  }
-  if (ctx.floor === 1) {
-    const key = ctx.rng() < 0.72 ? 'PODIUM_OPERATIONS' : 'SECURITY_LABYRINTH';
-    return FLOOR_VARIANT_BUILDERS[key](ctx);
-  }
-  // High-altitude Express floors (14F-36F)
-  const key = ctx.rng() < 0.52 ? 'EXECUTIVE_VAULT' : 'SKY_RESEARCH_LAB';
+  const profile = ctx.corpTheme
+    ? CORP_FLOOR_VARIANT_WEIGHTS[ctx.corpTheme]
+    : DEFAULT_FLOOR_VARIANT_PROFILE;
+  const key =
+    ctx.floor === 0
+      ? pickWeightedVariant(profile.floor0, ctx.rng)
+      : ctx.floor === 1
+        ? pickWeightedVariant(profile.floor1, ctx.rng)
+        : pickWeightedVariant(profile.express, ctx.rng);
   return FLOOR_VARIANT_BUILDERS[key](ctx);
 }

@@ -4,3 +4,4 @@ dist
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+qa-output

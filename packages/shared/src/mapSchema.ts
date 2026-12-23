@@ -207,6 +207,7 @@ export interface ObjectiveAnchor {
   z: number;
   radius: number;
   blockId?: string;
+  floor?: number; // Default 0 (G/F); > 0 for upper-floor objectives
 }
 
 export interface MapLayoutMetadata {
@@ -248,6 +249,7 @@ export interface MapZone {
   x: number;
   z: number;
   radius: number;
+  floor?: number; // Default 0 (G/F); > 0 for upper-floor vaults/zones
 }
 
 export const STORY_HEIGHT_M = 3.8;

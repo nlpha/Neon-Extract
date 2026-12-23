@@ -157,6 +157,10 @@ export class DevTools {
     return this._hudVisible;
   }
 
+  public get minimapVisible(): boolean {
+    return this._minimapVisible;
+  }
+
   constructor(
     container: HTMLElement,
     scene: THREE.Scene,
@@ -758,6 +762,16 @@ export class DevTools {
     this._hudVisible = !this._hudVisible;
     this.syncUiState();
     return this._hudVisible;
+  }
+
+  public setHudVisible(visible: boolean): void {
+    this._hudVisible = visible;
+    this.syncUiState();
+  }
+
+  public setMinimapVisible(visible: boolean): void {
+    this._minimapVisible = visible;
+    this.syncUiState();
   }
 
   public handleKeyDown(e: KeyboardEvent): boolean {

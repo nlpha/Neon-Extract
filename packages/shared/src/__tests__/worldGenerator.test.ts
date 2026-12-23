@@ -8,7 +8,10 @@ import {
   decodeDoorBits,
   encodeDoorBits,
   generateOuterLayerMap,
+  gridToWorld,
+  rasterizeNavGrid,
   validateMap,
+  worldToGrid,
   type MapDefinition,
   type SkeletonStyle,
 } from '../index.js';
@@ -536,4 +539,88 @@ test('validateMap rejects upper-floor perimeter leaks into the outer void', () =
     res.errors.some((e) => e.includes(`Upper floor ${targetFloor}`) && e.includes('leaks')),
     `Expected upper-floor leak error, got: ${res.errors.join('; ')}`
   );
+});
+
+test('validateMap validates upper-floor ObjectiveAnchor and MapZone reachability and keeps door density bounded', () => {
+  const map = generateOuterLayerMap({ seed: 'upper-hook-check', corpTheme: 'VANGUARD' });
+  assert.equal(validateMap(map).valid, true);
+
+  const enterables = map.enterableBuildings ?? [];
+  const doors = map.doors ?? [];
+  assert.ok(
+    doors.length <= enterables.length * 32,
+    `Expected trimmed door density (<= 32/building avg), got ${doors.length} across ${enterables.length} buildings`
+  );
+
+  const upperFloorPlan = enterables
+    .flatMap((eb) => eb.floors)
+    .find((fl) => fl.floor >= 14 && fl.rooms.length > 0);
+  assert.ok(upperFloorPlan, 'Expected an Express upper floor with rooms');
+  const validRoom = upperFloorPlan.rooms[0];
+
+  const validUpperHook: MapDefinition = structuredClone(map);
+  validUpperHook.zones.push({
+    id: 'vault_upper_ok',
+    type: 'RD_VAULT',
+    x: validRoom.x,
+    z: validRoom.z,
+    radius: 3.0,
+    floor: upperFloorPlan.floor,
+  });
+  validUpperHook.layout!.objectiveAnchors[0] = {
+    ...validUpperHook.layout!.objectiveAnchors[0],
+    x: validRoom.x,
+    z: validRoom.z,
+    floor: upperFloorPlan.floor,
+  };
+  assert.equal(validateMap(validUpperHook).valid, true);
+
+  const invalidUpperHook: MapDefinition = structuredClone(map);
+  invalidUpperHook.zones.push({
+    id: 'vault_upper_void',
+    type: 'RD_VAULT',
+    x: -380,
+    z: -380,
+    radius: 3.0,
+    floor: upperFloorPlan.floor,
+  });
+  const badRes = validateMap(invalidUpperHook);
+  assert.equal(badRes.valid, false);
+  assert.ok(
+    badRes.errors.some((e) => e.includes('vault_upper_void') && e.includes('not reachable')),
+    `Expected unreachable upper-floor zone error, got: ${badRes.errors.join('; ')}`
+  );
+});
+
+test('rasterizeNavGrid with tightBounds shrinks upper-floor grids while preserving interior walkability parity', () => {
+  const map = generateOuterLayerMap({ seed: 'tight-upper-nav', corpTheme: 'KUROGANE' });
+  const upperPlan = (map.enterableBuildings ?? [])
+    .flatMap((eb) => eb.floors)
+    .find((fl) => fl.floor >= 14 && fl.rooms.length > 0);
+  assert.ok(upperPlan, 'Expected a high-altitude Express floor');
+
+  const fullGrid = rasterizeNavGrid(map, 0.52, true, 1.0, upperPlan.floor, false);
+  const tightGrid = rasterizeNavGrid(map, 0.52, true, 1.0, upperPlan.floor, true);
+
+  assert.ok(
+    tightGrid.blocked.byteLength < fullGrid.blocked.byteLength * 0.15,
+    `Expected tight upper-floor grid (${tightGrid.blocked.byteLength}B) to be < 15% of full grid (${fullGrid.blocked.byteLength}B)`
+  );
+
+  for (const rm of upperPlan.rooms) {
+    const fg = worldToGrid(rm.x, rm.z, fullGrid);
+    const tg = worldToGrid(rm.x, rm.z, tightGrid);
+    const fw = gridToWorld(fg.col, fg.row, fullGrid);
+    const tw = gridToWorld(tg.col, tg.row, tightGrid);
+    assert.ok(Math.hypot(fw.x - tw.x, fw.z - tw.z) < 0.01, 'Tight grid cell centers must align with full grid');
+    assert.equal(
+      tightGrid.blocked[tg.row * tightGrid.cols + tg.col],
+      fullGrid.blocked[fg.row * fullGrid.cols + fg.col],
+      `Walkability mismatch at room '${rm.id}'`
+    );
+  }
+
+  // Far outer void clamps onto blocked border ring
+  const voidCell = worldToGrid(-395, -395, tightGrid);
+  assert.equal(tightGrid.blocked[voidCell.row * tightGrid.cols + voidCell.col], 1);
 });

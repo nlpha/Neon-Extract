@@ -50,6 +50,15 @@ export class CameraController {
     return { x: this.currentAnchor.x, y: this.currentAnchor.y, z: this.currentAnchor.z };
   }
 
+  public snapTo(x: number, z: number, elevationY = 0): void {
+    this.currentAnchor.set(x, elevationY, z);
+    this.targetPos.set(x, elevationY, z);
+    this.kickX = 0;
+    this.kickZ = 0;
+    this.setAimElevationY(elevationY);
+    this.updateCameraTransform(1);
+  }
+
   public setAimElevationY(elevationY: number): void {
     this.aimPlane.constant = -(elevationY + AIM_PLANE_Y);
   }

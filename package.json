@@ -12,6 +12,10 @@
     "dev:server": "npm --workspace=@neon-extract/server run dev",
     "dev:client": "npm --workspace=@neon-extract/client run dev",
     "map:preview": "npm run build:shared && node --import tsx scripts/renderMapPreview.ts",
+    "qa:capture": "node --import tsx scripts/captureQaShots.ts",
     "test": "npm run build:shared && npm --workspace=@neon-extract/shared run test && npm --workspace=@neon-extract/server run test"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
   }
 }

@@ -24,8 +24,10 @@ export { populateCityBlocks } from './worldgen/blockPopulation.js';
 export { buildCompoundPerimeter } from './worldgen/compounds.js';
 export { carveEnterableBuildings } from './worldgen/enterableBuildings.js';
 export {
+  CORP_FLOOR_VARIANT_WEIGHTS,
   FLOOR_VARIANT_BUILDERS,
   chooseFloorVariant,
+  type CorpFloorVariantProfile,
   type FloorVariantBuilder,
   type FloorVariantContext,
   type FloorVariantPlan,
@@ -150,7 +152,7 @@ export function generateOuterLayerMap(options: WorldGenOptions): MapDefinition {
   const ambientSkybridges = generateSkybridges(blocks, rng);
 
   const { enterableBuildings, doors, transits, walkableSkybridges, lootSpawns } =
-    carveEnterableBuildings(cityBlocks, plazas, boulevards, rng, blocks);
+    carveEnterableBuildings(cityBlocks, plazas, boulevards, rng, blocks, corpTheme);
 
   const filteredAmbient = ambientSkybridges.filter(
     (amb) =>

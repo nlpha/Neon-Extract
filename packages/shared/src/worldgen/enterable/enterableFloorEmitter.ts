@@ -2,9 +2,11 @@ import { getBlockOBB, type OBB2D } from '../../geometry.js';
 import {
   floorToElevationY,
   type CardinalSide,
+  type CorpTheme,
   type EnterableBuildingRole,
   type EnterableFloorPlan,
   type EnterableRoom,
+  type EnterableRoomKind,
   type FloorCutoutRect,
   type MapColliderBlock,
   type MapDoor,
@@ -169,6 +171,31 @@ function findSharedEdges(rects: readonly FloorLocalRect[]): SharedPartitionEdge[
   return edges;
 }
 
+const HIGH_SECURITY_ROOM_KINDS = new Set<EnterableRoomKind>(['VAULT_HALL', 'SECURITY']);
+const TECH_ROOM_KINDS = new Set<EnterableRoomKind>(['SERVER_BAY', 'LAB']);
+
+function shouldPlaceInteriorDoorLeaf(
+  e: SharedPartitionEdge,
+  isPrimaryEntry: boolean,
+  rng: Rng
+): boolean {
+  const touchesHighSec =
+    HIGH_SECURITY_ROOM_KINDS.has(e.rectA.kind) || HIGH_SECURITY_ROOM_KINDS.has(e.rectB.kind);
+  if (touchesHighSec) {
+    return isPrimaryEntry ? true : rng() < 0.16;
+  }
+  const touchesTech =
+    TECH_ROOM_KINDS.has(e.rectA.kind) || TECH_ROOM_KINDS.has(e.rectB.kind);
+  if (touchesTech) {
+    return isPrimaryEntry ? rng() < 0.48 : rng() < 0.1;
+  }
+  const touchesCargo = e.rectA.kind === 'CARGO_HALL' || e.rectB.kind === 'CARGO_HALL';
+  if (touchesCargo) {
+    return isPrimaryEntry ? rng() < 0.4 : false;
+  }
+  return isPrimaryEntry ? rng() < 0.18 : rng() < 0.06;
+}
+
 function connectRectGraph(
   rects: readonly FloorLocalRect[],
   edges: SharedPartitionEdge[],
@@ -219,7 +246,7 @@ function connectRectGraph(
 
     const chosen = frontier[0];
     chosen.open = true;
-    chosen.hasDoorLeaf = true;
+    chosen.hasDoorLeaf = shouldPlaceInteriorDoorLeaf(chosen, true, rng);
     chosen.doorWidth =
       chosen.rectA.kind === 'CARGO_HALL' || chosen.rectB.kind === 'CARGO_HALL'
         ? BLAST_DOOR_W
@@ -237,7 +264,7 @@ function connectRectGraph(
         if (e.open || usableSpan(e) < 2.95) continue;
         if (connected.has(e.rectA.id) !== connected.has(e.rectB.id)) {
           e.open = true;
-          e.hasDoorLeaf = true;
+          e.hasDoorLeaf = shouldPlaceInteriorDoorLeaf(e, true, rng);
           e.doorWidth = 2.65;
           connected.add(e.rectA.id);
           connected.add(e.rectB.id);
@@ -254,9 +281,9 @@ function connectRectGraph(
       e.rectB.kind === 'CARGO_HALL' ||
       e.rectA.kind === 'ATRIUM' ||
       e.rectB.kind === 'ATRIUM';
-    if (rng() < (touchesCargoOrAtrium ? 0.48 : 0.55)) {
+    if (rng() < (touchesCargoOrAtrium ? 0.45 : 0.5)) {
       e.open = true;
-      e.hasDoorLeaf = touchesCargoOrAtrium ? true : rng() < 0.86;
+      e.hasDoorLeaf = shouldPlaceInteriorDoorLeaf(e, false, rng);
       e.doorWidth = INTERIOR_DOOR_W;
     }
   }
@@ -722,6 +749,7 @@ export interface EmitFloorParams {
   ebId: string;
   idPrefix: string;
   role: EnterableBuildingRole;
+  corpTheme?: CorpTheme;
   flNum: number;
   flFrame: LocalFrame;
   flW: number;
@@ -751,6 +779,7 @@ export function emitEnterableFloor(params: EmitFloorParams): EnterableFloorPlan 
     ebId,
     idPrefix,
     role,
+    corpTheme,
     flNum,
     flFrame,
     flW,
@@ -786,6 +815,7 @@ export function emitEnterableFloor(params: EmitFloorParams): EnterableFloorPlan 
           width: flW,
           depth: flD,
           role,
+          corpTheme,
           core: flCore,
           skybridgePortals: sbPortalsOnFloor,
           rng,

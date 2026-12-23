@@ -145,7 +145,7 @@ export class NavGrid {
 
     const losGrid = new SpatialRaycastGrid(losAABBs, map.bounds, 8);
     const solidGrid = new SpatialRaycastGrid(allSolidAABBs, map.bounds, 8);
-    const walkableGrid = rasterizeNavGrid(map, NAV_CLEARANCE_R, true, cellSize, floor);
+    const walkableGrid = rasterizeNavGrid(map, NAV_CLEARANCE_R, true, cellSize, floor, floor > 0);
     const baseBlocked = new Uint8Array(walkableGrid.blocked);
     const doorEntries: NavDoorEntry[] = [];
 
@@ -154,22 +154,22 @@ export class NavGrid {
       const aabb = getBlockAABB(spec.block);
       const obb = getBlockOBB(spec.block);
       const c0 = clampInt(
-        Math.floor((aabb.minX - NAV_CLEARANCE_R + walkableGrid.halfW) * invCell - 0.5),
+        Math.floor((aabb.minX - NAV_CLEARANCE_R - walkableGrid.originX) * invCell - 0.5),
         0,
         walkableGrid.cols - 1
       );
       const c1 = clampInt(
-        Math.ceil((aabb.maxX + NAV_CLEARANCE_R + walkableGrid.halfW) * invCell - 0.5),
+        Math.ceil((aabb.maxX + NAV_CLEARANCE_R - walkableGrid.originX) * invCell - 0.5),
         0,
         walkableGrid.cols - 1
       );
       const r0 = clampInt(
-        Math.floor((aabb.minZ - NAV_CLEARANCE_R + walkableGrid.halfD) * invCell - 0.5),
+        Math.floor((aabb.minZ - NAV_CLEARANCE_R - walkableGrid.originZ) * invCell - 0.5),
         0,
         walkableGrid.rows - 1
       );
       const r1 = clampInt(
-        Math.ceil((aabb.maxZ + NAV_CLEARANCE_R + walkableGrid.halfD) * invCell - 0.5),
+        Math.ceil((aabb.maxZ + NAV_CLEARANCE_R - walkableGrid.originZ) * invCell - 0.5),
         0,
         walkableGrid.rows - 1
       );
@@ -234,11 +234,11 @@ export class NavGrid {
   ): void {
     const g = plane.walkableGrid;
     for (let row = rStart; row <= rEnd; row++) {
-      const cz = -g.halfD + (row + 0.5) * g.cellSize;
+      const cz = g.originZ + (row + 0.5) * g.cellSize;
       const rowOff = row * g.cols;
       for (let col = cStart; col <= cEnd; col++) {
         if (g.blocked[rowOff + col] === 1) continue;
-        const cx = -g.halfW + (col + 0.5) * g.cellSize;
+        const cx = g.originX + (col + 0.5) * g.cellSize;
         if (circleIntersectsOBB(cx, cz, NAV_CLEARANCE_R, entry.obb)) {
           g.blocked[rowOff + col] = 1;
         }
@@ -347,6 +347,14 @@ export class NavGrid {
 
   public isWalkableWorld(x: number, z: number, floor = 0): boolean {
     const g = this.getPlane(floor).walkableGrid;
+    if (
+      x < g.originX ||
+      x >= g.originX + g.cols * g.cellSize ||
+      z < g.originZ ||
+      z >= g.originZ + g.rows * g.cellSize
+    ) {
+      return false;
+    }
     const { col, row } = worldToGrid(x, z, g);
     return g.blocked[row * g.cols + col] === 0;
   }

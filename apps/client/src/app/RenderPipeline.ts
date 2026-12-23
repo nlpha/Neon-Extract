@@ -36,6 +36,7 @@ export class RenderPipeline {
   public readonly camCtrl: CameraController;
   public readonly composer: EffectComposer;
   public readonly bloomPass: UnrealBloomPass;
+  public readonly lastSceneRenderStats = { calls: 0, triangles: 0, lines: 0, points: 0 };
 
   private readonly dirLight: THREE.DirectionalLight;
   private readonly lightDir: THREE.Vector3;
@@ -94,7 +95,17 @@ export class RenderPipeline {
 
     this.composer = new EffectComposer(this.renderer, loFiTarget);
     this.composer.setPixelRatio(1);
-    this.composer.addPass(new RenderPass(this.scene, this.camCtrl.camera));
+    const renderPass = new RenderPass(this.scene, this.camCtrl.camera);
+    const origSceneRender = renderPass.render.bind(renderPass);
+    renderPass.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+      origSceneRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+      const r = renderer.info.render;
+      this.lastSceneRenderStats.calls = r.calls;
+      this.lastSceneRenderStats.triangles = r.triangles;
+      this.lastSceneRenderStats.lines = r.lines;
+      this.lastSceneRenderStats.points = r.points;
+    };
+    this.composer.addPass(renderPass);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(initLoW, initLoH),
       0.28,
