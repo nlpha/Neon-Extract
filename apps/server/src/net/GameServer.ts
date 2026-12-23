@@ -19,6 +19,13 @@ import { HttpRouter, type TicketInfo } from './HttpRouter.js';
 const MAX_WS_PAYLOAD_BYTES = 64 * 1024;
 const TICKET_TTL_MS = 60_000;
 
+function assertValidMap(map: MapDefinition): void {
+  const validation = validateMap(map);
+  if (!validation.valid) {
+    throw new Error(`Map validation failed: ${validation.errors.join('; ')}`);
+  }
+}
+
 interface ConnectedClient {
   ws: WebSocket;
   playerId: string | null;
@@ -52,10 +59,7 @@ export class GameServer {
     this.httpRouter = new HttpRouter({
       getMap: () => this.map,
       replaceMap: async (nextMap) => {
-        const validation = validateMap(nextMap);
-        if (!validation.valid) {
-          throw new Error(`Map validation failed: ${validation.errors.join('; ')}`);
-        }
+        assertValidMap(nextMap);
         this.map = nextMap;
         this.tickets.clear();
         await this.instances.replaceMap(nextMap);
@@ -78,10 +82,7 @@ export class GameServer {
   }
 
   public static async create(map: MapDefinition, dbPath = ':memory:'): Promise<GameServer> {
-    const validation = validateMap(map);
-    if (!validation.valid) {
-      throw new Error(`Map validation failed: ${validation.errors.join('; ')}`);
-    }
+    assertValidMap(map);
     const db = new DbWorkerClient(dbPath);
     const instances = await InstanceManager.create(map);
     return new GameServer(map, instances, db);

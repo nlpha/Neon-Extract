@@ -1,16 +1,20 @@
 import RAPIER from '@dimforge/rapier2d-compat';
 import {
   BASE_PLAYER_SPEED_MPS,
+  DOOR_REACH_PAD,
   PLAYER_RADIUS_M,
   SIM_TICK_MS,
+  TRANSIT_OCCUPANCY_PAD,
   buildRapierDoorColliders,
   buildRapierMapColliders,
-  circleIntersectsOBB,
   clampMoveInput,
   collectMapFloors,
   decodeDoorBits,
   doorToColliderBlock,
+  findNearestInteractableDoor,
+  findTransitAtPoint,
   getBlockOBB,
+  isPlayerBlockingDoorClose,
   type EnterableTransitShaft,
   type MapDefinition,
   type MapDoor,
@@ -42,7 +46,8 @@ export class PredictionEngine {
   private readonly doorHandles: RapierDoorHandle[];
   private readonly doorObbs: OBB2D[];
   private readonly doorOpenStates: boolean[];
-  private readonly transits: Array<{ shaft: EnterableTransitShaft; obb: OBB2D }>;
+  private readonly transitShafts: EnterableTransitShaft[];
+  private readonly transitObbs: OBB2D[];
 
   private prevPos = { x: 0, z: 0 };
   private currPos = { x: 0, z: 0 };
@@ -73,10 +78,8 @@ export class PredictionEngine {
 
     const allTransits =
       map.transits ?? (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
-    this.transits = allTransits.map((shaft) => ({
-      shaft,
-      obb: getBlockOBB(shaft),
-    }));
+    this.transitShafts = allTransits;
+    this.transitObbs = allTransits.map((shaft) => getBlockOBB(shaft));
 
     const plane0 = this.getPlane(0);
     this.playerBody = plane0.world.createRigidBody(
@@ -154,29 +157,28 @@ export class PredictionEngine {
     return dirtyFloors.size > 0;
   }
 
-  public findNearestInteractableDoor(px: number, pz: number, reachPad = 2.65): MapDoor | null {
-    let best: MapDoor | null = null;
-    let bestDist = Infinity;
-    for (let i = 0; i < this.doors.length; i++) {
-      if (this.doors[i].floor !== this.currentFloor) continue;
-      if (!circleIntersectsOBB(px, pz, reachPad, this.doorObbs[i])) continue;
-      const d = Math.hypot(this.doors[i].x - px, this.doors[i].z - pz);
-      if (d < bestDist) {
-        bestDist = d;
-        best = this.doors[i];
-      }
-    }
-    return best;
+  public findNearestInteractableDoor(px: number, pz: number, reachPad = DOOR_REACH_PAD): MapDoor | null {
+    return (
+      findNearestInteractableDoor(this.map, px, pz, this.currentFloor, {
+        reachPad,
+        doorObbs: this.doorObbs,
+      })?.door ?? null
+    );
   }
 
-  public findActiveTransitAt(px: number, pz: number, pad = 0.32): EnterableTransitShaft | null {
-    for (const entry of this.transits) {
-      if (!entry.shaft.floors.includes(this.currentFloor)) continue;
-      if (circleIntersectsOBB(px, pz, pad, entry.obb)) {
-        return entry.shaft;
-      }
-    }
-    return null;
+  public findActiveTransitAt(
+    px: number,
+    pz: number,
+    pad = TRANSIT_OCCUPANCY_PAD
+  ): EnterableTransitShaft | null {
+    return findTransitAtPoint(
+      { transits: this.transitShafts },
+      px,
+      pz,
+      this.currentFloor,
+      pad,
+      this.transitObbs
+    );
   }
 
   public toggleLocalDoor(doorId: string): MapDoor | null {
@@ -187,7 +189,7 @@ export class PredictionEngine {
     const nextOpen = !this.doorOpenStates[idx];
     if (!nextOpen) {
       const pos = this.getInterpolatedPosition();
-      if (circleIntersectsOBB(pos.x, pos.z, PLAYER_RADIUS_M + 0.08, this.doorObbs[idx])) {
+      if (isPlayerBlockingDoorClose(door, pos.x, pos.z, PLAYER_RADIUS_M, this.doorObbs[idx])) {
         return null;
       }
     }

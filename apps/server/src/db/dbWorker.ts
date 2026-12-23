@@ -1,12 +1,8 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import type {
-  EquippedLoadout,
-  InventoryItemInstance,
-  LoadoutSlotKey,
-} from '@neon-extract/shared';
+import { DbRpcError, type DbRpcRequest, type DbRpcResponse } from './dbRpcTypes.js';
 import { createInventoryTx } from './inventoryTx.js';
-import { createMarketTx, getMarketStock } from './marketTx.js';
-import { DbRpcError, createProfileRepo, openDatabase } from './profileRepo.js';
+import { createMarketTx } from './marketTx.js';
+import { createProfileRepo, openDatabase } from './profileRepo.js';
 import { createRaidTx } from './raidTx.js';
 
 const dbPath: string = (workerData as { dbPath?: string })?.dbPath || ':memory:';
@@ -16,121 +12,116 @@ const inventoryTx = createInventoryTx(repo);
 const marketTx = createMarketTx(repo);
 const raidTx = createRaidTx(repo);
 
-export interface DbRpcRequest {
-  id: number;
-  op: string;
-  payload: Record<string, unknown>;
-}
-
 function handleRequest(req: DbRpcRequest): unknown {
-  const p = req.payload;
   switch (req.op) {
     case 'AUTH_GUEST':
-      return repo.txAuthGuest(p.guestId as string);
+      return repo.txAuthGuest(req.payload.guestId);
     case 'GET_PROFILE':
-      return repo.requireProfile(p.guestId as string);
+      return repo.requireProfile(req.payload.guestId);
     case 'STASH_EQUIP':
       return inventoryTx.txStashEquip(
-        p.guestId as string,
-        p.instanceId as string,
-        p.targetSlot as LoadoutSlotKey
+        req.payload.guestId,
+        req.payload.instanceId,
+        req.payload.targetSlot
       );
     case 'STASH_UNEQUIP':
       return inventoryTx.txStashUnequip(
-        p.guestId as string,
-        p.sourceSlot as LoadoutSlotKey,
-        p.toBackpack as { gridX: number; gridY: number; rotated: boolean } | undefined
+        req.payload.guestId,
+        req.payload.sourceSlot,
+        req.payload.toBackpack
       );
     case 'MOVE_TO_BACKPACK':
       return inventoryTx.txMoveToBackpack(
-        p.guestId as string,
-        p.stashSlot as number,
-        p.gridX as number | undefined,
-        p.gridY as number | undefined,
-        p.rotated as boolean | undefined
+        req.payload.guestId,
+        req.payload.stashSlot,
+        req.payload.gridX,
+        req.payload.gridY,
+        req.payload.rotated
       );
     case 'MOVE_BACKPACK_ITEM':
       return inventoryTx.txMoveBackpackItem(
-        p.guestId as string,
-        p.instanceId as string,
-        p.gridX as number,
-        p.gridY as number,
-        Boolean(p.rotated)
+        req.payload.guestId,
+        req.payload.instanceId,
+        req.payload.gridX,
+        req.payload.gridY,
+        Boolean(req.payload.rotated)
       );
     case 'MOVE_TO_STASH':
       return inventoryTx.txMoveToStash(
-        p.guestId as string,
+        req.payload.guestId,
         {
-          backpackSlot: p.backpackSlot as number | undefined,
-          instanceId: p.instanceId as string | undefined,
+          backpackSlot: req.payload.backpackSlot,
+          instanceId: req.payload.instanceId,
         },
-        p.stashSlot as number | undefined
+        req.payload.stashSlot
       );
     case 'STASH_SELL':
-      return marketTx.txStashSell(p.guestId as string, p.instanceId as string);
+      return marketTx.txStashSell(req.payload.guestId, req.payload.instanceId);
     case 'RESOLVE_OVERFLOW':
       return inventoryTx.txResolveOverflow(
-        p.guestId as string,
-        p.instanceId as string,
-        p.action as 'MOVE_TO_STASH' | 'SELL' | 'DISCARD'
+        req.payload.guestId,
+        req.payload.instanceId,
+        req.payload.action
       );
     case 'SELL_VALUABLES':
-      return marketTx.txSellValuables(p.guestId as string);
-    case 'GET_MARKET':
-      return getMarketStock();
+      return marketTx.txSellValuables(req.payload.guestId);
     case 'MARKET_BUY':
       return marketTx.txMarketBuy(
-        p.guestId as string,
-        p.offerId as string,
-        p.quantity as number | undefined
+        req.payload.guestId,
+        req.payload.offerId,
+        req.payload.quantity
       );
     case 'PREPARE_DEPLOY':
-      return raidTx.txPrepareDeploy(p.guestId as string);
+      return raidTx.txPrepareDeploy(req.payload.guestId);
     case 'REFUND_DEPLOY':
       return raidTx.txRefundDeploy(
-        p.guestId as string,
-        p.loadout as EquippedLoadout,
-        p.backpack as Array<InventoryItemInstance | null>
+        req.payload.guestId,
+        req.payload.loadout,
+        req.payload.backpack
       );
     case 'COMMIT_EXTRACT':
       return raidTx.txCommitExtract(
-        p.guestId as string,
-        p.creditsEarned as number,
-        p.survivingLoadout as EquippedLoadout,
-        p.backpack as Array<InventoryItemInstance | null>,
-        p.neuralCache as InventoryItemInstance | null
+        req.payload.guestId,
+        req.payload.creditsEarned,
+        req.payload.survivingLoadout,
+        req.payload.backpack,
+        req.payload.neuralCache
       );
     case 'COMMIT_DEATH':
-      return raidTx.txCommitDeath(
-        p.guestId as string,
-        p.neuralCache as InventoryItemInstance | null
+      return raidTx.txCommitDeath(req.payload.guestId, req.payload.neuralCache);
+    default: {
+      const exhaustive: never = req;
+      throw new DbRpcError(
+        400,
+        'UNKNOWN_OP',
+        `Unknown DB op: ${(exhaustive as { op?: string }).op}`
       );
-    default:
-      throw new DbRpcError(400, 'UNKNOWN_OP', `Unknown DB op: ${req.op}`);
+    }
   }
 }
 
 parentPort?.on('message', (req: DbRpcRequest) => {
   try {
     const result = handleRequest(req);
-    parentPort?.postMessage({ id: req.id, ok: true, result });
+    const res: DbRpcResponse = { id: req.id, ok: true, result };
+    parentPort?.postMessage(res);
   } catch (err) {
-    if (err instanceof DbRpcError) {
-      parentPort?.postMessage({
-        id: req.id,
-        ok: false,
-        status: err.status,
-        code: err.code,
-        message: err.message,
-      });
-    } else {
-      parentPort?.postMessage({
-        id: req.id,
-        ok: false,
-        status: 500,
-        code: 'DB_INTERNAL_ERROR',
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
+    const res: DbRpcResponse =
+      err instanceof DbRpcError
+        ? {
+            id: req.id,
+            ok: false,
+            status: err.status,
+            code: err.code,
+            message: err.message,
+          }
+        : {
+            id: req.id,
+            ok: false,
+            status: 500,
+            code: 'DB_INTERNAL_ERROR',
+            message: err instanceof Error ? err.message : String(err),
+          };
+    parentPort?.postMessage(res);
   }
 });

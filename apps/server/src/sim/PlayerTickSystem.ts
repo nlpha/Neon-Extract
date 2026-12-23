@@ -247,7 +247,9 @@ function stepWeaponActions(
       activeRuntime.ammo < activeRuntime.maxAmmo
     ) {
       p.reloading = true;
-      const reloadMult = (sandeActive ? 1 / 1.25 : 1.0) * (hasSmartGrip ? 0.8 : 1.0);
+      const reloadMult =
+        (sandeActive ? 1 / NEURAL_OS_CHIPS.sandevistan_os.reloadSpeedMult : 1.0) *
+        (hasSmartGrip ? 0.8 : 1.0);
       p.reloadRemainingMs = weaponStats.reloadSec * 1000 * reloadMult;
       soundEvents.push({
         x: p.x,
@@ -270,7 +272,7 @@ function stepWeaponActions(
     if (input.firing && !p.reloading && p.fireCooldownMs <= 0 && activeRuntime.ammo > 0) {
       p.spawnProtectMs = 0;
       activeRuntime.ammo--;
-      const fireRateMult = sandeActive ? 1.15 : 1.0;
+      const fireRateMult = sandeActive ? NEURAL_OS_CHIPS.sandevistan_os.fireRateMult : 1.0;
       p.fireCooldownMs = 1000 / (weaponStats.def.fireRateRps * fireRateMult);
 
       const spreadMult = hasSmartGrip ? 0.75 : 1.0;

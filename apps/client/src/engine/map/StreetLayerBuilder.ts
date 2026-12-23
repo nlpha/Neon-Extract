@@ -888,16 +888,8 @@ export function buildStreetFurnitureAndLights(
     ctx.group.add(bBodyInst, bCapInst);
   }
 
-  const sodiumPoolSize = Math.min(5, ctx.atmosphere.sodiumAnchors.length);
-  for (let i = 0; i < sodiumPoolSize; i++) {
-    const l = new THREE.PointLight(0xff9633, 28, 28, 1.15);
-    ctx.group.add(l);
-    ctx.atmosphere.sodiumLightPool.push(l);
-  }
-  const vaultPoolSize = Math.min(2, ctx.atmosphere.vaultAnchors.length);
-  for (let i = 0; i < vaultPoolSize; i++) {
-    const l = new THREE.PointLight(0x38bdf8, 22, 22, 1.15);
-    ctx.group.add(l);
-    ctx.atmosphere.vaultLightPool.push(l);
-  }
+  ctx.atmosphere.initLightPools(ctx.group, {
+    sodium: { maxCount: 5, color: 0xff9633, intensity: 28, distance: 28, decay: 1.15 },
+    vault: { maxCount: 2, color: 0x38bdf8, intensity: 22, distance: 22, decay: 1.15 },
+  });
 }

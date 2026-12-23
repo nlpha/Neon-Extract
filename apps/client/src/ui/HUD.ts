@@ -12,6 +12,51 @@ import {
 } from '@neon-extract/shared';
 import { RaidModals } from './RaidModals.js';
 
+class DomWriter {
+  private readonly textCache = new WeakMap<HTMLElement, string>();
+  private readonly classNameCache = new WeakMap<HTMLElement, string>();
+  private readonly classToggleCache = new WeakMap<HTMLElement, Map<string, boolean>>();
+  private readonly styleCache = new WeakMap<HTMLElement, Map<string, string>>();
+
+  public setText(el: HTMLElement, value: string): void {
+    if (this.textCache.get(el) === value) return;
+    this.textCache.set(el, value);
+    el.textContent = value;
+  }
+
+  public setClassName(el: HTMLElement, value: string): void {
+    if (this.classNameCache.get(el) === value) return;
+    this.classNameCache.set(el, value);
+    el.className = value;
+  }
+
+  public toggleClass(el: HTMLElement, cls: string, force: boolean): void {
+    let map = this.classToggleCache.get(el);
+    if (!map) {
+      map = new Map();
+      this.classToggleCache.set(el, map);
+    }
+    if (map.get(cls) === force) return;
+    map.set(cls, force);
+    el.classList.toggle(cls, force);
+  }
+
+  public setStyle(
+    el: HTMLElement,
+    prop: 'width' | 'color' | 'left' | 'top',
+    value: string
+  ): void {
+    let map = this.styleCache.get(el);
+    if (!map) {
+      map = new Map();
+      this.styleCache.set(el, map);
+    }
+    if (map.get(prop) === value) return;
+    map.set(prop, value);
+    el.style[prop] = value;
+  }
+}
+
 export class HUD {
   private readonly root: HTMLElement;
   private readonly onAction: (pkt: ClientActionPacket) => void;
@@ -54,32 +99,8 @@ export class HUD {
   private toastTimeout: number | null = null;
 
   private threatPips: HTMLDivElement[] = [];
-  private prevTelemetry = '';
-  private prevTimer = '';
-  private prevBeacon = false;
-  private prevCredits = '';
-  private prevShieldText = '';
-  private prevShieldWidth = '';
-  private prevHpText = '';
-  private prevHpWidth = '';
-  private prevConsumables = '';
-  private prevWeaponName = '';
-  private prevAmmo = '';
-  private prevOsText = '';
-  private prevOsColor = '';
-  private prevShowChan = false;
-  private prevChannelLabel = '';
-  private prevChannelWidth = '';
-  private prevShowExtract = false;
-  private prevExtractContested = false;
-  private prevExtractTitle = '';
-  private prevExtractWidth = '';
-  private prevPadOffscreen = false;
-  private prevPadLeft = '';
-  private prevPadTop = '';
+  private readonly dom = new DomWriter();
   private activeMap: MapDefinition | null = null;
-  private prevDistrictKey = '';
-  private prevLootPrompt: string | null = null;
 
   public get inventoryOpen(): boolean {
     return this.modals.inventoryOpen;
@@ -209,10 +230,9 @@ export class HUD {
 
   public setMap(map: MapDefinition | null): void {
     this.activeMap = map;
-    this.prevDistrictKey = '';
     if (!map?.districts || map.districts.length === 0) {
-      this.districtPillEl.classList.add('hidden');
-      this.districtPillEl.textContent = '';
+      this.dom.setClassName(this.districtPillEl, 'district-pill hidden');
+      this.dom.setText(this.districtPillEl, '');
     }
   }
 
@@ -278,76 +298,56 @@ export class HUD {
   ): void {
     const curFloor = snap.self.floor ?? 0;
     const floorTag = formatFloorLabel(curFloor);
-    const telemetry = `FPS: ${Math.round(fps)} | TICK: ${snap.tick} | LVL: ${floorTag}`;
-    if (telemetry !== this.prevTelemetry) {
-      this.prevTelemetry = telemetry;
-      this.telemetryEl.textContent = telemetry;
-    }
+    this.dom.setText(
+      this.telemetryEl,
+      `FPS: ${Math.round(fps)} | TICK: ${snap.tick} | LVL: ${floorTag}`
+    );
 
     const rem = Math.max(0, Math.ceil(snap.sectorTimeRemainingSec));
     const mins = Math.floor(rem / 60);
     const secs = rem % 60;
-    const timerTxt = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    if (timerTxt !== this.prevTimer) {
-      this.prevTimer = timerTxt;
-      this.timerEl.textContent = timerTxt;
-    }
+    this.dom.setText(
+      this.timerEl,
+      `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+    );
 
     const dist = this.activeMap ? findDistrictAt(this.activeMap, snap.self.x, snap.self.z) : null;
-    const distKey = `${dist ? `${dist.id}:${dist.dangerTier}` : ''}:f${curFloor}`;
-    if (distKey !== this.prevDistrictKey) {
-      this.prevDistrictKey = distKey;
-      if (dist) {
-        this.districtPillEl.className = `district-pill tier-${dist.dangerTier}`;
-        this.districtPillEl.textContent =
-          curFloor > 0 ? `${dist.name} • ${floorTag}` : `${dist.name} • T${dist.dangerTier}`;
-      } else if (curFloor > 0) {
-        this.districtPillEl.className = `district-pill tier-${curFloor > 1 ? 3 : 2}`;
-        this.districtPillEl.textContent = `TOWER INTERIOR • ${floorTag}`;
-      } else {
-        this.districtPillEl.className = 'district-pill hidden';
-        this.districtPillEl.textContent = '';
-      }
+    if (dist) {
+      this.dom.setClassName(this.districtPillEl, `district-pill tier-${dist.dangerTier}`);
+      this.dom.setText(
+        this.districtPillEl,
+        curFloor > 0 ? `${dist.name} • ${floorTag}` : `${dist.name} • T${dist.dangerTier}`
+      );
+    } else if (curFloor > 0) {
+      this.dom.setClassName(
+        this.districtPillEl,
+        `district-pill tier-${curFloor > 1 ? 3 : 2}`
+      );
+      this.dom.setText(this.districtPillEl, `TOWER INTERIOR • ${floorTag}`);
+    } else {
+      this.dom.setClassName(this.districtPillEl, 'district-pill hidden');
+      this.dom.setText(this.districtPillEl, '');
     }
 
     const anyBeacon = snap.extractionZones.some((z) => z.beaconActive);
-    if (anyBeacon !== this.prevBeacon) {
-      this.prevBeacon = anyBeacon;
-      this.beaconEl.classList.toggle('hidden', !anyBeacon);
-    }
+    this.dom.toggleClass(this.beaconEl, 'hidden', !anyBeacon);
 
-    const creditsTxt = `${snap.self.credits} Cr`;
-    if (creditsTxt !== this.prevCredits) {
-      this.prevCredits = creditsTxt;
-      this.creditsEl.textContent = creditsTxt;
-    }
+    this.dom.setText(this.creditsEl, `${snap.self.credits} Cr`);
 
     const currentInv = this.modals.getInventory();
     const sub = currentInv?.loadout.implants.subdermal;
     const maxShield = sub ? (SUBDERMALS[sub.itemId]?.shieldByTier[sub.tier - 1] ?? 50) : 0;
     const shield = Math.round(snap.self.shield);
-    const shieldText = `${shield} / ${maxShield}`;
-    const shieldWidth = `${maxShield > 0 ? Math.min(100, (shield / maxShield) * 100) : 0}%`;
-    if (shieldText !== this.prevShieldText) {
-      this.prevShieldText = shieldText;
-      this.shieldTextEl.textContent = shieldText;
-    }
-    if (shieldWidth !== this.prevShieldWidth) {
-      this.prevShieldWidth = shieldWidth;
-      this.shieldFillEl.style.width = shieldWidth;
-    }
+    this.dom.setText(this.shieldTextEl, `${shield} / ${maxShield}`);
+    this.dom.setStyle(
+      this.shieldFillEl,
+      'width',
+      `${maxShield > 0 ? Math.min(100, (shield / maxShield) * 100) : 0}%`
+    );
 
     const hp = Math.round(snap.self.hp);
-    const hpText = `${hp} / 100`;
-    const hpWidth = `${Math.min(100, hp)}%`;
-    if (hpText !== this.prevHpText) {
-      this.prevHpText = hpText;
-      this.hpTextEl.textContent = hpText;
-    }
-    if (hpWidth !== this.prevHpWidth) {
-      this.prevHpWidth = hpWidth;
-      this.hpFillEl.style.width = hpWidth;
-    }
+    this.dom.setText(this.hpTextEl, `${hp} / 100`);
+    this.dom.setStyle(this.hpFillEl, 'width', `${Math.min(100, hp)}%`);
 
     let medCount = 0;
     let cellCount = 0;
@@ -357,28 +357,23 @@ export class HUD {
         if (b?.itemId === 'shield_cell') cellCount += b.quantity;
       }
     }
-    const consumablesTxt = `[3] Med-Stim: ${medCount} • [4] Shield Cell: ${cellCount}`;
-    if (consumablesTxt !== this.prevConsumables) {
-      this.prevConsumables = consumablesTxt;
-      this.consumablesEl.textContent = consumablesTxt;
-    }
+    this.dom.setText(
+      this.consumablesEl,
+      `[3] Med-Stim: ${medCount} • [4] Shield Cell: ${cellCount}`
+    );
 
     const activeItem = currentInv?.loadout.weapons[snap.self.activeWeaponSlot];
     const weaponDef = activeItem ? WEAPONS[activeItem.itemId] : null;
-    const weaponName = weaponDef ? `${weaponDef.name} [T${activeItem!.tier}]` : 'UNARMED';
-    if (weaponName !== this.prevWeaponName) {
-      this.prevWeaponName = weaponName;
-      this.weaponNameEl.textContent = weaponName;
-    }
+    this.dom.setText(
+      this.weaponNameEl,
+      weaponDef ? `${weaponDef.name} [T${activeItem!.tier}]` : 'UNARMED'
+    );
     const ammoTxt = snap.self.reloading
       ? 'RELOADING...'
       : weaponDef?.isMelee
         ? 'MELEE'
         : `${snap.self.ammoInMag} / ${snap.self.maxAmmoInMag}`;
-    if (ammoTxt !== this.prevAmmo) {
-      this.prevAmmo = ammoTxt;
-      this.ammoEl.textContent = ammoTxt;
-    }
+    this.dom.setText(this.ammoEl, ammoTxt);
 
     const osItem = currentInv?.loadout.implants.neural;
     const osName = osItem ? (NEURAL_OS_CHIPS[osItem.itemId]?.name ?? osItem.itemId) : 'No OS';
@@ -401,20 +396,11 @@ export class HUD {
       osText = `[SPACE] ${osName} READY${legsTxt}`;
       osColor = '#00ff9d';
     }
-    if (osText !== this.prevOsText) {
-      this.prevOsText = osText;
-      this.osStatusEl.textContent = osText;
-    }
-    if (osColor !== this.prevOsColor) {
-      this.prevOsColor = osColor;
-      this.osStatusEl.style.color = osColor;
-    }
+    this.dom.setText(this.osStatusEl, osText);
+    this.dom.setStyle(this.osStatusEl, 'color', osColor);
 
     const showChan = snap.self.channelType !== 'NONE';
-    if (showChan !== this.prevShowChan) {
-      this.prevShowChan = showChan;
-      this.channelPanelEl.classList.toggle('hidden', !showChan);
-    }
+    this.dom.toggleClass(this.channelPanelEl, 'hidden', !showChan);
     if (showChan) {
       const destLabel =
         snap.self.transitTargetFloor !== undefined
@@ -428,39 +414,23 @@ export class HUD {
             : snap.self.channelType === 'MED_STIM'
               ? 'APPLYING MED-STIM...'
               : 'CHARGING SHIELD CELL...';
-      const chanWidth = `${Math.round(snap.self.channelProgress * 100)}%`;
-      if (chanLabel !== this.prevChannelLabel) {
-        this.prevChannelLabel = chanLabel;
-        this.channelLabelEl.textContent = chanLabel;
-      }
-      if (chanWidth !== this.prevChannelWidth) {
-        this.prevChannelWidth = chanWidth;
-        this.channelFillEl.style.width = chanWidth;
-      }
+      this.dom.setText(this.channelLabelEl, chanLabel);
+      this.dom.setStyle(this.channelFillEl, 'width', `${Math.round(snap.self.channelProgress * 100)}%`);
     }
 
     const showExtract = snap.self.extractProgress > 0 || snap.self.extractContested;
-    if (showExtract !== this.prevShowExtract) {
-      this.prevShowExtract = showExtract;
-      this.extractPanelEl.classList.toggle('hidden', !showExtract);
-    }
-    if (snap.self.extractContested !== this.prevExtractContested) {
-      this.prevExtractContested = snap.self.extractContested;
-      this.extractPanelEl.classList.toggle('contested', snap.self.extractContested);
-    }
+    this.dom.toggleClass(this.extractPanelEl, 'hidden', !showExtract);
+    this.dom.toggleClass(this.extractPanelEl, 'contested', snap.self.extractContested);
     if (showExtract) {
       const extractTitle = snap.self.extractContested
         ? 'CONTESTED — EXTRACTION PAUSED'
         : `EXTRACTING (${Math.round(snap.self.extractProgress * 100)}%)`;
-      const extractWidth = `${Math.round(snap.self.extractProgress * 100)}%`;
-      if (extractTitle !== this.prevExtractTitle) {
-        this.prevExtractTitle = extractTitle;
-        this.extractTitleEl.textContent = extractTitle;
-      }
-      if (extractWidth !== this.prevExtractWidth) {
-        this.prevExtractWidth = extractWidth;
-        this.extractFillEl.style.width = extractWidth;
-      }
+      this.dom.setText(this.extractTitleEl, extractTitle);
+      this.dom.setStyle(
+        this.extractFillEl,
+        'width',
+        `${Math.round(snap.self.extractProgress * 100)}%`
+      );
     }
 
     const angles = snap.self.extractThreatAngles;
@@ -492,31 +462,16 @@ export class HUD {
         sy = h - sy;
       }
       const offscreen = sx < 40 || sx > w - 40 || sy < 40 || sy > h - 40 || !padScreenPos.inFront;
-      if (offscreen !== this.prevPadOffscreen) {
-        this.prevPadOffscreen = offscreen;
-        this.padIndEl.classList.toggle('hidden', !offscreen);
-      }
+      this.dom.toggleClass(this.padIndEl, 'hidden', !offscreen);
       if (offscreen) {
-        const padLeft = `${Math.max(55, Math.min(w - 55, sx))}px`;
-        const padTop = `${Math.max(55, Math.min(h - 55, sy))}px`;
-        if (padLeft !== this.prevPadLeft) {
-          this.prevPadLeft = padLeft;
-          this.padIndEl.style.left = padLeft;
-        }
-        if (padTop !== this.prevPadTop) {
-          this.prevPadTop = padTop;
-          this.padIndEl.style.top = padTop;
-        }
+        this.dom.setStyle(this.padIndEl, 'left', `${Math.max(55, Math.min(w - 55, sx))}px`);
+        this.dom.setStyle(this.padIndEl, 'top', `${Math.max(55, Math.min(h - 55, sy))}px`);
       }
-    } else if (this.prevPadOffscreen) {
-      this.prevPadOffscreen = false;
-      this.padIndEl.classList.add('hidden');
+    } else {
+      this.dom.toggleClass(this.padIndEl, 'hidden', true);
     }
 
-    if (promptText !== this.prevLootPrompt) {
-      this.prevLootPrompt = promptText;
-      this.lootPromptEl.classList.toggle('hidden', !promptText);
-      if (promptText) this.lootPromptEl.textContent = promptText;
-    }
+    this.dom.toggleClass(this.lootPromptEl, 'hidden', !promptText);
+    if (promptText) this.dom.setText(this.lootPromptEl, promptText);
   }
 }

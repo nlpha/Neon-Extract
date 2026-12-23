@@ -8,7 +8,10 @@ import {
 import type { AssetLoader } from './AssetLoader.js';
 import type { SharedShaderUniforms } from './Shaders.js';
 import { AtmosphereController } from './map/AtmosphereController.js';
-import { buildFullWallBuildings } from './map/BuildingMeshBuilder.js';
+import {
+  buildFullWallBuildings,
+  createBuildingMaterialFactory,
+} from './map/BuildingMeshBuilder.js';
 import { buildCovers } from './map/CoverPropBuilder.js';
 import { buildEnterableBuildings } from './map/EnterableBuildingBuilder.js';
 import { createMapTextureSet } from './map/MapTextureSet.js';
@@ -24,6 +27,12 @@ import {
   buildZones,
   type StreetLayerBuilderContext,
 } from './map/StreetLayerBuilder.js';
+
+interface MapBuildContext extends StreetLayerBuilderContext {
+  depthPrepassMat: THREE.MeshBasicMaterial;
+  getOpaqueMat: (poolIdx: number, shadeIdx: number) => THREE.Material;
+  sharedStencilMats: THREE.MeshStandardMaterial[];
+}
 
 export class MapRenderer {
   public readonly group = new THREE.Group();
@@ -70,13 +79,26 @@ export class MapRenderer {
     const shadowProxyMat = this.tracker.trackMat(
       new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
     );
+    const depthPrepassMat = this.tracker.trackMat(
+      new THREE.MeshBasicMaterial({
+        colorWrite: false,
+        depthWrite: true,
+        transparent: true,
+      })
+    );
+
+    const buildingMaterials = createBuildingMaterialFactory(this.tracker, textures, sharedUniforms);
+    this.cutaway.getOpaqueMat = buildingMaterials.getOpaqueMat;
+    this.cutaway.sharedStencilMats = buildingMaterials.sharedStencilMats;
+    this.cutaway.makeGhostMat = buildingMaterials.makeGhostMat;
+    this.cutaway.makeGhostStencilMat = buildingMaterials.makeGhostStencilMat;
 
     const unitBox = this.tracker.trackGeo(new THREE.BoxGeometry(1, 1, 1));
     const unitCylinder = this.tracker.trackGeo(new THREE.CylinderGeometry(0.5, 0.5, 1, 12));
     const unitOctagon = this.tracker.trackGeo(new THREE.CylinderGeometry(0.5, 0.5, 1, 8));
     const unitPlane = this.tracker.trackGeo(new THREE.PlaneGeometry(1, 1));
 
-    const ctx: StreetLayerBuilderContext = {
+    const ctx: MapBuildContext = {
       group: this.group,
       tracker: this.tracker,
       assetLoader,
@@ -84,6 +106,9 @@ export class MapRenderer {
       cutaway: this.cutaway,
       atmosphere: this.atmosphere,
       extractVisuals: this.extractVisuals,
+      depthPrepassMat,
+      getOpaqueMat: buildingMaterials.getOpaqueMat,
+      sharedStencilMats: buildingMaterials.sharedStencilMats,
     };
 
     buildGround(ctx, map, sharedUniforms, shadowProxyMat, textures);
@@ -95,13 +120,11 @@ export class MapRenderer {
     buildFullWallBuildings(
       ctx,
       map,
-      sharedUniforms,
       shadowProxyMat,
       unitBox,
       unitCylinder,
       unitOctagon,
-      unitPlane,
-      textures
+      unitPlane
     );
     buildEnterableBuildings(ctx, map, sharedUniforms, shadowProxyMat, unitBox, textures);
     buildCovers(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);

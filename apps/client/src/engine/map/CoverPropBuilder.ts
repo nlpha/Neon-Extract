@@ -73,6 +73,36 @@ function pushFittedGlbToBuckets(
   return true;
 }
 
+type CoverTextureKey = Exclude<keyof MapTextureSet, 'wallDecals'>;
+
+interface TexturedCoverMatSpec {
+  texKey: CoverTextureKey;
+  bumpScale: number;
+  metalness: number;
+  fovDimFactor?: number;
+}
+
+const TEXTURED_COVER_SPECS = {
+  concreteCover: { texKey: 'lowCover', bumpScale: 0.04, metalness: 0.25 },
+  crate: { texKey: 'crate', bumpScale: 0.045, metalness: 0.28 },
+  generator: { texKey: 'gen', bumpScale: 0.04, metalness: 0.34 },
+  ballast: { texKey: 'ballast', bumpScale: 0.045, metalness: 0.05 },
+  roadblock: { texKey: 'roadblock', bumpScale: 0.04, metalness: 0.35 },
+  vehicleDark: { texKey: 'vehicle', bumpScale: 0.04, metalness: 0.36 },
+  vanBody: { texKey: 'bone', bumpScale: 0.035, metalness: 0.22 },
+  gunmetal: { texKey: 'rust', bumpScale: 0.04, metalness: 0.32 },
+  trim: { texKey: 'alloy', bumpScale: 0.035, metalness: 0.38, fovDimFactor: 0.37 },
+  skid: { texKey: 'pipe', bumpScale: 0.04, metalness: 0.4, fovDimFactor: 0.37 },
+} as const satisfies Record<string, TexturedCoverMatSpec>;
+
+function makeTrackedCoverPbrMat(
+  tracker: MapResourceTracker,
+  sharedUniforms: SharedShaderUniforms,
+  opts: Omit<Parameters<typeof createCyberpunkWorldMaterial>[0], 'sharedUniforms'>
+): THREE.MeshStandardMaterial {
+  return tracker.trackMat(createCyberpunkWorldMaterial({ ...opts, sharedUniforms }));
+}
+
 export function buildCovers(
   ctx: CoverPropBuilderContext,
   map: MapDefinition,
@@ -81,18 +111,6 @@ export function buildCovers(
   unitCylinder: THREE.CylinderGeometry,
   textures: MapTextureSet
 ): void {
-  const {
-    lowCover: { map: lowCoverTex, bump: lowCoverBump, rough: lowCoverRough },
-    crate: { map: crateTex, bump: crateBump, rough: crateRough },
-    gen: { map: genTex, bump: genBump, rough: genRough },
-    ballast: { map: ballastTex, bump: ballastBump, rough: ballastRough },
-    roadblock: { map: roadblockTex, bump: roadblockBump, rough: roadblockRough },
-    vehicle: { map: vehicleTex, bump: vehicleBump, rough: vehicleRough },
-    bone: { map: boneTex, bump: boneBump, rough: boneRough },
-    rust: { map: rustTex, bump: rustBump, rough: rustRough },
-    alloy: { map: alloyTex, bump: alloyBump, rough: alloyRough },
-    pipe: { map: pipeTex, bump: pipeBump, rough: pipeRough },
-  } = textures;
   const covers = map.blocks.filter(
     (b) =>
       (b.floor ?? 0) === 0 &&
@@ -103,51 +121,43 @@ export function buildCovers(
   );
   if (covers.length === 0) return;
 
+  const makeMat = (
+    opts: Omit<Parameters<typeof createCyberpunkWorldMaterial>[0], 'sharedUniforms'>
+  ): THREE.MeshStandardMaterial => makeTrackedCoverPbrMat(ctx.tracker, sharedUniforms, opts);
+
   if (map.layout) {
-    const obstacleDemoMat = ctx.tracker.trackMat(
-      createCyberpunkWorldMaterial({
-        color: 0x9aa4b2,
-        roughness: 0.94,
-        metalness: 0.05,
-        topSideContrast: true,
-        contactAO: true,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      })
-    );
-    const lowDemoMat = ctx.tracker.trackMat(
-      createCyberpunkWorldMaterial({
-        color: 0x7c8591,
-        roughness: 0.92,
-        metalness: 0.08,
-        topSideContrast: true,
-        contactAO: true,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      })
-    );
-    const midDemoMat = ctx.tracker.trackMat(
-      createCyberpunkWorldMaterial({
-        color: 0x56616e,
-        roughness: 0.85,
-        metalness: 0.18,
-        topSideContrast: true,
-        contactAO: true,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      })
-    );
-    const vehicleDemoMat = ctx.tracker.trackMat(
-      createCyberpunkWorldMaterial({
-        color: 0x3d4854,
-        roughness: 0.78,
-        metalness: 0.26,
-        topSideContrast: true,
-        contactAO: true,
-        fovDimFactor: 0.36,
-        sharedUniforms,
-      })
-    );
+    const obstacleDemoMat = makeMat({
+      color: 0x9aa4b2,
+      roughness: 0.94,
+      metalness: 0.05,
+      topSideContrast: true,
+      contactAO: true,
+      fovDimFactor: 0.36,
+    });
+    const lowDemoMat = makeMat({
+      color: 0x7c8591,
+      roughness: 0.92,
+      metalness: 0.08,
+      topSideContrast: true,
+      contactAO: true,
+      fovDimFactor: 0.36,
+    });
+    const midDemoMat = makeMat({
+      color: 0x56616e,
+      roughness: 0.85,
+      metalness: 0.18,
+      topSideContrast: true,
+      contactAO: true,
+      fovDimFactor: 0.36,
+    });
+    const vehicleDemoMat = makeMat({
+      color: 0x3d4854,
+      roughness: 0.78,
+      metalness: 0.26,
+      topSideContrast: true,
+      contactAO: true,
+      fovDimFactor: 0.36,
+    });
 
     const obsMats: THREE.Matrix4[] = [];
     const lowMats: THREE.Matrix4[] = [];
@@ -225,199 +235,64 @@ export function buildCovers(
     return;
   }
 
-  const concreteCoverMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
+  const makeTexturedMat = (spec: TexturedCoverMatSpec): THREE.MeshStandardMaterial => {
+    const pbr = textures[spec.texKey];
+    return makeMat({
       color: 0xffffff,
-      map: lowCoverTex,
-      bumpMap: lowCoverBump,
-      bumpScale: 0.04,
-      roughnessMap: lowCoverRough,
+      map: pbr.map,
+      bumpMap: pbr.bump,
+      bumpScale: spec.bumpScale,
+      roughnessMap: pbr.rough,
       roughness: 1.0,
-      metalness: 0.25,
+      metalness: spec.metalness,
       topSideContrast: true,
       contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const crateMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: crateTex,
-      bumpMap: crateBump,
-      bumpScale: 0.045,
-      roughnessMap: crateRough,
-      roughness: 1.0,
-      metalness: 0.28,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const generatorMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: genTex,
-      bumpMap: genBump,
-      bumpScale: 0.04,
-      roughnessMap: genRough,
-      roughness: 1.0,
-      metalness: 0.34,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const ballastMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: ballastTex,
-      bumpMap: ballastBump,
-      bumpScale: 0.045,
-      roughnessMap: ballastRough,
-      roughness: 1.0,
-      metalness: 0.05,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const roadblockMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: roadblockTex,
-      bumpMap: roadblockBump,
-      bumpScale: 0.04,
-      roughnessMap: roadblockRough,
-      roughness: 1.0,
-      metalness: 0.35,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const vehicleDarkMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: vehicleTex,
-      bumpMap: vehicleBump,
-      bumpScale: 0.04,
-      roughnessMap: vehicleRough,
-      roughness: 1.0,
-      metalness: 0.36,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const vanBodyMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: boneTex,
-      bumpMap: boneBump,
-      bumpScale: 0.035,
-      roughnessMap: boneRough,
-      roughness: 1.0,
-      metalness: 0.22,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const gunmetalMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: rustTex,
-      bumpMap: rustBump,
-      bumpScale: 0.04,
-      roughnessMap: rustRough,
-      roughness: 1.0,
-      metalness: 0.32,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.36,
-      sharedUniforms,
-    })
-  );
-  const windowMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0x161d26,
-      roughness: 0.28,
-      metalness: 0.55,
-      contactAO: true,
-      fovDimFactor: 0.38,
-      sharedUniforms,
-    })
-  );
-  const tireMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0x1e2228,
-      map: ballastRough,
-      roughness: 0.92,
-      metalness: 0.04,
-      contactAO: true,
-      fovDimFactor: 0.34,
-      sharedUniforms,
-    })
-  );
-  const trimMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: alloyTex,
-      bumpMap: alloyBump,
-      bumpScale: 0.035,
-      roughnessMap: alloyRough,
-      roughness: 1.0,
-      metalness: 0.38,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.37,
-      sharedUniforms,
-    })
-  );
-  const skidMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xffffff,
-      map: pipeTex,
-      bumpMap: pipeBump,
-      bumpScale: 0.04,
-      roughnessMap: pipeRough,
-      roughness: 1.0,
-      metalness: 0.4,
-      topSideContrast: true,
-      contactAO: true,
-      fovDimFactor: 0.37,
-      sharedUniforms,
-    })
-  );
-  const cautionMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xd98028,
-      emissive: 0xff9633,
-      emissiveIntensity: 0.42,
-      roughness: 0.45,
-      metalness: 0.2,
-      fovDimFactor: 0.4,
-      sharedUniforms,
-    })
-  );
-  const taillightMat = ctx.tracker.trackMat(
-    createCyberpunkWorldMaterial({
-      color: 0xff2e4c,
-      emissive: 0xff2e4c,
-      emissiveIntensity: 0.54,
-      roughness: 0.4,
-      metalness: 0.2,
-      fovDimFactor: 0.42,
-      sharedUniforms,
-    })
-  );
+      fovDimFactor: spec.fovDimFactor ?? 0.36,
+    });
+  };
+
+  const concreteCoverMat = makeTexturedMat(TEXTURED_COVER_SPECS.concreteCover);
+  const crateMat = makeTexturedMat(TEXTURED_COVER_SPECS.crate);
+  const generatorMat = makeTexturedMat(TEXTURED_COVER_SPECS.generator);
+  const ballastMat = makeTexturedMat(TEXTURED_COVER_SPECS.ballast);
+  const roadblockMat = makeTexturedMat(TEXTURED_COVER_SPECS.roadblock);
+  const vehicleDarkMat = makeTexturedMat(TEXTURED_COVER_SPECS.vehicleDark);
+  const vanBodyMat = makeTexturedMat(TEXTURED_COVER_SPECS.vanBody);
+  const gunmetalMat = makeTexturedMat(TEXTURED_COVER_SPECS.gunmetal);
+  const trimMat = makeTexturedMat(TEXTURED_COVER_SPECS.trim);
+  const skidMat = makeTexturedMat(TEXTURED_COVER_SPECS.skid);
+
+  const windowMat = makeMat({
+    color: 0x161d26,
+    roughness: 0.28,
+    metalness: 0.55,
+    contactAO: true,
+    fovDimFactor: 0.38,
+  });
+  const tireMat = makeMat({
+    color: 0x1e2228,
+    map: textures.ballast.rough,
+    roughness: 0.92,
+    metalness: 0.04,
+    contactAO: true,
+    fovDimFactor: 0.34,
+  });
+  const cautionMat = makeMat({
+    color: 0xd98028,
+    emissive: 0xff9633,
+    emissiveIntensity: 0.42,
+    roughness: 0.45,
+    metalness: 0.2,
+    fovDimFactor: 0.4,
+  });
+  const taillightMat = makeMat({
+    color: 0xff2e4c,
+    emissive: 0xff2e4c,
+    emissiveIntensity: 0.54,
+    roughness: 0.4,
+    metalness: 0.2,
+    fovDimFactor: 0.42,
+  });
 
   const resolveCoverGlbMat = (matName: string, meshId: string): THREE.Material => {
     const n = matName.toLowerCase();

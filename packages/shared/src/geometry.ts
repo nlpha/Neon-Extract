@@ -533,6 +533,14 @@ export function obbsStrictOverlap(a: OBB2D, b: OBB2D, eps = 1e-3): boolean {
   return polygonsStrictOverlap(cornersA, cornersB, eps);
 }
 
+export function paddedObbOverlap(a: OBB2D, b: OBB2D, pad: number): boolean {
+  return obbsStrictOverlap(
+    { ...a, halfW: a.halfW + pad * 0.5, halfD: a.halfD + pad * 0.5 },
+    { ...b, halfW: b.halfW + pad * 0.5, halfD: b.halfD + pad * 0.5 },
+    1e-3
+  );
+}
+
 export function distancePointToSegment(
   px: number,
   pz: number,

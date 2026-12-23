@@ -50,6 +50,97 @@ interface HighwayMouth {
   to: Vec2;
 }
 
+interface HighwaySegmentConfig {
+  a: Vec2;
+  b: Vec2;
+  arteryId: string;
+  arteryWidth: number;
+  minSegLen: number;
+  intDistFracRange: readonly [number, number];
+  crossingWidth: number;
+  startDist: number;
+  endMargin: number;
+  stepRange: readonly [number, number];
+  railAvoidDist?: number;
+  medianWidthRange: readonly [number, number];
+  wreckChance: number;
+  laneOffRange: readonly [number, number];
+  alongJitter: number;
+  wreckWidthRange: readonly [number, number];
+  wreckDepth: number;
+  wreckRotJitter: number;
+}
+
+function populateHighwaySegment(
+  cfg: HighwaySegmentConfig,
+  rng: Rng,
+  crossings: ArteryCrossing[],
+  focalPoints: Vec2[],
+  blocks: MapColliderBlock[],
+  seq: { crossing: number; cover: number }
+): void {
+  const { a, b } = cfg;
+  const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+  if (segLen <= cfg.minSegLen) return;
+
+  const ux = (b.x - a.x) / segLen;
+  const uz = (b.z - a.z) / segLen;
+  const nx = -uz;
+  const nz = ux;
+  const rotY = segmentRotationY(ux, uz);
+
+  const intDist = segLen * randRange(rng, cfg.intDistFracRange[0], cfg.intDistFracRange[1]);
+  const ix = round2(a.x + ux * intDist);
+  const iz = round2(a.z + uz * intDist);
+  crossings.push({
+    id: `hwy_int_${seq.crossing++}`,
+    arteryId: cfg.arteryId,
+    kind: 'INTERSECTION',
+    x: ix,
+    z: iz,
+    width: cfg.crossingWidth,
+    length: round2(cfg.arteryWidth + 4.0),
+    rotationY: rotY,
+  });
+  focalPoints.push({ x: ix, z: iz });
+
+  for (
+    let d = cfg.startDist;
+    d < segLen - cfg.endMargin;
+    d += randRange(rng, cfg.stepRange[0], cfg.stepRange[1])
+  ) {
+    if (Math.abs(d - intDist) < 18) continue;
+    if (cfg.railAvoidDist !== undefined && Math.abs(d - cfg.railAvoidDist) < 22) continue;
+
+    blocks.push({
+      id: `hwy_median_${seq.cover++}`,
+      meshId: 'highway_median_barrier',
+      x: round2(a.x + ux * d),
+      z: round2(a.z + uz * d),
+      width: round2(randRange(rng, cfg.medianWidthRange[0], cfg.medianWidthRange[1])),
+      depth: 1.4,
+      visualHeight: 1.1,
+      rotationY: rotY,
+      coverType: 'LOW_COVER',
+    });
+    if (rng() < cfg.wreckChance) {
+      const laneOff =
+        (rng() < 0.5 ? 1 : -1) * randRange(rng, cfg.laneOffRange[0], cfg.laneOffRange[1]);
+      blocks.push({
+        id: `hwy_wreck_${seq.cover++}`,
+        meshId: 'highway_convoy_wreck',
+        x: round2(a.x + ux * (d + randRange(rng, -cfg.alongJitter, cfg.alongJitter)) + nx * laneOff),
+        z: round2(a.z + uz * (d + randRange(rng, -cfg.alongJitter, cfg.alongJitter)) + nz * laneOff),
+        width: round2(randRange(rng, cfg.wreckWidthRange[0], cfg.wreckWidthRange[1])),
+        depth: cfg.wreckDepth,
+        visualHeight: 1.9,
+        rotationY: rotY + randRange(rng, -cfg.wreckRotJitter, cfg.wreckRotJitter),
+        coverType: 'MID_COVER',
+      });
+    }
+  }
+}
+
 /**
  * Stage 2: Rolls a deterministic macro skeleton style and generates open at-grade ruined highway,
  * optional freight rail (crossing or parallel non-crossing), crossings, intermittent cover/wrecks,
@@ -163,125 +254,123 @@ export function generateArteries(
   // Optional edge-to-edge FREIGHT_RAIL (never dead-ends mid-map; extends cleanly into perimeter walls).
   // Supports both crossing (N-S / counter-diagonal) and non-crossing parallel modes (>=115m clearance).
   let railCrossesHighway = false;
-  if (!rail) {
-    const railChance = skeletonStyle === 'T_ROAD' ? 0.62 : 0.75;
-    const spawnRail = hasRailOverride !== undefined ? hasRailOverride : rng() < railChance;
-    if (spawnRail) {
-      const railWidth = round2(randRange(rng, 25, 30));
-      const northZ = hasBulkhead ? -(HALF_SIZE - 12) : -railSpan;
-      const southZ = railSpan;
-      const wantCross =
-        railCrossesHighwayOverride !== undefined ? railCrossesHighwayOverride : rng() < 0.6;
-      let railA: Vec2 | null = null;
-      let railB: Vec2 | null = null;
+  const railChance = skeletonStyle === 'T_ROAD' ? 0.62 : 0.75;
+  const spawnRail = hasRailOverride !== undefined ? hasRailOverride : rng() < railChance;
+  if (spawnRail) {
+    const railWidth = round2(randRange(rng, 25, 30));
+    const northZ = hasBulkhead ? -(HALF_SIZE - 12) : -railSpan;
+    const southZ = railSpan;
+    const wantCross =
+      railCrossesHighwayOverride !== undefined ? railCrossesHighwayOverride : rng() < 0.6;
+    let railA: Vec2 | null = null;
+    let railB: Vec2 | null = null;
 
-      if (!wantCross) {
-        // CROSS_ROAD or T_ROAD: W -> E parallel rail on the side with ample clearance
-        const hwyZs = hwyPoints.map((p) => p.z);
-        const minHwyZ = Math.min(...hwyZs);
-        const maxHwyZ = Math.max(...hwyZs);
-        const northLimit = hasBulkhead ? -(HALF_SIZE - 90) : -(HALF_SIZE - 76);
-        const southLimit = HALF_SIZE - 76;
-        const northAvail = minHwyZ - northLimit;
-        const southAvail = southLimit - maxHwyZ;
+    if (!wantCross) {
+      // CROSS_ROAD or T_ROAD: W -> E parallel rail on the side with ample clearance
+      const hwyZs = hwyPoints.map((p) => p.z);
+      const minHwyZ = Math.min(...hwyZs);
+      const maxHwyZ = Math.max(...hwyZs);
+      const northLimit = hasBulkhead ? -(HALF_SIZE - 90) : -(HALF_SIZE - 76);
+      const southLimit = HALF_SIZE - 76;
+      const northAvail = minHwyZ - northLimit;
+      const southAvail = southLimit - maxHwyZ;
 
-        // On T_ROAD, always place parallel rail on the side opposite tStem.side
-        let placeNorth: boolean;
-        if (skeletonStyle === 'T_ROAD' && tStem) {
-          placeNorth = tStem.side === 'S';
-        } else if (northAvail >= 160 && southAvail >= 160) {
-          placeNorth = rng() < 0.5;
-        } else {
-          placeNorth = northAvail > southAvail;
-        }
-
-        if (placeNorth && minHwyZ - northLimit >= 140) {
-          const rz = clamp(minHwyZ - randRange(rng, 165, 210), northLimit, -175);
-          const zL = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
-          const zR = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
-          railA = { x: -railSpan, z: zL };
-          railB = { x: railSpan, z: zR };
-        } else if (!placeNorth && southLimit - maxHwyZ >= 140) {
-          const rz = clamp(maxHwyZ + randRange(rng, 165, 210), 175, southLimit);
-          const zL = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
-          const zR = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
-          railA = { x: -railSpan, z: zL };
-          railB = { x: railSpan, z: zR };
-        }
+      // On T_ROAD, always place parallel rail on the side opposite tStem.side
+      let placeNorth: boolean;
+      if (skeletonStyle === 'T_ROAD' && tStem) {
+        placeNorth = tStem.side === 'S';
+      } else if (northAvail >= 160 && southAvail >= 160) {
+        placeNorth = rng() < 0.5;
+      } else {
+        placeNorth = northAvail > southAvail;
       }
 
-      if (!railA || !railB) {
-        // Crossing N->S (or counter-diagonal) railway — keep crossing >= 80m clear of boulevards (x1, x2) and T-hub
-        railCrossesHighway = true;
-        const avoidXs: number[] =
-          skeletonStyle === 'T_ROAD' && tStem ? [tStem.hub.x] : [x1, x2];
-
-        const hwyCrossX = (a: Vec2, b: Vec2): number | null => {
-          for (let s = 0; s < hwyPoints.length - 1; s++) {
-            const hit = intersectSegments(hwyPoints[s], hwyPoints[s + 1], a, b);
-            if (hit) return hit.x;
-          }
-          return null;
-        };
-
-        let bestPair: [Vec2, Vec2] | null = null;
-        let bestClearance = -1;
-
-        for (let attempt = 0; attempt < 24; attempt++) {
-          let candA: Vec2;
-          let candB: Vec2;
-          if (skeletonStyle === 'T_ROAD' && tStem) {
-            const sideSign = tStem.hub.x >= 0 ? -1 : 1;
-            const xTop = round2(clamp(sideSign * randRange(rng, 135, 255), -260, 260));
-            const xBot = round2(clamp(sideSign * randRange(rng, 120, 245), -260, 260));
-            candA = { x: xTop, z: northZ };
-            candB = { x: xBot, z: southZ };
-          } else {
-            const railDir = rng() < 0.5 ? 1 : -1;
-            const xTop = round2(randRange(rng, -210, 210));
-            const xBot = round2(clamp(xTop + railDir * randRange(rng, 100, 220), -260, 260));
-            candA = { x: xTop, z: northZ };
-            candB = { x: xBot, z: southZ };
-          }
-
-          const crossX = hwyCrossX(candA, candB);
-          if (crossX === null) continue;
-          const minSep = Math.min(...avoidXs.map((ax) => Math.abs(crossX - ax)));
-          const endSep = Math.min(
-            ...avoidXs.map((ax) => Math.min(Math.abs(candA.x - ax), Math.abs(candB.x - ax)))
-          );
-          const clearance = Math.min(minSep, endSep * 1.15);
-          if (clearance > bestClearance) {
-            bestClearance = clearance;
-            bestPair = [candA, candB];
-          }
-          if (minSep >= 82 && endSep >= 48) break;
-        }
-
-        if (bestPair) {
-          [railA, railB] = bestPair;
-        } else {
-          railA = { x: 0, z: northZ };
-          railB = { x: 0, z: southZ };
-        }
+      if (placeNorth && minHwyZ - northLimit >= 140) {
+        const rz = clamp(minHwyZ - randRange(rng, 165, 210), northLimit, -175);
+        const zL = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
+        const zR = round2(clamp(rz + randRange(rng, -18, 18), northLimit, minHwyZ - 140));
+        railA = { x: -railSpan, z: zL };
+        railB = { x: railSpan, z: zR };
+      } else if (!placeNorth && southLimit - maxHwyZ >= 140) {
+        const rz = clamp(maxHwyZ + randRange(rng, 165, 210), 175, southLimit);
+        const zL = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
+        const zR = round2(clamp(rz + randRange(rng, -18, 18), maxHwyZ + 140, southLimit));
+        railA = { x: -railSpan, z: zL };
+        railB = { x: railSpan, z: zR };
       }
+    }
 
-      rail = {
-        id: 'artery_freight_rail',
-        kind: 'FREIGHT_RAIL',
-        width: railWidth,
-        elevationY: 0,
-        points: [railA, railB],
+    if (!railA || !railB) {
+      // Crossing N->S (or counter-diagonal) railway — keep crossing >= 80m clear of boulevards (x1, x2) and T-hub
+      railCrossesHighway = true;
+      const avoidXs: number[] =
+        skeletonStyle === 'T_ROAD' && tStem ? [tStem.hub.x] : [x1, x2];
+
+      const hwyCrossX = (a: Vec2, b: Vec2): number | null => {
+        for (let s = 0; s < hwyPoints.length - 1; s++) {
+          const hit = intersectSegments(hwyPoints[s], hwyPoints[s + 1], a, b);
+          if (hit) return hit.x;
+        }
+        return null;
       };
 
-      for (let s = 0; s < hwyPoints.length - 1; s++) {
-        const hit = intersectSegments(hwyPoints[s], hwyPoints[s + 1], railA, railB);
-        if (hit) {
-          railCrossesHighway = true;
-          railHwyHit = { x: hit.x, z: hit.z, hwySegIdx: s, hwySegT: hit.t, railT: hit.u };
-          focalPoints.push({ x: round2(hit.x), z: round2(hit.z) });
-          break;
+      let bestPair: [Vec2, Vec2] | null = null;
+      let bestClearance = -1;
+
+      for (let attempt = 0; attempt < 24; attempt++) {
+        let candA: Vec2;
+        let candB: Vec2;
+        if (skeletonStyle === 'T_ROAD' && tStem) {
+          const sideSign = tStem.hub.x >= 0 ? -1 : 1;
+          const xTop = round2(clamp(sideSign * randRange(rng, 135, 255), -260, 260));
+          const xBot = round2(clamp(sideSign * randRange(rng, 120, 245), -260, 260));
+          candA = { x: xTop, z: northZ };
+          candB = { x: xBot, z: southZ };
+        } else {
+          const railDir = rng() < 0.5 ? 1 : -1;
+          const xTop = round2(randRange(rng, -210, 210));
+          const xBot = round2(clamp(xTop + railDir * randRange(rng, 100, 220), -260, 260));
+          candA = { x: xTop, z: northZ };
+          candB = { x: xBot, z: southZ };
         }
+
+        const crossX = hwyCrossX(candA, candB);
+        if (crossX === null) continue;
+        const minSep = Math.min(...avoidXs.map((ax) => Math.abs(crossX - ax)));
+        const endSep = Math.min(
+          ...avoidXs.map((ax) => Math.min(Math.abs(candA.x - ax), Math.abs(candB.x - ax)))
+        );
+        const clearance = Math.min(minSep, endSep * 1.15);
+        if (clearance > bestClearance) {
+          bestClearance = clearance;
+          bestPair = [candA, candB];
+        }
+        if (minSep >= 82 && endSep >= 48) break;
+      }
+
+      if (bestPair) {
+        [railA, railB] = bestPair;
+      } else {
+        railA = { x: 0, z: northZ };
+        railB = { x: 0, z: southZ };
+      }
+    }
+
+    rail = {
+      id: 'artery_freight_rail',
+      kind: 'FREIGHT_RAIL',
+      width: railWidth,
+      elevationY: 0,
+      points: [railA, railB],
+    };
+
+    for (let s = 0; s < hwyPoints.length - 1; s++) {
+      const hit = intersectSegments(hwyPoints[s], hwyPoints[s + 1], railA, railB);
+      if (hit) {
+        railCrossesHighway = true;
+        railHwyHit = { x: hit.x, z: hit.z, hwySegIdx: s, hwySegT: hit.t, railT: hit.u };
+        focalPoints.push({ x: round2(hit.x), z: round2(hit.z) });
+        break;
       }
     }
   }
@@ -290,66 +379,40 @@ export function generateArteries(
     arteries.push(rail);
   }
 
-  let crossingSeq = 1;
-  let coverSeq = 1;
+  const seq = { crossing: 1, cover: 1 };
 
   for (let s = 0; s < hwyPoints.length - 1; s++) {
     const a = hwyPoints[s];
     const b = hwyPoints[s + 1];
     const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-    if (segLen < 1.0) continue;
-    const ux = (b.x - a.x) / segLen;
-    const uz = (b.z - a.z) / segLen;
-    const nx = -uz;
-    const nz = ux;
-    const rotY = segmentRotationY(ux, uz);
-
-    const intDist = segLen * randRange(rng, 0.42, 0.58);
-    const ix = round2(a.x + ux * intDist);
-    const iz = round2(a.z + uz * intDist);
-    crossings.push({
-      id: `hwy_int_${crossingSeq++}`,
-      arteryId: highway.id,
-      kind: 'INTERSECTION',
-      x: ix,
-      z: iz,
-      width: 20.0,
-      length: round2(highway.width + 4.0),
-      rotationY: rotY,
-    });
-    focalPoints.push({ x: ix, z: iz });
-
-    for (let d = 38; d < segLen - 38; d += randRange(rng, 32, 44)) {
-      if (Math.abs(d - intDist) < 18) continue;
-      if (rail && railHwyHit && railHwyHit.hwySegIdx === s) {
-        if (Math.abs(d - railHwyHit.hwySegT * segLen) < 22) continue;
-      }
-      blocks.push({
-        id: `hwy_median_${coverSeq++}`,
-        meshId: 'highway_median_barrier',
-        x: round2(a.x + ux * d),
-        z: round2(a.z + uz * d),
-        width: round2(randRange(rng, 9.0, 13.0)),
-        depth: 1.4,
-        visualHeight: 1.1,
-        rotationY: rotY,
-        coverType: 'LOW_COVER',
-      });
-      if (rng() < 0.6) {
-        const laneOff = (rng() < 0.5 ? 1 : -1) * randRange(rng, 4.5, 6.8);
-        blocks.push({
-          id: `hwy_wreck_${coverSeq++}`,
-          meshId: 'highway_convoy_wreck',
-          x: round2(a.x + ux * (d + randRange(rng, -4, 4)) + nx * laneOff),
-          z: round2(a.z + uz * (d + randRange(rng, -4, 4)) + nz * laneOff),
-          width: round2(randRange(rng, 5.2, 7.6)),
-          depth: 2.5,
-          visualHeight: 1.9,
-          rotationY: rotY + randRange(rng, -0.35, 0.35),
-          coverType: 'MID_COVER',
-        });
-      }
-    }
+    populateHighwaySegment(
+      {
+        a,
+        b,
+        arteryId: highway.id,
+        arteryWidth: highway.width,
+        minSegLen: 1.0,
+        intDistFracRange: [0.42, 0.58],
+        crossingWidth: 20.0,
+        startDist: 38,
+        endMargin: 38,
+        stepRange: [32, 44],
+        railAvoidDist:
+          rail && railHwyHit && railHwyHit.hwySegIdx === s ? railHwyHit.hwySegT * segLen : undefined,
+        medianWidthRange: [9.0, 13.0],
+        wreckChance: 0.6,
+        laneOffRange: [4.5, 6.8],
+        alongJitter: 4,
+        wreckWidthRange: [5.2, 7.6],
+        wreckDepth: 2.5,
+        wreckRotJitter: 0.35,
+      },
+      rng,
+      crossings,
+      focalPoints,
+      blocks,
+      seq
+    );
   }
 
   // Add central hub intersection crossing for T_ROAD
@@ -358,7 +421,7 @@ export function generateArteries(
     const seg1 = hwyPoints[1];
     const rotY = segmentRotationY(seg1.x - seg0.x, seg1.z - seg0.z);
     crossings.push({
-      id: `hwy_hub_${crossingSeq++}`,
+      id: `hwy_hub_${seq.crossing++}`,
       arteryId: highway.id,
       kind: 'INTERSECTION',
       x: hubPoint.x,
@@ -371,59 +434,32 @@ export function generateArteries(
 
   // Populate medians/wrecks & crossing along T_ROAD secondary highway branch
   if (skeletonStyle === 'T_ROAD' && tStem) {
-    const a = tStem.hub;
-    const b = tStem.end;
-    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-    if (segLen > 80) {
-      const ux = (b.x - a.x) / segLen;
-      const uz = (b.z - a.z) / segLen;
-      const nx = -uz;
-      const nz = ux;
-      const rotY = segmentRotationY(ux, uz);
-      const intDist = segLen * randRange(rng, 0.45, 0.58);
-      const ix = round2(a.x + ux * intDist);
-      const iz = round2(a.z + uz * intDist);
-      crossings.push({
-        id: `hwy_int_${crossingSeq++}`,
+    populateHighwaySegment(
+      {
+        a: tStem.hub,
+        b: tStem.end,
         arteryId: 'artery_highway_branch',
-        kind: 'INTERSECTION',
-        x: ix,
-        z: iz,
-        width: 18.0,
-        length: round2(tStem.width + 4.0),
-        rotationY: rotY,
-      });
-      focalPoints.push({ x: ix, z: iz });
-
-      for (let d = 44; d < segLen - 40; d += randRange(rng, 34, 46)) {
-        if (Math.abs(d - intDist) < 18) continue;
-        blocks.push({
-          id: `hwy_median_${coverSeq++}`,
-          meshId: 'highway_median_barrier',
-          x: round2(a.x + ux * d),
-          z: round2(a.z + uz * d),
-          width: round2(randRange(rng, 8.0, 11.5)),
-          depth: 1.4,
-          visualHeight: 1.1,
-          rotationY: rotY,
-          coverType: 'LOW_COVER',
-        });
-        if (rng() < 0.5) {
-          const laneOff = (rng() < 0.5 ? 1 : -1) * randRange(rng, 3.8, 5.4);
-          blocks.push({
-            id: `hwy_wreck_${coverSeq++}`,
-            meshId: 'highway_convoy_wreck',
-            x: round2(a.x + ux * (d + randRange(rng, -3, 3)) + nx * laneOff),
-            z: round2(a.z + uz * (d + randRange(rng, -3, 3)) + nz * laneOff),
-            width: round2(randRange(rng, 5.0, 7.0)),
-            depth: 2.4,
-            visualHeight: 1.9,
-            rotationY: rotY + randRange(rng, -0.3, 0.3),
-            coverType: 'MID_COVER',
-          });
-        }
-      }
-    }
+        arteryWidth: tStem.width,
+        minSegLen: 80,
+        intDistFracRange: [0.45, 0.58],
+        crossingWidth: 18.0,
+        startDist: 44,
+        endMargin: 40,
+        stepRange: [34, 46],
+        medianWidthRange: [8.0, 11.5],
+        wreckChance: 0.5,
+        laneOffRange: [3.8, 5.4],
+        alongJitter: 3,
+        wreckWidthRange: [5.0, 7.0],
+        wreckDepth: 2.4,
+        wreckRotJitter: 0.3,
+      },
+      rng,
+      crossings,
+      focalPoints,
+      blocks,
+      seq
+    );
   }
 
   // Attach EvacCheckpoint cleanly to a valid non-City-Wall highway mouth
@@ -488,7 +524,7 @@ export function generateArteries(
 
     for (const dist of railCrossDists) {
       crossings.push({
-        id: `rail_xing_${crossingSeq++}`,
+        id: `rail_xing_${seq.crossing++}`,
         arteryId: rail.id,
         kind: 'GRADE_CROSSING',
         x: round2(a.x + ux * dist),
@@ -508,7 +544,7 @@ export function generateArteries(
       const trackIdx = Math.floor(rng() * trackOffsets.length) % trackOffsets.length;
       const lat = trackOffsets[trackIdx];
       blocks.push({
-        id: `rail_boxcar_${coverSeq++}`,
+        id: `rail_boxcar_${seq.cover++}`,
         meshId: 'derailed_freight_car',
         x: round2(a.x + ux * d + nx * lat),
         z: round2(a.z + uz * d + nz * lat),

@@ -3,19 +3,16 @@ import type {
   EquippedLoadout,
   InventoryItemInstance,
   LoadoutSlotKey,
-  MarketOfferDTO,
   PlayerProfileDTO,
 } from '@neon-extract/shared';
+import {
+  DbRpcError,
+  type DbRpcMap,
+  type DbRpcOp,
+  type DbRpcResponse,
+} from './dbRpcTypes.js';
 
-export class DbClientError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string
-  ) {
-    super(message);
-  }
-}
+export { DbRpcError, DbRpcError as DbClientError } from './dbRpcTypes.js';
 
 interface PendingRpc {
   resolve: (value: unknown) => void;
@@ -38,14 +35,7 @@ export class DbWorkerClient {
       execArgv: [],
     });
 
-    this.worker.on('message', (msg: {
-      id: number;
-      ok: boolean;
-      result?: unknown;
-      status?: number;
-      code?: string;
-      message?: string;
-    }) => {
+    this.worker.on('message', (msg: DbRpcResponse) => {
       const entry = this.pending.get(msg.id);
       if (!entry) return;
       this.pending.delete(msg.id);
@@ -53,7 +43,7 @@ export class DbWorkerClient {
         entry.resolve(msg.result);
       } else {
         entry.reject(
-          new DbClientError(msg.status ?? 500, msg.code ?? 'DB_ERROR', msg.message ?? 'DB error')
+          new DbRpcError(msg.status ?? 500, msg.code ?? 'DB_ERROR', msg.message ?? 'DB error')
         );
       }
     });
@@ -75,9 +65,12 @@ export class DbWorkerClient {
     });
   }
 
-  private call<T>(op: string, payload: Record<string, unknown>): Promise<T> {
+  private call<K extends DbRpcOp>(
+    op: K,
+    payload: DbRpcMap[K]['params']
+  ): Promise<DbRpcMap[K]['result']> {
     const id = this.nextId++;
-    return new Promise<T>((resolve, reject) => {
+    return new Promise<DbRpcMap[K]['result']>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
       this.worker.postMessage({ id, op, payload });
     });
@@ -159,10 +152,6 @@ export class DbWorkerClient {
     guestId: string
   ): Promise<{ creditsAdded: number; newCredits: number; profile: PlayerProfileDTO }> {
     return this.call('SELL_VALUABLES', { guestId });
-  }
-
-  public getMarket(): Promise<{ stock: MarketOfferDTO[]; rotatesAtUnixMs: number }> {
-    return this.call('GET_MARKET', {});
   }
 
   public marketBuy(

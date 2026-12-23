@@ -3,8 +3,11 @@ import test from 'node:test';
 import {
   BACKPACK_GRID_COLS,
   BACKPACK_GRID_ROWS,
+  DOOR_CLOSE_CLEARANCE_PAD,
+  DOOR_REACH_PAD,
   OUTER_LAYER_MAP_SIZE_M,
   SpatialRaycastGrid,
+  TRANSIT_OCCUPANCY_PAD,
   canPlaceInGrid,
   castBulletRay,
   circleIntersectsOBB,
@@ -12,6 +15,8 @@ import {
   createEmptyLoadout,
   createStarterKit,
   findDistrictAt,
+  findNearestInteractableDoor,
+  findTransitAtPoint,
   generateOuterLayerMap,
   getBlockAABB,
   getBlockCorners2D,
@@ -24,17 +29,25 @@ import {
   insertIntoGridBackpack,
   isItemValidForSlot,
   isLoadoutEmpty,
+  isPlayerBlockingDoorClose,
+  isPointInsideTransit,
   isWeaponItem,
   moveItemInGrid,
   normalizeAngle,
   pointInOBB,
+  rasterizeNavGrid,
   rayIntersectOBB,
+  resolveTransitDestination,
+  resolveTransitOptions,
   setLoadoutSlot,
+  snapPointToWalkable,
   stripGridPlacement,
   validateMap,
+  type EnterableTransitShaft,
   type InventoryItemInstance,
   type MapColliderBlock,
   type MapDefinition,
+  type MapDoor,
 } from '../index.js';
 
 test('generated 800m Outer Layer map passes startup validateMap with 0 errors', () => {
@@ -599,4 +612,105 @@ test('validateMap enforces FULL_WALL axis alignment, districts/pads, and validat
   assert.equal(badRes.valid, false);
   assert.ok(badRes.errors.some((e) => e.includes('axis-aligned')));
   assert.ok(badRes.errors.some((e) => e.includes('nonexistent')));
+});
+
+test('interactionHelpers door, transit, and snapPointToWalkable behave consistently', () => {
+  assert.equal(DOOR_REACH_PAD, 2.65);
+  assert.equal(DOOR_CLOSE_CLEARANCE_PAD, 0.08);
+  assert.equal(TRANSIT_OCCUPANCY_PAD, 0.35);
+
+  const doorF0A: MapDoor = {
+    id: 'door_a',
+    buildingId: 'b1',
+    floor: 0,
+    kind: 'INTERIOR_DOOR',
+    lockKind: 'NONE',
+    x: 0,
+    z: 0,
+    width: 3.2,
+    depth: 0.36,
+    visualHeight: 3.25,
+    rotationY: 0,
+    slideDir: 1,
+    isExterior: false,
+    initiallyOpen: true,
+  };
+  const doorF0B: MapDoor = { ...doorF0A, id: 'door_b', x: 1.5, z: 0 };
+  const doorF1: MapDoor = { ...doorF0A, id: 'door_f1', floor: 1, x: 0, z: 0 };
+
+  const elevator: EnterableTransitShaft = {
+    id: 'elev_1',
+    buildingId: 'b1',
+    kind: 'ELEVATOR',
+    x: 10,
+    z: 10,
+    width: 3,
+    depth: 3,
+    rotationY: 0,
+    doorSide: 'S',
+    floors: [0, 1, 2],
+  };
+  const stairs: EnterableTransitShaft = {
+    ...elevator,
+    id: 'stairs_1',
+    kind: 'STAIRS',
+    x: 20,
+    z: 20,
+  };
+
+  const mockMap = { doors: [doorF0A, doorF0B, doorF1], transits: [elevator, stairs] };
+
+  // Door reach & nearest selection
+  const nearest = findNearestInteractableDoor(mockMap, 0.2, 1.0, 0);
+  assert.equal(nearest?.id, 'door_a');
+  assert.equal(nearest?.index, 0);
+  assert.equal(findNearestInteractableDoor(mockMap, 0.2, 1.0, 1)?.id, 'door_f1');
+  assert.equal(findNearestInteractableDoor(mockMap, 0.2, 1.0, 0, { targetDoorId: 'door_b' })?.id, 'door_b');
+  assert.equal(findNearestInteractableDoor(mockMap, 50, 50, 0), null);
+
+  // Door close clearance
+  assert.equal(isPlayerBlockingDoorClose(doorF0A, 0, 0.3), true);
+  assert.equal(isPlayerBlockingDoorClose(doorF0A, 0, 2.0), false);
+
+  // Transit occupancy & floor destination resolution
+  assert.equal(isPointInsideTransit(elevator, 10, 10), true);
+  assert.equal(isPointInsideTransit(elevator, 0, 0), false);
+  assert.equal(findTransitAtPoint(mockMap, 10, 10, 0)?.id, 'elev_1');
+  assert.equal(findTransitAtPoint(mockMap, 10, 10, 5), null);
+
+  assert.deepEqual(resolveTransitOptions(elevator, 0), { primary: 2, secondary: 1 });
+  assert.deepEqual(resolveTransitOptions(elevator, 2), { primary: 0, secondary: 1 });
+  assert.equal(resolveTransitDestination(elevator, 0), 2);
+  assert.equal(resolveTransitDestination(elevator, 0, 1), 1);
+  assert.equal(resolveTransitDestination(elevator, 2), 0);
+  assert.deepEqual(resolveTransitOptions(stairs, 0), { primary: 1, secondary: 2 });
+  assert.equal(resolveTransitDestination(stairs, 0), 1);
+
+  // Walkable snapping
+  const smallMap: MapDefinition = {
+    id: 'snap_test',
+    name: 'Snap Test',
+    bounds: { width: 40, depth: 40 },
+    navGridCellSize: 1,
+    blocks: [
+      {
+        id: 'center_wall',
+        meshId: 'demo_building',
+        x: 0,
+        z: 0,
+        width: 6,
+        depth: 6,
+        visualHeight: 5,
+        rotationY: 0,
+        coverType: 'FULL_WALL',
+      },
+    ],
+    zones: [],
+    lootSpawns: [],
+  };
+  const nav = rasterizeNavGrid(smallMap, 0.75, true);
+  const openPt = snapPointToWalkable(nav, 10, 10);
+  assert.deepEqual(openPt, { x: 10, z: 10 });
+  const snapped = snapPointToWalkable(nav, 0, 0);
+  assert.ok(Math.hypot(snapped.x, snapped.z) >= 3.0, 'Blocked center must snap outside wall');
 });

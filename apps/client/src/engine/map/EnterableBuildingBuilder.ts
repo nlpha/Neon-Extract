@@ -43,6 +43,8 @@ export interface EnterableBuilderContext {
   group: THREE.Group;
   tracker: MapResourceTracker;
   cutaway: OcclusionCutawaySystem;
+  depthPrepassMat: THREE.MeshBasicMaterial;
+  getOpaqueMat: (poolIdx: number, shadeIdx: number) => THREE.Material;
 }
 
 interface BucketedPart {
@@ -465,8 +467,7 @@ export function buildEnterableBuildings(
   const doors = map.doors ?? [];
   if (enterables.length === 0 && doors.length === 0) return;
 
-  const getOpaqueMat = ctx.cutaway.getOpaqueMat;
-  if (!getOpaqueMat) return;
+  const { getOpaqueMat, depthPrepassMat } = ctx;
 
   const blueprintCapMat = ctx.tracker.trackMat(
     createCyberpunkWorldMaterial({
@@ -526,14 +527,6 @@ export function buildEnterableBuildings(
       contactAO: true,
       fovDimFactor: 0.18,
       sharedUniforms,
-    })
-  );
-
-  const depthPrepassMat = ctx.tracker.trackMat(
-    new THREE.MeshBasicMaterial({
-      colorWrite: false,
-      depthWrite: true,
-      transparent: true,
     })
   );
 

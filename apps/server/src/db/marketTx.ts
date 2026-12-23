@@ -5,9 +5,9 @@ import {
   getItemSellValue,
   type InventoryItemInstance,
   type MarketOfferDTO,
-  type PlayerProfileDTO,
 } from '@neon-extract/shared';
-import { DbRpcError, findItemInStorage, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
+import { DbRpcError } from './dbRpcTypes.js';
+import { findItemInStorage, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
 
 const PERMANENT_MARKET_OFFERS: MarketOfferDTO[] = [
   { offerId: 'mkt_med_stim', itemId: 'med_stim', tier: 1, priceCr: 150, isRotatingStock: false },
@@ -65,10 +65,9 @@ export function getMarketStock(nowUnixMs = Date.now()): {
 }
 
 export function createMarketTx(repo: ProfileRepo) {
-  const { tx, requireProfile, saveProfile } = repo;
+  const { withProfileTx } = repo;
 
-  const txStashSell = tx((guestId: string, instanceId: string) => {
-    const p = requireProfile(guestId);
+  const txStashSell = withProfileTx((p, instanceId: string) => {
     const { source: foundIn, index: foundIdx, item } = findItemInStorage(p, instanceId);
     if (item.starterBound) {
       throw new DbRpcError(400, 'STARTER_BOUND', 'Starter Kit items have 0 Cr sell value');
@@ -79,12 +78,10 @@ export function createMarketTx(repo: ProfileRepo) {
     if (foundIn === 'stash') p.stash[foundIdx] = null;
     else p.raidBackpack.splice(foundIdx, 1);
 
-    saveProfile(p);
     return { creditsAdded, newCredits: p.credits, profile: p };
   });
 
-  const txSellValuables = tx((guestId: string) => {
-    const p = requireProfile(guestId);
+  const txSellValuables = withProfileTx((p) => {
     let creditsAdded = 0;
     for (let i = 0; i < p.stash.length; i++) {
       const item = p.stash[i];
@@ -96,11 +93,10 @@ export function createMarketTx(repo: ProfileRepo) {
       }
     }
     p.credits += creditsAdded;
-    saveProfile(p);
     return { creditsAdded, newCredits: p.credits, profile: p };
   });
 
-  const txMarketBuy = tx((guestId: string, offerId: string, quantity = 1) => {
+  const txMarketBuy = withProfileTx((p, offerId: string, quantity = 1) => {
     if (
       quantity !== undefined &&
       (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity < 1)
@@ -108,7 +104,6 @@ export function createMarketTx(repo: ProfileRepo) {
       throw new DbRpcError(400, 'INVALID_QUANTITY', 'Invalid purchase quantity');
     }
     const qty = Math.max(1, Math.min(10, Math.floor(quantity ?? 1)));
-    const p = requireProfile(guestId);
     const { stock } = getMarketStock();
     const offer = stock.find((o) => o.offerId === offerId);
     if (!offer) {
@@ -139,7 +134,6 @@ export function createMarketTx(repo: ProfileRepo) {
     }
 
     p.credits -= totalCost;
-    saveProfile(p);
     return p;
   });
 

@@ -10,6 +10,8 @@ import {
   obbFitsInsideSimplePolygon,
   orientInscribedRect,
   placeBuildingConnectorCover,
+  placeContainerYard,
+  placeSteppedTowerFootprint,
   toWorld,
   type InscribedRect,
   type LocalBounds,
@@ -84,66 +86,35 @@ function placeSteppedCitadelAt(
   localBuildings: MapColliderBlock[],
   nextHqId: () => string
 ): boolean {
-  const seam = 0.12;
   const coreSide = Math.min(effU * 0.6, effV * 0.62, 64.0);
   const towerU = round2(Math.max(18.0, Math.min(effU - 8.5, coreSide * randRange(rng, 0.94, 1.1))));
   const towerV = round2(Math.max(16.0, Math.min(effV - 8.5, coreSide * randRange(rng, 0.9, 1.08))));
-  const podAV = round2(effV - towerV - seam);
-  const shU = round2(effU - towerU - seam);
-  if (podAV < 6.0 || shU < 6.0) return false;
-
-  const flipU = rng() < 0.5 ? 1 : -1;
-  const flipV = rng() < 0.5 ? 1 : -1;
-  const seamIds = new Set<string>();
-
-  const tU = centerU + flipU * (effU * 0.5 - towerU * 0.5);
-  const tV = centerV + flipV * (effV * 0.5 - towerV * 0.5);
-  const tower = placer.place(subFrame, tU, tV, towerU, towerV, 0, {
-    id: nextHqId(),
-    meshId: 'demo_hq',
-    visualHeight: randRange(rng, towerMinH, towerMaxH),
-    coverType: 'FULL_WALL',
-  });
-  if (!tower) return false;
-  localBuildings.push(tower);
-  seamIds.add(tower.id);
-
-  const podH = randRange(rng, 28.0, 44.0);
-  const podA = placer.place(
-    subFrame,
+  return placeSteppedTowerFootprint(rng, {
     centerU,
-    centerV - flipV * (effV * 0.5 - podAV * 0.5),
+    centerV,
     effU,
-    podAV,
-    0,
-    { id: nextHqId(), meshId: 'demo_hq', visualHeight: podH, coverType: 'FULL_WALL' },
-    { seamPartnerIds: seamIds }
-  );
-  if (podA) {
-    localBuildings.push(podA);
-    seamIds.add(podA.id);
-  }
-
-  const sh = placer.place(
-    subFrame,
-    centerU - flipU * (effU * 0.5 - shU * 0.5),
-    tV,
-    shU,
+    effV,
+    towerU,
     towerV,
-    0,
-    {
-      id: nextHqId(),
-      meshId: 'demo_hq',
-      visualHeight: randRange(rng, 52.0, 88.0),
-      coverType: 'FULL_WALL',
+    minWingSpan: 6.0,
+    towerHeightRange: [towerMinH, towerMaxH],
+    podiumHeightRange: [28.0, 44.0],
+    shoulderHeight: (_podiumH, r) => randRange(r, 52.0, 88.0),
+    placeBuilding: (lu, lv, w, d, visualHeight, seamPartnerIds) => {
+      const blk = placer.place(
+        subFrame,
+        lu,
+        lv,
+        w,
+        d,
+        0,
+        { id: nextHqId(), meshId: 'demo_hq', visualHeight, coverType: 'FULL_WALL' },
+        seamPartnerIds ? { seamPartnerIds } : undefined
+      );
+      if (blk) localBuildings.push(blk);
+      return blk;
     },
-    { seamPartnerIds: seamIds }
-  );
-  if (sh) {
-    localBuildings.push(sh);
-    seamIds.add(sh.id);
-  }
-  return true;
+  });
 }
 
 export function populateCompoundBlock(
@@ -188,7 +159,7 @@ export function populateCompoundBlock(
     commitBlock,
   });
 
-  const placeContainerYard = (
+  const placeCompoundYard = (
     subFrame: LocalFrame,
     minU: number,
     maxU: number,
@@ -197,66 +168,50 @@ export function populateCompoundBlock(
     prefix: string,
     includePiers: boolean
   ): void => {
-    const spanU = maxU - minU;
-    const spanV = maxV - minV;
-    if (spanU < 8.5 || spanV < 8.5) return;
-
-    const midU = (minU + maxU) * 0.5;
-    const midV = (minV + maxV) * 0.5;
-    const rowsAlongU = spanU >= spanV;
-    const alongSpan = rowsAlongU ? spanU : spanV;
-    const acrossSpan = rowsAlongU ? spanV : spanU;
-
-    const laneW = round2(randRange(rng, 3.8, 4.4));
-    const contW = 6.0;
-    const contD = 2.4;
-    const rowPitch = contD + laneW;
-    const rowCount = Math.max(1, Math.min(5, Math.floor((acrossSpan + laneW) / rowPitch)));
-    const totAcross = rowCount * contD + (rowCount - 1) * laneW;
-
-    const colStep = 7.8;
-    const colCount = Math.max(1, Math.min(6, Math.floor((alongSpan + 1.8) / colStep)));
-    const startAlong = -((colCount - 1) * colStep) * 0.5;
-
-    for (let r = 0; r < rowCount; r++) {
-      const acrossOff = -totAcross * 0.5 + contD * 0.5 + r * rowPitch;
-      for (let c = 0; c < colCount; c++) {
-        if (rowCount * colCount > 4 && rng() < 0.16) continue;
-        const alongOff = startAlong + c * colStep;
+    placeContainerYard(minU, maxU, minV, maxV, rng, {
+      minSpan: 8.5,
+      laneRange: [3.8, 4.4],
+      maxRows: 5,
+      maxCols: 6,
+      colStep: 7.8,
+      colSpanPad: 1.8,
+      skipChance: 0.16,
+      skipOnlyIfCellsAbove: 4,
+      placeContainer: (lu, lv, rotOffset) => {
         const tmpl = pick(SHIPPING_CONTAINER_TEMPLATES, rng);
         const cov = covPlacer.place(
           subFrame,
-          midU + (rowsAlongU ? alongOff : acrossOff),
-          midV + (rowsAlongU ? acrossOff : alongOff),
+          lu,
+          lv,
           tmpl.width,
           tmpl.depth,
-          rowsAlongU ? 0 : Math.PI * 0.5,
+          rotOffset,
           { id: `${cb.id}_${prefix}_${compCovSeq}`, meshId: tmpl.meshId, visualHeight: tmpl.visualHeight, coverType: tmpl.coverType },
           { coverClearance: 1.0, coverToWallClearance: 3.5 }
         );
         if (cov) compCovSeq++;
-      }
-    }
-
-    if (includePiers) {
-      const pierAlong = Math.max(2.5, alongSpan * 0.5 - 2.0);
-      const pierAcross = Math.max(2.5, acrossSpan * 0.5 - 2.0);
-      for (const sA of [-1, 1]) {
-        for (const sB of [-1, 1]) {
-          const pier = hqPlacer.place(
-            subFrame,
-            midU + (rowsAlongU ? sA * pierAlong : sB * pierAcross),
-            midV + (rowsAlongU ? sB * pierAcross : sA * pierAlong),
-            2.4,
-            2.4,
-            0,
-            { id: `${cb.id}_pier_${pierSeq}`, meshId: 'demo_hq', visualHeight: randRange(rng, 4.8, 5.8), coverType: 'FULL_WALL' },
-            { gateClearance: 5.2, wallClearance: 3.5, coverClearance: 3.5 }
-          );
-          if (pier) pierSeq++;
-        }
-      }
-    }
+      },
+      cornerPiers: includePiers
+        ? {
+            inset: 2.0,
+            minAlongOffset: 2.5,
+            minAcrossOffset: 2.5,
+            placePier: (lu, lv) => {
+              const pier = hqPlacer.place(
+                subFrame,
+                lu,
+                lv,
+                2.4,
+                2.4,
+                0,
+                { id: `${cb.id}_pier_${pierSeq}`, meshId: 'demo_hq', visualHeight: randRange(rng, 4.8, 5.8), coverType: 'FULL_WALL' },
+                { gateClearance: 5.2, wallClearance: 3.5, coverClearance: 3.5 }
+              );
+              if (pier) pierSeq++;
+            },
+          }
+        : undefined,
+    });
   };
 
   const placeHqGrid = (
@@ -405,12 +360,12 @@ export function populateCompoundBlock(
                 localBuildings.push(core);
                 const yardMinV = coreSign < 0 ? -hallV * 0.5 + coreV + apron : -hallV * 0.5 + 2.0;
                 const yardMaxV = coreSign < 0 ? hallV * 0.5 - 2.0 : hallV * 0.5 - coreV - apron;
-                placeContainerYard(subFrame, -midSpanU * 0.5, midSpanU * 0.5, yardMinV, yardMaxV, 'cov_fnd', true);
+                placeCompoundYard(subFrame, -midSpanU * 0.5, midSpanU * 0.5, yardMinV, yardMaxV, 'cov_fnd', true);
               } else {
-                placeContainerYard(subFrame, -midSpanU * 0.5, midSpanU * 0.5, -hallV * 0.5 + 2.0, hallV * 0.5 - 2.0, 'cov_fnd', true);
+                placeCompoundYard(subFrame, -midSpanU * 0.5, midSpanU * 0.5, -hallV * 0.5 + 2.0, hallV * 0.5 - 2.0, 'cov_fnd', true);
               }
             } else {
-              placeContainerYard(subFrame, -midSpanU * 0.5, midSpanU * 0.5, -hallV * 0.5 + 2.0, hallV * 0.5 - 2.0, 'cov_fnd', true);
+              placeCompoundYard(subFrame, -midSpanU * 0.5, midSpanU * 0.5, -hallV * 0.5 + 2.0, hallV * 0.5 - 2.0, 'cov_fnd', true);
             }
           }
           cb.blockLayoutVariant = 'FACTORY_YARD';
@@ -481,7 +436,7 @@ export function populateCompoundBlock(
           }
 
           if (yardMaxU - yardMinU >= 9.0) {
-            placeContainerYard(subFrame, yardMinU, yardMaxU, -whV * 0.5 + 2.0, whV * 0.5 - 2.0, 'cov_dep', true);
+            placeCompoundYard(subFrame, yardMinU, yardMaxU, -whV * 0.5 + 2.0, whV * 0.5 - 2.0, 'cov_dep', true);
           }
           cb.blockLayoutVariant = 'CARGO_DEPOT';
           structuredPlaced = true;

@@ -10,19 +10,18 @@ import {
   stripGridPlacement,
   type LoadoutSlotKey,
 } from '@neon-extract/shared';
+import { DbRpcError } from './dbRpcTypes.js';
 import {
-  DbRpcError,
   findItemInStorage,
   insertIntoSlots,
   type ProfileRepo,
 } from './profileRepo.js';
 
 export function createInventoryTx(repo: ProfileRepo) {
-  const { tx, requireProfile, saveProfile } = repo;
+  const { withProfileTx } = repo;
 
-  const txStashEquip = tx(
-    (guestId: string, instanceId: string, targetSlot: LoadoutSlotKey) => {
-      const p = requireProfile(guestId);
+  const txStashEquip = withProfileTx(
+    (p, instanceId: string, targetSlot: LoadoutSlotKey) => {
       const { source: sourceType, index: sourceIdx, item } = findItemInStorage(p, instanceId);
       if (!isItemValidForSlot(item.itemId, targetSlot)) {
         throw new DbRpcError(400, 'INVALID_SLOT', 'Item cannot be equipped into target slot');
@@ -43,18 +42,16 @@ export function createInventoryTx(repo: ProfileRepo) {
         }
       }
 
-      saveProfile(p);
       return p;
     }
   );
 
-  const txStashUnequip = tx(
+  const txStashUnequip = withProfileTx(
     (
-      guestId: string,
+      p,
       sourceSlot: LoadoutSlotKey,
       toBackpack?: { gridX: number; gridY: number; rotated: boolean }
     ) => {
-      const p = requireProfile(guestId);
       const current = getLoadoutSlot(p.loadout, sourceSlot);
       if (!current) {
         throw new DbRpcError(400, 'SLOT_EMPTY', 'Loadout slot is already empty');
@@ -77,20 +74,18 @@ export function createInventoryTx(repo: ProfileRepo) {
       }
 
       setLoadoutSlot(p.loadout, sourceSlot, null);
-      saveProfile(p);
       return p;
     }
   );
 
-  const txMoveToBackpack = tx(
+  const txMoveToBackpack = withProfileTx(
     (
-      guestId: string,
+      p,
       stashSlot: number,
       gridX?: number,
       gridY?: number,
       rotated?: boolean
     ) => {
-      const p = requireProfile(guestId);
       if (!Number.isInteger(stashSlot) || stashSlot < 0 || stashSlot >= p.stash.length) {
         throw new DbRpcError(400, 'INVALID_SLOT', 'Invalid stash slot');
       }
@@ -113,20 +108,18 @@ export function createInventoryTx(repo: ProfileRepo) {
         throw new DbRpcError(409, 'BACKPACK_FULL', 'Raid backpack has no space');
       }
       p.stash[stashSlot] = null;
-      saveProfile(p);
       return p;
     }
   );
 
-  const txMoveBackpackItem = tx(
+  const txMoveBackpackItem = withProfileTx(
     (
-      guestId: string,
+      p,
       instanceId: string,
       gridX: number,
       gridY: number,
       rotated: boolean
     ) => {
-      const p = requireProfile(guestId);
       if (
         !moveItemInGrid(
           p.raidBackpack,
@@ -140,18 +133,16 @@ export function createInventoryTx(repo: ProfileRepo) {
       ) {
         throw new DbRpcError(400, 'INVALID_GRID_POS', 'Item does not fit at that position');
       }
-      saveProfile(p);
       return p;
     }
   );
 
-  const txMoveToStash = tx(
+  const txMoveToStash = withProfileTx(
     (
-      guestId: string,
+      p,
       source: { backpackSlot?: number; instanceId?: string },
       stashSlot?: number
     ) => {
-      const p = requireProfile(guestId);
       const idx =
         typeof source.instanceId === 'string'
           ? p.raidBackpack.findIndex((i) => i.instanceId === source.instanceId)
@@ -182,17 +173,15 @@ export function createInventoryTx(repo: ProfileRepo) {
         throw new DbRpcError(409, 'STASH_FULL', 'Stash has no space');
       }
       p.raidBackpack.splice(idx, 1);
-      saveProfile(p);
       return p;
     }
   );
 
-  const txResolveOverflow = tx(
-    (guestId: string, instanceId: string, action: 'MOVE_TO_STASH' | 'SELL' | 'DISCARD') => {
+  const txResolveOverflow = withProfileTx(
+    (p, instanceId: string, action: 'MOVE_TO_STASH' | 'SELL' | 'DISCARD') => {
       if (action !== 'MOVE_TO_STASH' && action !== 'SELL' && action !== 'DISCARD') {
         throw new DbRpcError(400, 'INVALID_ACTION', 'Invalid overflow resolution action');
       }
-      const p = requireProfile(guestId);
       const idx = p.stashOverflow.findIndex((i) => i.instanceId === instanceId);
       if (idx === -1) {
         throw new DbRpcError(404, 'OVERFLOW_NOT_FOUND', 'Overflow item not found');
@@ -214,7 +203,6 @@ export function createInventoryTx(repo: ProfileRepo) {
         p.stashOverflow.splice(idx, 1);
       }
 
-      saveProfile(p);
       return p;
     }
   );

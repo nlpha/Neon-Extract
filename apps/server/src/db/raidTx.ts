@@ -12,7 +12,8 @@ import {
   type InventoryItemInstance,
   type PlayerProfileDTO,
 } from '@neon-extract/shared';
-import { DbRpcError, insertIntoSlots, type ProfileRepo } from './profileRepo.js';
+import { DbRpcError } from './dbRpcTypes.js';
+import { insertIntoSlots, type ProfileRepo } from './profileRepo.js';
 
 function bankItemToStash(profile: PlayerProfileDTO, item: InventoryItemInstance): boolean {
   const clean = stripGridPlacement(item);
@@ -24,10 +25,9 @@ function bankItemToStash(profile: PlayerProfileDTO, item: InventoryItemInstance)
 }
 
 export function createRaidTx(repo: ProfileRepo) {
-  const { tx, requireProfile, saveProfile } = repo;
+  const { withProfileTx } = repo;
 
-  const txPrepareDeploy = tx((guestId: string) => {
-    const p = requireProfile(guestId);
+  const txPrepareDeploy = withProfileTx((p) => {
     if (p.stashOverflow.length > 0) {
       throw new DbRpcError(
         409,
@@ -49,19 +49,16 @@ export function createRaidTx(repo: ProfileRepo) {
 
     p.loadout = createEmptyLoadout();
     p.raidBackpack = [];
-    saveProfile(p);
 
     return { loadout, backpack };
   });
 
-  const txRefundDeploy = tx(
+  const txRefundDeploy = withProfileTx(
     (
-      guestId: string,
+      p,
       loadout: EquippedLoadout,
       backpack: Array<InventoryItemInstance | null>
     ) => {
-      const p = requireProfile(guestId);
-
       const bankIfOwned = (item: InventoryItemInstance) => {
         if (!item.starterBound) bankItemToStash(p, item);
       };
@@ -101,20 +98,18 @@ export function createRaidTx(repo: ProfileRepo) {
         }
       }
 
-      saveProfile(p);
       return p;
     }
   );
 
-  const txCommitExtract = tx(
+  const txCommitExtract = withProfileTx(
     (
-      guestId: string,
+      p,
       creditsEarned: number,
       survivingLoadout: EquippedLoadout,
       backpack: Array<InventoryItemInstance | null>,
       neuralCache: InventoryItemInstance | null
     ) => {
-      const p = requireProfile(guestId);
       const safeCredits = Number.isFinite(creditsEarned)
         ? Math.max(0, Math.floor(creditsEarned))
         : 0;
@@ -150,7 +145,6 @@ export function createRaidTx(repo: ProfileRepo) {
         insertIntoGridBackpack(p.raidBackpack, BACKPACK_GRID_COLS, BACKPACK_GRID_ROWS, { ...c });
       }
 
-      saveProfile(p);
       return {
         creditsExtracted: safeCredits,
         itemsExtractedCount: itemsToBank.length,
@@ -160,13 +154,11 @@ export function createRaidTx(repo: ProfileRepo) {
     }
   );
 
-  const txCommitDeath = tx(
-    (guestId: string, neuralCache: InventoryItemInstance | null) => {
-      const p = requireProfile(guestId);
+  const txCommitDeath = withProfileTx(
+    (p, neuralCache: InventoryItemInstance | null) => {
       if (neuralCache && !neuralCache.starterBound) {
         bankItemToStash(p, neuralCache);
       }
-      saveProfile(p);
       return p;
     }
   );

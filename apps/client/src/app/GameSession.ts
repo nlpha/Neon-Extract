@@ -4,15 +4,15 @@ import {
   DEFAULT_FOV_DEG,
   DEFAULT_FOV_RANGE_M,
   OUTER_LAYER_MAP_SIZE_M,
+  TRANSIT_OCCUPANCY_PAD,
   decodeDoorBits,
   dirToYaw,
-  findNearestWalkableCell,
   floorToElevationY,
   formatFloorLabel,
   generateOuterLayerMap,
-  gridToWorld,
   rasterizeNavGrid,
-  worldToGrid,
+  resolveTransitOptions,
+  snapPointToWalkable,
   type EnterableTransitShaft,
   type InventorySyncPacket,
   type MapDefinition,
@@ -350,19 +350,7 @@ export class GameSession {
         nav: rasterizeNavGrid(map, 0.75, true),
       };
     }
-    const nav = this.cachedWalkNav.nav;
-    const start = worldToGrid(wx, wz, nav);
-    if (
-      start.col >= 1 &&
-      start.col < nav.cols - 1 &&
-      start.row >= 1 &&
-      start.row < nav.rows - 1 &&
-      nav.blocked[start.row * nav.cols + start.col] === 0
-    ) {
-      return { x: wx, z: wz };
-    }
-    const cell = findNearestWalkableCell(nav.blocked, nav.cols, start.col, start.row, 28);
-    return cell ? gridToWorld(cell.gx, cell.gz, nav) : { x: wx, z: wz };
+    return snapPointToWalkable(this.cachedWalkNav.nav, wx, wz, 28);
   }
 
   private async enterLocalWalkMode(spawnAt?: { x: number; z: number }): Promise<void> {
@@ -815,7 +803,7 @@ export class GameSession {
 
     if (this.localTransit) {
       const curPos = this.prediction.getInterpolatedPosition();
-      const inside = this.prediction.findActiveTransitAt(curPos.x, curPos.z, 0.4);
+      const inside = this.prediction.findActiveTransitAt(curPos.x, curPos.z, TRANSIT_OCCUPANCY_PAD);
       if (!inside || inside.id !== this.localTransit.shaftId) {
         this.localTransit = null;
       } else {
@@ -882,23 +870,8 @@ export class GameSession {
     }
   }
 
-  private resolveTransitOptions(
-    shaft: EnterableTransitShaft,
-    currentFloor: number
-  ): { primary: number | null; secondary: number | null } {
-    const others = shaft.floors.filter((f) => f !== currentFloor);
-    if (others.length === 0) return { primary: null, secondary: null };
-    if (shaft.kind === 'ELEVATOR') {
-      const top = Math.max(...shaft.floors);
-      const primary = currentFloor !== top ? top : shaft.floors[0];
-      const secondary = others.find((f) => f !== primary) ?? null;
-      return { primary, secondary };
-    }
-    return { primary: others[0], secondary: others[1] ?? null };
-  }
-
   private formatTransitPrompt(shaft: EnterableTransitShaft, currentFloor: number): string | null {
-    const { primary, secondary } = this.resolveTransitOptions(shaft, currentFloor);
+    const { primary, secondary } = resolveTransitOptions(shaft, currentFloor);
     if (primary === null) return null;
     const prefix = shaft.kind === 'ELEVATOR' ? 'EXPRESS LIFT' : 'STAIRS';
     const main = `[F] ${prefix} → ${formatFloorLabel(primary)}`;
@@ -922,7 +895,7 @@ export class GameSession {
     // 1. Physical walk-in Elevator Cab / Stairwell Landing transit check
     const activeTransit = this.prediction.findActiveTransitAt(pos.x, pos.z);
     if (activeTransit) {
-      const { primary, secondary: secFloor } = this.resolveTransitOptions(activeTransit, curFloor);
+      const { primary, secondary: secFloor } = resolveTransitOptions(activeTransit, curFloor);
       const chosenFloor = secondary ? secFloor : primary;
       if (chosenFloor !== null) {
         if (this.mode === 'RAID') {

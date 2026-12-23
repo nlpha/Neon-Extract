@@ -15,8 +15,103 @@ import {
   type SkeletonStyle,
 } from '@neon-extract/shared';
 import { signGuestToken, verifyGuestToken } from '../api/AuthToken.js';
-import { DbClientError, type DbWorkerClient } from '../db/DbWorkerClient.js';
+import { DbRpcError } from '../db/dbRpcTypes.js';
+import type { DbWorkerClient } from '../db/DbWorkerClient.js';
+import { getMarketStock } from '../db/marketTx.js';
 import type { InstanceManager } from '../sim/InstanceManager.js';
+
+export interface RawMapConfigInput {
+  seed?: string;
+  corpTheme?: string;
+  orientationDeg?: number | string;
+  hasBulkhead?: boolean | string;
+  skeletonStyle?: string;
+  hasRail?: boolean;
+  railCrossesHighway?: boolean;
+}
+
+export interface MapConfigFallbacks {
+  corpTheme?: CorpTheme;
+  orientationDeg?: MapOrientationDeg;
+}
+
+export interface ParsedMapConfig {
+  seed: string;
+  corpTheme: CorpTheme;
+  orientationDeg: MapOrientationDeg;
+  hasBulkhead?: boolean;
+  skeletonStyle?: SkeletonStyle;
+  hasRail?: boolean;
+  railCrossesHighway?: boolean;
+}
+
+function parseOptionalBoolean(val: boolean | string | undefined): boolean | undefined {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === 'true' || lower === '1') return true;
+    if (lower === 'false' || lower === '0') return false;
+  }
+  return undefined;
+}
+
+export function parseMapConfig(
+  raw: RawMapConfigInput,
+  fallbacks?: MapConfigFallbacks
+): ParsedMapConfig {
+  const seed =
+    typeof raw.seed === 'string' && raw.seed.trim()
+      ? raw.seed.trim()
+      : `sec-${crypto.randomBytes(3).toString('hex')}`;
+
+  const rawCorp =
+    typeof raw.corpTheme === 'string' ? raw.corpTheme.trim().toUpperCase() : undefined;
+  const corpTheme: CorpTheme = CORP_THEMES.includes(rawCorp as CorpTheme)
+    ? (rawCorp as CorpTheme)
+    : (fallbacks?.corpTheme ?? CORP_THEMES[crypto.randomInt(CORP_THEMES.length)]);
+
+  const parsedRot =
+    typeof raw.orientationDeg === 'number'
+      ? raw.orientationDeg
+      : typeof raw.orientationDeg === 'string' && raw.orientationDeg.trim() !== ''
+        ? Number(raw.orientationDeg)
+        : NaN;
+  const orientationDeg: MapOrientationDeg = MAP_ORIENTATIONS.includes(
+    parsedRot as MapOrientationDeg
+  )
+    ? (parsedRot as MapOrientationDeg)
+    : (fallbacks?.orientationDeg ?? MAP_ORIENTATIONS[crypto.randomInt(MAP_ORIENTATIONS.length)]);
+
+  const hasBulkhead = parseOptionalBoolean(raw.hasBulkhead);
+
+  const rawStyle =
+    typeof raw.skeletonStyle === 'string' ? raw.skeletonStyle.trim().toUpperCase() : undefined;
+  const normalizedStyle =
+    rawStyle === 'CROSS_GRID'
+      ? 'CROSS_ROAD'
+      : rawStyle === 'T_JUNCTION'
+        ? 'T_ROAD'
+        : rawStyle;
+  const skeletonStyle: SkeletonStyle | undefined = SKELETON_STYLES.includes(
+    normalizedStyle as SkeletonStyle
+  )
+    ? (normalizedStyle as SkeletonStyle)
+    : undefined;
+
+  const hasRail = typeof raw.hasRail === 'boolean' ? raw.hasRail : undefined;
+  const railCrossesHighway =
+    typeof raw.railCrossesHighway === 'boolean' ? raw.railCrossesHighway : undefined;
+
+  return {
+    seed,
+    corpTheme,
+    orientationDeg,
+    hasBulkhead,
+    skeletonStyle,
+    hasRail,
+    railCrossesHighway,
+  };
+}
 
 const MAX_HTTP_BODY_BYTES = 64 * 1024;
 
@@ -117,59 +212,14 @@ export class HttpRouter {
       });
       return;
     }
-    const body = await this.readJsonBody<{
-      seed?: string;
-      corpTheme?: string;
-      orientationDeg?: number;
-      hasBulkhead?: boolean;
-      skeletonStyle?: string;
-      hasRail?: boolean;
-      railCrossesHighway?: boolean;
-    }>(req);
+    const body = await this.readJsonBody<RawMapConfigInput>(req);
     const curLayout = this.ctx.getMap().layout;
-    const seed =
-      typeof body.seed === 'string' && body.seed.trim()
-        ? body.seed.trim()
-        : `sec-${crypto.randomBytes(3).toString('hex')}`;
-    const rawCorp =
-      typeof body.corpTheme === 'string' ? body.corpTheme.trim().toUpperCase() : undefined;
-    const corpTheme: CorpTheme = CORP_THEMES.includes(rawCorp as CorpTheme)
-      ? (rawCorp as CorpTheme)
-      : (curLayout?.corpTheme ?? CORP_THEMES[crypto.randomInt(CORP_THEMES.length)]);
-    const orientationDeg: MapOrientationDeg = MAP_ORIENTATIONS.includes(
-      body.orientationDeg as MapOrientationDeg
-    )
-      ? (body.orientationDeg as MapOrientationDeg)
-      : (curLayout?.orientationDeg ?? 0);
-    const hasBulkhead =
-      typeof body.hasBulkhead === 'boolean' ? body.hasBulkhead : undefined;
-    const rawStyle =
-      typeof body.skeletonStyle === 'string' ? body.skeletonStyle.trim().toUpperCase() : undefined;
-    const normalizedStyle =
-      rawStyle === 'CROSS_GRID'
-        ? 'CROSS_ROAD'
-        : rawStyle === 'T_JUNCTION'
-          ? 'T_ROAD'
-          : rawStyle;
-    const skeletonStyle: SkeletonStyle | undefined = SKELETON_STYLES.includes(
-      normalizedStyle as SkeletonStyle
-    )
-      ? (normalizedStyle as SkeletonStyle)
-      : undefined;
-
-    const hasRail = typeof body.hasRail === 'boolean' ? body.hasRail : undefined;
-    const railCrossesHighway =
-      typeof body.railCrossesHighway === 'boolean' ? body.railCrossesHighway : undefined;
-
-    const nextMap = generateOuterLayerMap({
-      seed,
-      corpTheme,
-      orientationDeg,
-      hasBulkhead,
-      skeletonStyle,
-      hasRail,
-      railCrossesHighway,
-    });
+    const nextMap = generateOuterLayerMap(
+      parseMapConfig(body, {
+        corpTheme: curLayout?.corpTheme,
+        orientationDeg: curLayout?.orientationDeg ?? 0,
+      })
+    );
     await this.ctx.replaceMap(nextMap);
     this.sendJson(res, 200, nextMap);
   }
@@ -440,7 +490,7 @@ export class HttpRouter {
       }
 
       if (req.method === 'GET' && url === '/api/market') {
-        this.sendJson(res, 200, await this.ctx.db.getMarket());
+        this.sendJson(res, 200, getMarketStock());
         return;
       }
 
@@ -455,7 +505,7 @@ export class HttpRouter {
         this.sendJson(res, 404, { error: 'Not found' });
       }
     } catch (err) {
-      if (err instanceof DbClientError) {
+      if (err instanceof DbRpcError) {
         this.sendJson(res, err.status, { error: err.message, code: err.code });
       } else if (err instanceof HttpError) {
         this.sendJson(res, err.status, { error: err.message });

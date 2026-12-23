@@ -5,14 +5,12 @@ import {
   OCTANT_ROTATIONS,
   dirToYaw,
   findDistrictAt,
-  findNearestWalkableCell,
   getBlockAABB,
   getBlockCorners2D,
   pointInBox,
   rasterizeNavGrid,
+  snapPointToWalkable,
   validateMap,
-  worldToGrid,
-  gridToWorld,
   type MapColliderBlock,
   type MapDefinition,
   type MapDistrict,
@@ -417,17 +415,7 @@ export class MapEditor {
     }
 
     const nav = rasterizeNavGrid(this.map, 0.6, true);
-    const gStart = worldToGrid(this.camX, this.camZ, nav);
-    let spawnX = this.camX;
-    let spawnZ = this.camZ;
-    if (nav.blocked[gStart.row * nav.cols + gStart.col] === 1) {
-      const cell = findNearestWalkableCell(nav.blocked, nav.cols, gStart.col, gStart.row, 20);
-      if (cell) {
-        const w = gridToWorld(cell.gx, cell.gz, nav);
-        spawnX = w.x;
-        spawnZ = w.z;
-      }
-    }
+    const { x: spawnX, z: spawnZ } = snapPointToWalkable(nav, this.camX, this.camZ, 20);
 
     this.playtestPred = await PredictionEngine.create(this.map);
     this.playtestPred.resetPosition(spawnX, spawnZ);

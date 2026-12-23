@@ -1,12 +1,9 @@
 import {
   distancePointToSegment,
-  getBlockAABB,
   getBlockCorners2D,
   getBlockOBB,
-  obbsStrictOverlap,
   obbWithinMapBounds,
   pointInPolygon,
-  type OBB2D,
 } from '../geometry.js';
 import type {
   BoulevardCorridor,
@@ -28,27 +25,21 @@ import {
   type Rng,
 } from './primitives.js';
 import {
+  hasPlacedOverlap,
   isClearOfGates as isObbClearOfGates,
   makeFrame,
   toWorld,
+  type CoverTemplate,
   type PlacedEntry,
 } from './population/placement.js';
 
-interface CoverSpec {
-  meshId: string;
-  coverType: 'MID_COVER' | 'LOW_COVER' | 'LOW_OBSTACLE';
-  width: number;
-  depth: number;
-  visualHeight: number;
-}
-
-const VEHICLE_SPECS: readonly CoverSpec[] = [
+const VEHICLE_SPECS: readonly CoverTemplate[] = [
   { meshId: 'demo_vehicle_mid', coverType: 'MID_COVER', width: 4.6, depth: 2.0, visualHeight: 1.8 },
   { meshId: 'demo_vehicle_mid', coverType: 'MID_COVER', width: 5.2, depth: 2.2, visualHeight: 2.1 },
   { meshId: 'demo_vehicle_mid', coverType: 'MID_COVER', width: 6.2, depth: 2.4, visualHeight: 2.45 },
 ];
 
-const CURB_COMPANION_SPECS: readonly CoverSpec[] = [
+const CURB_COMPANION_SPECS: readonly CoverTemplate[] = [
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.4, depth: 1.15, visualHeight: 1.1 },
   { meshId: 'demo_cover_low', coverType: 'LOW_COVER', width: 3.8, depth: 1.2, visualHeight: 1.15 },
   { meshId: 'demo_cover_mid', coverType: 'MID_COVER', width: 2.6, depth: 1.7, visualHeight: 1.95 },
@@ -87,38 +78,11 @@ function hasRoadOverlap(
   clusterPrefix?: string,
   clusterClearance = 0.85
 ): boolean {
-  const candOBB = getBlockOBB(cand);
-  const candAABB = getBlockAABB(cand);
-
-  for (const existing of placed) {
-    const isWall = existing.block.coverType === 'FULL_WALL';
+  return hasPlacedOverlap(cand, placed, (existing) => {
     const sameCluster = clusterPrefix !== undefined && existing.block.id.startsWith(clusterPrefix);
-    const pad = sameCluster ? clusterClearance : isWall ? wallClearance : coverClearance;
-
-    if (
-      candAABB.maxX + pad <= existing.aabb.minX ||
-      candAABB.minX - pad >= existing.aabb.maxX ||
-      candAABB.maxZ + pad <= existing.aabb.minZ ||
-      candAABB.minZ - pad >= existing.aabb.maxZ
-    ) {
-      continue;
-    }
-
-    const paddedCand: OBB2D = {
-      ...candOBB,
-      halfW: candOBB.halfW + pad * 0.5,
-      halfD: candOBB.halfD + pad * 0.5,
-    };
-    const paddedExisting: OBB2D = {
-      ...existing.obb,
-      halfW: existing.obb.halfW + pad * 0.5,
-      halfD: existing.obb.halfD + pad * 0.5,
-    };
-    if (obbsStrictOverlap(paddedCand, paddedExisting, 1e-3)) {
-      return true;
-    }
-  }
-  return false;
+    if (sameCluster) return clusterClearance;
+    return existing.block.coverType === 'FULL_WALL' ? wallClearance : coverClearance;
+  });
 }
 
 function distToAnyArtery(x: number, z: number, arteries: readonly MapArtery[]): number {
@@ -205,7 +169,7 @@ export function placeStructuredRoadFurniture(
 
         const v1 = pick(VEHICLE_SPECS, rng);
         const v2 = pick(VEHICLE_SPECS, rng);
-        const pieces: Array<{ spec: CoverSpec; lx: number; lz: number; yawOff: number }> = [
+        const pieces: Array<{ spec: CoverTemplate; lx: number; lz: number; yawOff: number }> = [
           { spec: v1, lx: -3.2, lz: -2.0, yawOff: randRange(rng, 0.25, 0.55) },
           { spec: v2, lx: 3.4, lz: 2.2, yawOff: randRange(rng, -0.55, -0.22) },
           {

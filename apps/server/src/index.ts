@@ -1,51 +1,20 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  CORP_THEMES,
-  MAP_ORIENTATIONS,
-  generateOuterLayerMap,
-  type CorpTheme,
-  type MapOrientationDeg,
-} from '@neon-extract/shared';
+import { generateOuterLayerMap } from '@neon-extract/shared';
 import { GameServer } from './net/GameServer.js';
+import { parseMapConfig } from './net/HttpRouter.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const defaultDbDir = path.resolve(__dirname, '../data');
 
-function resolveStartupMapConfig(): {
-  seed: string;
-  corpTheme: CorpTheme;
-  orientationDeg: MapOrientationDeg;
-  hasBulkhead?: boolean;
-} {
-  const seed =
-    process.env.MAP_SEED?.trim() || `sec-${crypto.randomBytes(3).toString('hex')}`;
-
-  const envCorp = process.env.MAP_CORP?.trim().toUpperCase();
-  const corpTheme: CorpTheme = CORP_THEMES.includes(envCorp as CorpTheme)
-    ? (envCorp as CorpTheme)
-    : CORP_THEMES[crypto.randomInt(CORP_THEMES.length)];
-
-  const envRot = Number(process.env.MAP_ROT);
-  const orientationDeg: MapOrientationDeg = MAP_ORIENTATIONS.includes(envRot as MapOrientationDeg)
-    ? (envRot as MapOrientationDeg)
-    : MAP_ORIENTATIONS[crypto.randomInt(MAP_ORIENTATIONS.length)];
-
-  const envBulkhead = process.env.MAP_BULKHEAD?.trim().toLowerCase();
-  const hasBulkhead =
-    envBulkhead === 'true' || envBulkhead === '1'
-      ? true
-      : envBulkhead === 'false' || envBulkhead === '0'
-        ? false
-        : undefined;
-
-  return { seed, corpTheme, orientationDeg, hasBulkhead };
-}
-
 async function main(): Promise<void> {
-  const cfg = resolveStartupMapConfig();
+  const cfg = parseMapConfig({
+    seed: process.env.MAP_SEED,
+    corpTheme: process.env.MAP_CORP,
+    orientationDeg: process.env.MAP_ROT,
+    hasBulkhead: process.env.MAP_BULKHEAD,
+  });
   const map = generateOuterLayerMap(cfg);
   const dbPath = process.env.NEON_DB_PATH || path.join(defaultDbDir, 'neon-extract.sqlite');
   if (dbPath !== ':memory:') {

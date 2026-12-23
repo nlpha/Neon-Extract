@@ -1,14 +1,20 @@
-import type { CityBlock, MapColliderBlock, Vec2 } from '../../mapSchema.js';
+import type { AlleyBlockVariant, CityBlock, MapColliderBlock, Vec2 } from '../../mapSchema.js';
 import { pick, randRange, round2, type Rng } from '../primitives.js';
 import {
   ALLEY_UTILITY_TEMPLATES,
   BlockPlacer,
+  SEAM,
+  selectLayoutVariant,
   type InscribedRect,
   type LocalFrame,
   type PlacedEntry,
 } from './placement.js';
 
-const SEAM = 0.12;
+const ALLEY_VARIANT_THRESHOLDS: ReadonlyArray<readonly [number, AlleyBlockVariant]> = [
+  [0.34, 'CROSS_ALLEY'],
+  [0.68, 'Z_ALLEY'],
+  [1.0, 'STRAIGHT_ALLEY'],
+];
 
 /** Places a single row of wall-hugging utility cover along an interior alley axis. */
 function placeAlleyUtilityCover(
@@ -76,48 +82,14 @@ export function tryPopulateAlleyBlock(
   });
 
   const trenchW = round2(randRange(rng, 3.8, 4.5));
-  let bldgSeq = 1;
   let coverSeq = 1;
   const localBuildings: MapColliderBlock[] = [];
-
-  const placeBldg = (
-    lu: number,
-    lv: number,
-    w: number,
-    d: number,
-    visualHeight: number,
-    seamPartnerIds?: ReadonlySet<string>
-  ): MapColliderBlock | null => {
-    const blk = placer.place(
-      subFrame,
-      lu,
-      lv,
-      w,
-      d,
-      0,
-      { id: `${cb.id}_bldg_${bldgSeq}`, meshId: 'demo_building', visualHeight, coverType: 'FULL_WALL' },
-      seamPartnerIds ? { seamPartnerIds } : undefined
-    );
-    if (blk) {
-      bldgSeq++;
-      localBuildings.push(blk);
-    }
-    return blk;
-  };
-
+  const placeBldg = placer.createBuildingPlacer(subFrame, `${cb.id}_bldg_`, localBuildings);
   const nextCovId = (): string => `${cb.id}_cov_${coverSeq++}`;
 
-  const rawVariantRoll = rng();
-  const variantRoll =
-    cb.blockLayoutVariant === 'CROSS_ALLEY'
-      ? 0.15
-      : cb.blockLayoutVariant === 'Z_ALLEY'
-        ? 0.5
-        : cb.blockLayoutVariant === 'STRAIGHT_ALLEY'
-          ? 0.85
-          : rawVariantRoll;
+  const variant = selectLayoutVariant(cb.blockLayoutVariant, ALLEY_VARIANT_THRESHOLDS, rng);
 
-  if (variantRoll < 0.34 && spanU >= 40 && spanV >= 32) {
+  if (variant === 'CROSS_ALLEY' && spanU >= 40 && spanV >= 32) {
     const quadU = round2((spanU - trenchW) * 0.5);
     const quadV = round2((spanV - trenchW) * 0.5);
     if (quadU >= 17.5 && quadV >= 13.5) {
@@ -164,7 +136,7 @@ export function tryPopulateAlleyBlock(
     }
   }
 
-  if (variantRoll >= 0.34 && variantRoll < 0.68 && spanU >= 38 && spanV >= 26) {
+  if (variant === 'Z_ALLEY' && spanU >= 38 && spanV >= 26) {
     const midU = round2(Math.max(10.5, Math.min(34.0, spanU * randRange(rng, 0.28, 0.34))));
     const sideU = round2((spanU - midU - trenchW * 2) * 0.5);
     const halfV = round2((spanV - trenchW) * 0.5);

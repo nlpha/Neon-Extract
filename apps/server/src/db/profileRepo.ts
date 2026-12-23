@@ -11,15 +11,9 @@ import {
   type PlayerProfileDTO,
 } from '@neon-extract/shared';
 
-export class DbRpcError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string
-  ) {
-    super(message);
-  }
-}
+import { DbRpcError } from './dbRpcTypes.js';
+
+export { DbRpcError } from './dbRpcTypes.js';
 
 interface ProfileRow {
   guest_id: string;
@@ -38,6 +32,9 @@ export interface StoredPlayerProfile extends PlayerProfileDTO {
 export interface ProfileRepo {
   readonly db: Database.Database;
   tx<TArgs extends unknown[], TRes>(fn: (...args: TArgs) => TRes): (...args: TArgs) => TRes;
+  withProfileTx<TArgs extends unknown[], TRes>(
+    fn: (profile: StoredPlayerProfile, ...args: TArgs) => TRes
+  ): (guestId: string, ...args: TArgs) => TRes;
   getOrCreateProfile(guestId: string): StoredPlayerProfile;
   requireProfile(guestId: string): StoredPlayerProfile;
   saveProfile(profile: PlayerProfileDTO): void;
@@ -128,11 +125,23 @@ export function createProfileRepo(db: Database.Database): ProfileRepo {
     return rowToProfile(row);
   }
 
+  function withProfileTx<TArgs extends unknown[], TRes>(
+    fn: (profile: StoredPlayerProfile, ...args: TArgs) => TRes
+  ): (guestId: string, ...args: TArgs) => TRes {
+    return db.transaction((guestId: string, ...args: TArgs) => {
+      const p = requireProfile(guestId);
+      const result = fn(p, ...args);
+      saveProfile(p);
+      return result;
+    });
+  }
+
   const txAuthGuest = db.transaction((guestId: string) => getOrCreateProfile(guestId));
 
   return {
     db,
     tx: (fn) => db.transaction(fn),
+    withProfileTx,
     getOrCreateProfile,
     requireProfile,
     saveProfile,

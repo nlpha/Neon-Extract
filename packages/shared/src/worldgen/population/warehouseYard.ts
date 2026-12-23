@@ -1,14 +1,21 @@
-import type { CityBlock, MapColliderBlock } from '../../mapSchema.js';
+import type { CityBlock, MapColliderBlock, WarehouseYardVariant } from '../../mapSchema.js';
 import type { Vec2 } from '../../mapSchema.js';
 import { pick, randRange, round2, type Rng } from '../primitives.js';
 import {
   BlockPlacer,
+  SEAM,
   SHIPPING_CONTAINER_TEMPLATES,
+  placeContainerYard,
+  selectLayoutVariant,
   type InscribedRect,
   type PlacedEntry,
 } from './placement.js';
 
-const SEAM = 0.12;
+const WAREHOUSE_VARIANT_THRESHOLDS: ReadonlyArray<readonly [number, WarehouseYardVariant]> = [
+  [0.34, 'DUAL_WAREHOUSE'],
+  [0.68, 'CORNER_WAREHOUSE'],
+  [1.0, 'SINGLE_WAREHOUSE'],
+];
 
 export function tryPopulateWarehouseYard(
   cb: CityBlock,
@@ -33,35 +40,10 @@ export function tryPopulateWarehouseYard(
     commitBlock,
   });
 
-  let bldgSeq = 1;
   let pierSeq = 1;
   let coverSeq = 1;
   const localBuildings: MapColliderBlock[] = [];
-
-  const placeBldg = (
-    lu: number,
-    lv: number,
-    w: number,
-    d: number,
-    visualHeight: number,
-    seamPartnerIds?: ReadonlySet<string>
-  ): MapColliderBlock | null => {
-    const blk = placer.place(
-      subFrame,
-      lu,
-      lv,
-      w,
-      d,
-      0,
-      { id: `${cb.id}_bldg_${bldgSeq}`, meshId: 'demo_building', visualHeight, coverType: 'FULL_WALL' },
-      seamPartnerIds ? { seamPartnerIds } : undefined
-    );
-    if (blk) {
-      bldgSeq++;
-      localBuildings.push(blk);
-    }
-    return blk;
-  };
+  const placeBldg = placer.createBuildingPlacer(subFrame, `${cb.id}_bldg_`, localBuildings);
 
   const placePier = (lu: number, lv: number, clearance = 3.5): void => {
     const pier = placer.place(
@@ -104,17 +86,9 @@ export function tryPopulateWarehouseYard(
   };
 
   const apronGap = round2(randRange(rng, 4.0, 4.8));
-  const rawVariantRoll = rng();
-  const variantRoll =
-    cb.blockLayoutVariant === 'DUAL_WAREHOUSE'
-      ? 0.15
-      : cb.blockLayoutVariant === 'CORNER_WAREHOUSE'
-        ? 0.5
-        : cb.blockLayoutVariant === 'SINGLE_WAREHOUSE'
-          ? 0.85
-          : rawVariantRoll;
+  const variant = selectLayoutVariant(cb.blockLayoutVariant, WAREHOUSE_VARIANT_THRESHOLDS, rng);
 
-  if (variantRoll < 0.34 && (spanU >= 52 || spanV >= 46)) {
+  if (variant === 'DUAL_WAREHOUSE' && (spanU >= 52 || spanV >= 46)) {
     const flankAlongU = spanU >= 52;
     let yardMinU = -spanU * 0.5;
     let yardMaxU = spanU * 0.5;
@@ -142,54 +116,28 @@ export function tryPopulateWarehouseYard(
     }
 
     if (localBuildings.length >= 1) {
-      const cSpanU = yardMaxU - yardMinU;
-      const cSpanV = yardMaxV - yardMinV;
-      const cMidU = (yardMinU + yardMaxU) * 0.5;
-      const cMidV = (yardMinV + yardMaxV) * 0.5;
-      if (cSpanU >= 9 && cSpanV >= 9) {
-        const rowsAlongU = cSpanU >= cSpanV;
-        const laneW = round2(randRange(rng, 3.7, 4.3));
-        const alongS = rowsAlongU ? cSpanU : cSpanV;
-        const acrossS = rowsAlongU ? cSpanV : cSpanU;
-        const rowPitch = 2.4 + laneW;
-        const rCount = Math.max(1, Math.min(4, Math.floor((acrossS + laneW) / rowPitch)));
-        const totAcross = rCount * 2.4 + (rCount - 1) * laneW;
-        const colStep = 7.4;
-        const colCount = Math.max(1, Math.min(5, Math.floor((alongS + 1.4) / colStep)));
-        const startAlong = -((colCount - 1) * colStep) * 0.5;
-
-        for (let r = 0; r < rCount; r++) {
-          const acrossOff = -totAcross * 0.5 + 1.2 + r * rowPitch;
-          for (let c = 0; c < colCount; c++) {
-            if (rng() < 0.18) continue;
-            const alongOff = startAlong + c * colStep;
-            placeContainer(
-              cMidU + (rowsAlongU ? alongOff : acrossOff),
-              cMidV + (rowsAlongU ? acrossOff : alongOff),
-              rowsAlongU ? 0 : Math.PI * 0.5
-            );
-          }
-        }
-
-        const pierOff = Math.max(2.0, alongS * 0.5 - 1.5);
-        for (const endSign of [-1, 1]) {
-          for (const sideS of [-1, 1]) {
-            const pAlong = endSign * pierOff;
-            const pAcross = sideS * Math.max(2.5, acrossS * 0.5 - 1.5);
-            placePier(
-              cMidU + (rowsAlongU ? pAlong : pAcross),
-              cMidV + (rowsAlongU ? pAcross : pAlong),
-              3.5
-            );
-          }
-        }
-      }
+      placeContainerYard(yardMinU, yardMaxU, yardMinV, yardMaxV, rng, {
+        minSpan: 9,
+        laneRange: [3.7, 4.3],
+        maxRows: 4,
+        maxCols: 5,
+        colStep: 7.4,
+        colSpanPad: 1.4,
+        skipChance: 0.18,
+        placeContainer: (lu, lv, rotOffset) => placeContainer(lu, lv, rotOffset),
+        cornerPiers: {
+          inset: 1.5,
+          minAlongOffset: 2.0,
+          minAcrossOffset: 2.5,
+          placePier: (lu, lv) => placePier(lu, lv, 3.5),
+        },
+      });
       cb.blockLayoutVariant = 'DUAL_WAREHOUSE';
       return true;
     }
   }
 
-  if (variantRoll >= 0.34 && variantRoll < 0.68 && spanU >= 42 && spanV >= 32) {
+  if (variant === 'CORNER_WAREHOUSE' && spanU >= 42 && spanV >= 32) {
     const flipU = rng() < 0.5 ? -1 : 1;
     const flipV = rng() < 0.5 ? -1 : 1;
     const hallU = round2(Math.min(78.0, Math.max(24.0, spanU * randRange(rng, 0.56, 0.64))));

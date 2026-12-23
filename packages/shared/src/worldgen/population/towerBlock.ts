@@ -5,12 +5,21 @@ import {
   ALLEY_UTILITY_TEMPLATES,
   BlockPlacer,
   CONNECTOR_COVER_TEMPLATES,
+  SEAM,
   placeBuildingConnectorCover,
+  placeSteppedTowerFootprint,
+  selectLayoutVariant,
   type InscribedRect,
   type PlacedEntry,
 } from './placement.js';
 
-const SEAM = 0.12;
+const TOWER_VARIANT_THRESHOLDS: ReadonlyArray<readonly [number, TowerBlockVariant]> = [
+  [0.2, 'CENTER_TOWER'],
+  [0.4, 'TWIN_TOWERS'],
+  [0.6, 'STEPPED_TOWER'],
+  [0.82, 'TOWER_GRID'],
+  [1.0, 'PARALLEL_TOWERS'],
+];
 
 export function tryPopulateTowerBlock(
   cb: CityBlock,
@@ -41,52 +50,17 @@ export function tryPopulateTowerBlock(
   });
 
   const localBuildings: MapColliderBlock[] = [];
-  let bldgSeq = 1;
   let coverSeq = 1;
   let primaryVariant: TowerBlockVariant | undefined;
 
-  const placeBldg = (
-    lu: number,
-    lv: number,
-    w: number,
-    d: number,
-    visualHeight: number,
-    seamPartnerIds?: ReadonlySet<string>
-  ): MapColliderBlock | null => {
-    const blk = placer.place(
-      subFrame,
-      lu,
-      lv,
-      w,
-      d,
-      0,
-      { id: `${cb.id}_bldg_${bldgSeq}`, meshId: 'demo_building', visualHeight, coverType: 'FULL_WALL' },
-      seamPartnerIds ? { seamPartnerIds } : undefined
-    );
-    if (blk) {
-      bldgSeq++;
-      localBuildings.push(blk);
-    }
-    return blk;
-  };
-
+  const placeBldg = placer.createBuildingPlacer(subFrame, `${cb.id}_bldg_`, localBuildings);
   const requestedVariant = cb.blockLayoutVariant;
 
   for (let b = 0; b < bayCount; b++) {
     const bayCenterU = -spanU * 0.5 + bayU * 0.5 + b * (bayU + bayGap);
-    const rawRoll = rng();
-    const roll =
-      requestedVariant === 'CENTER_TOWER'
-        ? 0.1
-        : requestedVariant === 'TWIN_TOWERS'
-          ? 0.3
-          : requestedVariant === 'PARALLEL_TOWERS' || requestedVariant === 'TOWER_GRID'
-            ? 0.9
-            : requestedVariant === 'STEPPED_TOWER'
-              ? 0.55
-              : rawRoll;
+    const variant = selectLayoutVariant(requestedVariant, TOWER_VARIANT_THRESHOLDS, rng);
 
-    if (roll < 0.2 && bayU >= 32 && spanV >= 20) {
+    if (variant === 'CENTER_TOWER' && bayU >= 32 && spanV >= 20) {
       const effU = round2(Math.min(bayU, 106));
       const effV = round2(Math.min(spanV, 76));
       const coreU = round2(Math.max(18.0, Math.min(52.0, effU * randRange(rng, 0.46, 0.54))));
@@ -112,7 +86,7 @@ export function tryPopulateTowerBlock(
       }
     }
 
-    if (roll >= 0.2 && roll < 0.4 && bayU >= 36 && spanV >= 24) {
+    if (variant === 'TWIN_TOWERS' && bayU >= 36 && spanV >= 24) {
       const effU = round2(Math.min(bayU, 108));
       const effV = round2(Math.min(spanV, 78));
       const slitU = round2(randRange(rng, 4.4, 5.4));
@@ -147,7 +121,7 @@ export function tryPopulateTowerBlock(
       }
     }
 
-    if (roll >= 0.82 && spanV >= 34.0) {
+    if (variant === 'PARALLEL_TOWERS' && spanV >= 34.0) {
       const slitW = round2(randRange(rng, 4.4, Math.min(5.6, spanV - 26.0)));
       const slabAV = round2((spanV - slitW) * randRange(rng, 0.46, 0.54));
       const slabBV = round2(spanV - slitW - slabAV);
@@ -179,7 +153,7 @@ export function tryPopulateTowerBlock(
       }
     }
 
-    if (roll >= 0.6 && bayU >= 42 && spanV >= 26) {
+    if ((variant === 'TOWER_GRID' || variant === 'PARALLEL_TOWERS') && bayU >= 42 && spanV >= 26) {
       const alley = round2(randRange(rng, 4.4, 5.2));
       const cols = bayU >= 44 ? 2 : 1;
       const rows = spanV >= 74 ? 2 : 1;
@@ -212,28 +186,22 @@ export function tryPopulateTowerBlock(
     const effV = round2(Math.min(spanV, 78));
     const towerU = round2(Math.max(18.0, Math.min(effU - 8.5, effU * randRange(rng, 0.58, 0.68))));
     const towerV = round2(Math.max(16.0, Math.min(effV - 8.5, effV * randRange(rng, 0.58, 0.68))));
-    const podiumAV = round2(effV - towerV - SEAM);
-    const shoulderU = round2(effU - towerU - SEAM);
-    if (podiumAV < 7.0 || shoulderU < 7.0) continue;
-
-    const flipU = rng() < 0.5 ? 1 : -1;
-    const flipV = rng() < 0.5 ? 1 : -1;
-    const seamIds = new Set<string>();
-
-    const towerCenterU = bayCenterU + flipU * (effU * 0.5 - towerU * 0.5);
-    const towerCenterV = flipV * (effV * 0.5 - towerV * 0.5);
-    const tower = placeBldg(towerCenterU, towerCenterV, towerU, towerV, randRange(rng, 88.0, 144.0));
-    if (!tower) continue;
-    seamIds.add(tower.id);
-    if (!primaryVariant) primaryVariant = 'STEPPED_TOWER';
-
-    const podiumH = randRange(rng, 26.0, 42.0);
-    const podiumA = placeBldg(bayCenterU, -flipV * (effV * 0.5 - podiumAV * 0.5), effU, podiumAV, podiumH, seamIds);
-    if (podiumA) seamIds.add(podiumA.id);
-
-    const shoulderH = rng() < 0.72 ? randRange(rng, 48.0, 88.0) : podiumH;
-    const shoulder = placeBldg(bayCenterU - flipU * (effU * 0.5 - shoulderU * 0.5), towerCenterV, shoulderU, towerV, shoulderH, seamIds);
-    if (shoulder) seamIds.add(shoulder.id);
+    const placedStepped = placeSteppedTowerFootprint(rng, {
+      centerU: bayCenterU,
+      centerV: 0,
+      effU,
+      effV,
+      towerU,
+      towerV,
+      minWingSpan: 7.0,
+      towerHeightRange: [88.0, 144.0],
+      podiumHeightRange: [26.0, 42.0],
+      shoulderHeight: (podiumH, r) => (r() < 0.72 ? randRange(r, 48.0, 88.0) : podiumH),
+      placeBuilding: placeBldg,
+    });
+    if (placedStepped && !primaryVariant) {
+      primaryVariant = 'STEPPED_TOWER';
+    }
   }
 
   if (localBuildings.length === 0) return false;

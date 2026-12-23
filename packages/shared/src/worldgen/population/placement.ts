@@ -4,7 +4,7 @@ import {
   getBlockCorners2D,
   getBlockOBB,
   minDistToPolygonEdges,
-  obbsStrictOverlap,
+  paddedObbOverlap,
   pointInConvexPolygon,
   pointInPolygon,
   type AABB2D,
@@ -16,7 +16,9 @@ import type {
   MapColliderBlock,
   Vec2,
 } from '../../mapSchema.js';
-import { HALF_SIZE, pick, round2, type Rng } from '../primitives.js';
+import { HALF_SIZE, pick, randRange, round2, type Rng } from '../primitives.js';
+
+export const SEAM = 0.12;
 
 export interface PlacedEntry {
   block: MapColliderBlock;
@@ -28,7 +30,7 @@ export type DensityTier = 'HIGH' | 'MEDIUM' | 'LOW';
 
 export interface CoverTemplate {
   meshId: string;
-  coverType: 'MID_COVER' | 'LOW_COVER';
+  coverType: 'MID_COVER' | 'LOW_COVER' | 'LOW_OBSTACLE';
   width: number;
   depth: number;
   visualHeight: number;
@@ -228,6 +230,31 @@ export function isClearOfGates(
   return true;
 }
 
+export function hasPlacedOverlap(
+  cand: MapColliderBlock,
+  placed: readonly PlacedEntry[],
+  resolvePad: (existing: PlacedEntry) => number
+): boolean {
+  const candOBB = getBlockOBB(cand);
+  const candAABB = getBlockAABB(cand);
+
+  for (const existing of placed) {
+    const pad = resolvePad(existing);
+    if (
+      candAABB.maxX + pad <= existing.aabb.minX ||
+      candAABB.minX - pad >= existing.aabb.maxX ||
+      candAABB.maxZ + pad <= existing.aabb.minZ ||
+      candAABB.minZ - pad >= existing.aabb.maxZ
+    ) {
+      continue;
+    }
+    if (paddedObbOverlap(candOBB, existing.obb, pad)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function hasOverlap(
   cand: MapColliderBlock,
   placed: readonly PlacedEntry[],
@@ -237,42 +264,13 @@ export function hasOverlap(
   coverToWallClearance?: number
 ): boolean {
   const isWall = cand.coverType === 'FULL_WALL';
-  const candOBB = getBlockOBB(cand);
-  const candAABB = getBlockAABB(cand);
-
-  for (const existing of placed) {
+  return hasPlacedOverlap(cand, placed, (existing) => {
     const isSeamPartner = seamPartnerIds !== undefined && seamPartnerIds.has(existing.block.id);
+    if (isSeamPartner) return 0.04;
     const existingIsWall = existing.block.coverType === 'FULL_WALL';
-    const pad = isSeamPartner
-      ? 0.04
-      : isWall && existingIsWall
-        ? wallClearance
-        : isWall !== existingIsWall
-          ? (coverToWallClearance ?? coverClearance)
-          : coverClearance;
-    if (
-      candAABB.maxX + pad <= existing.aabb.minX ||
-      candAABB.minX - pad >= existing.aabb.maxX ||
-      candAABB.maxZ + pad <= existing.aabb.minZ ||
-      candAABB.minZ - pad >= existing.aabb.maxZ
-    ) {
-      continue;
-    }
-    const paddedCand: OBB2D = {
-      ...candOBB,
-      halfW: candOBB.halfW + pad * 0.5,
-      halfD: candOBB.halfD + pad * 0.5,
-    };
-    const paddedExisting: OBB2D = {
-      ...existing.obb,
-      halfW: existing.obb.halfW + pad * 0.5,
-      halfD: existing.obb.halfD + pad * 0.5,
-    };
-    if (obbsStrictOverlap(paddedCand, paddedExisting, 1e-3)) {
-      return true;
-    }
-  }
-  return false;
+    if (isWall && existingIsWall) return wallClearance;
+    return isWall !== existingIsWall ? (coverToWallClearance ?? coverClearance) : coverClearance;
+  });
 }
 
 export interface BlockPlacerConfig {
@@ -288,9 +286,44 @@ export interface BlockPlacerConfig {
   commitBlock: (block: MapColliderBlock) => void;
 }
 
+export type BuildingPlaceFn = (
+  lu: number,
+  lv: number,
+  w: number,
+  d: number,
+  visualHeight: number,
+  seamPartnerIds?: ReadonlySet<string>
+) => MapColliderBlock | null;
+
 /** Stateful local-frame block committer replacing 14–16 parameter placement calls. */
 export class BlockPlacer {
   constructor(private readonly cfg: BlockPlacerConfig) {}
+
+  public createBuildingPlacer(
+    subFrame: LocalFrame,
+    idPrefix: string,
+    localBuildings: MapColliderBlock[],
+    meshId = 'demo_building'
+  ): BuildingPlaceFn {
+    let seq = 1;
+    return (lu, lv, w, d, visualHeight, seamPartnerIds) => {
+      const blk = this.place(
+        subFrame,
+        lu,
+        lv,
+        w,
+        d,
+        0,
+        { id: `${idPrefix}${seq}`, meshId, visualHeight, coverType: 'FULL_WALL' },
+        seamPartnerIds ? { seamPartnerIds } : undefined
+      );
+      if (blk) {
+        seq++;
+        localBuildings.push(blk);
+      }
+      return blk;
+    };
+  }
 
   public place(
     subFrame: LocalFrame,
@@ -351,6 +384,169 @@ export class BlockPlacer {
     this.cfg.commitBlock(cand);
     return cand;
   }
+}
+
+/**
+ * Resolves a block layout variant directly from `requested` when it belongs to `thresholds`,
+ * otherwise rolls against ascending `[cumulativeCutoff, variant]` thresholds (always consuming 1 rng() call).
+ */
+export function selectLayoutVariant<T extends string>(
+  requested: string | undefined,
+  thresholds: ReadonlyArray<readonly [number, T]>,
+  rng: Rng
+): T {
+  const rawRoll = rng();
+  if (requested !== undefined) {
+    for (const [, variant] of thresholds) {
+      if (variant === requested) return variant;
+    }
+  }
+  for (const [cutoff, variant] of thresholds) {
+    if (rawRoll < cutoff) return variant;
+  }
+  return thresholds[thresholds.length - 1][1];
+}
+
+export interface ContainerYardOptions {
+  minSpan?: number;
+  laneRange: readonly [number, number];
+  maxRows: number;
+  maxCols: number;
+  colStep: number;
+  colSpanPad: number;
+  skipChance: number;
+  skipOnlyIfCellsAbove?: number;
+  placeContainer: (lu: number, lv: number, rotOffset: number) => void;
+  cornerPiers?: {
+    inset: number;
+    minAlongOffset: number;
+    minAcrossOffset: number;
+    placePier: (lu: number, lv: number) => void;
+  };
+}
+
+export function placeContainerYard(
+  minU: number,
+  maxU: number,
+  minV: number,
+  maxV: number,
+  rng: Rng,
+  opts: ContainerYardOptions
+): void {
+  const spanU = maxU - minU;
+  const spanV = maxV - minV;
+  const minSpan = opts.minSpan ?? 8.5;
+  if (spanU < minSpan || spanV < minSpan) return;
+
+  const midU = (minU + maxU) * 0.5;
+  const midV = (minV + maxV) * 0.5;
+  const rowsAlongU = spanU >= spanV;
+  const alongSpan = rowsAlongU ? spanU : spanV;
+  const acrossSpan = rowsAlongU ? spanV : spanU;
+
+  const laneW = round2(randRange(rng, opts.laneRange[0], opts.laneRange[1]));
+  const contD = 2.4;
+  const rowPitch = contD + laneW;
+  const rowCount = Math.max(1, Math.min(opts.maxRows, Math.floor((acrossSpan + laneW) / rowPitch)));
+  const totAcross = rowCount * contD + (rowCount - 1) * laneW;
+
+  const colCount = Math.max(
+    1,
+    Math.min(opts.maxCols, Math.floor((alongSpan + opts.colSpanPad) / opts.colStep))
+  );
+  const startAlong = -((colCount - 1) * opts.colStep) * 0.5;
+  const allowSkip =
+    opts.skipOnlyIfCellsAbove === undefined || rowCount * colCount > opts.skipOnlyIfCellsAbove;
+
+  for (let r = 0; r < rowCount; r++) {
+    const acrossOff = -totAcross * 0.5 + contD * 0.5 + r * rowPitch;
+    for (let c = 0; c < colCount; c++) {
+      if (allowSkip && rng() < opts.skipChance) continue;
+      const alongOff = startAlong + c * opts.colStep;
+      opts.placeContainer(
+        midU + (rowsAlongU ? alongOff : acrossOff),
+        midV + (rowsAlongU ? acrossOff : alongOff),
+        rowsAlongU ? 0 : Math.PI * 0.5
+      );
+    }
+  }
+
+  if (opts.cornerPiers) {
+    const { inset, minAlongOffset, minAcrossOffset, placePier } = opts.cornerPiers;
+    const pierAlong = Math.max(minAlongOffset, alongSpan * 0.5 - inset);
+    const pierAcross = Math.max(minAcrossOffset, acrossSpan * 0.5 - inset);
+    for (const sA of [-1, 1]) {
+      for (const sB of [-1, 1]) {
+        placePier(
+          midU + (rowsAlongU ? sA * pierAlong : sB * pierAcross),
+          midV + (rowsAlongU ? sB * pierAcross : sA * pierAlong)
+        );
+      }
+    }
+  }
+}
+
+export interface SteppedTowerOptions {
+  centerU: number;
+  centerV: number;
+  effU: number;
+  effV: number;
+  towerU: number;
+  towerV: number;
+  minWingSpan: number;
+  towerHeightRange: readonly [number, number];
+  podiumHeightRange: readonly [number, number];
+  shoulderHeight: (podiumH: number, rng: Rng) => number;
+  placeBuilding: BuildingPlaceFn;
+}
+
+export function placeSteppedTowerFootprint(
+  rng: Rng,
+  opts: SteppedTowerOptions
+): boolean {
+  const { centerU, centerV, effU, effV, towerU, towerV, minWingSpan, placeBuilding } = opts;
+  const podiumAV = round2(effV - towerV - SEAM);
+  const shoulderU = round2(effU - towerU - SEAM);
+  if (podiumAV < minWingSpan || shoulderU < minWingSpan) return false;
+
+  const flipU = rng() < 0.5 ? 1 : -1;
+  const flipV = rng() < 0.5 ? 1 : -1;
+  const seamIds = new Set<string>();
+
+  const towerCenterU = centerU + flipU * (effU * 0.5 - towerU * 0.5);
+  const towerCenterV = centerV + flipV * (effV * 0.5 - towerV * 0.5);
+  const tower = placeBuilding(
+    towerCenterU,
+    towerCenterV,
+    towerU,
+    towerV,
+    randRange(rng, opts.towerHeightRange[0], opts.towerHeightRange[1])
+  );
+  if (!tower) return false;
+  seamIds.add(tower.id);
+
+  const podiumH = randRange(rng, opts.podiumHeightRange[0], opts.podiumHeightRange[1]);
+  const podiumA = placeBuilding(
+    centerU,
+    centerV - flipV * (effV * 0.5 - podiumAV * 0.5),
+    effU,
+    podiumAV,
+    podiumH,
+    seamIds
+  );
+  if (podiumA) seamIds.add(podiumA.id);
+
+  const shoulderH = opts.shoulderHeight(podiumH, rng);
+  const shoulder = placeBuilding(
+    centerU - flipU * (effU * 0.5 - shoulderU * 0.5),
+    towerCenterV,
+    shoulderU,
+    towerV,
+    shoulderH,
+    seamIds
+  );
+  if (shoulder) seamIds.add(shoulder.id);
+  return true;
 }
 
 export function orientInscribedRect(

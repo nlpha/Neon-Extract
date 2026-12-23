@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { createDustWispTexture } from '../textures/propTextures.js';
 import type { DustWispEntry, LightAnchor, MapResourceTracker } from './MeshGeometryUtils.js';
 
+export interface LightPoolSpec {
+  maxCount: number;
+  color: number;
+  intensity: number;
+  distance: number;
+  decay: number;
+}
+
 export class AtmosphereController {
   public readonly sodiumAnchors: LightAnchor[] = [];
   public readonly vaultAnchors: LightAnchor[] = [];
@@ -14,6 +22,26 @@ export class AtmosphereController {
   private lastLightFocusZ = Number.NaN;
   private dustTimeSec = 0;
   private dustWisps: DustWispEntry[] = [];
+
+  public initLightPools(
+    group: THREE.Group,
+    opts: { sodium: LightPoolSpec; vault: LightPoolSpec }
+  ): void {
+    const populate = (
+      anchors: readonly LightAnchor[],
+      pool: THREE.PointLight[],
+      spec: LightPoolSpec
+    ): void => {
+      const count = Math.min(spec.maxCount, anchors.length);
+      for (let i = 0; i < count; i++) {
+        const pt = new THREE.PointLight(spec.color, spec.intensity, spec.distance, spec.decay);
+        group.add(pt);
+        pool.push(pt);
+      }
+    };
+    populate(this.sodiumAnchors, this.sodiumLightPool, opts.sodium);
+    populate(this.vaultAnchors, this.vaultLightPool, opts.vault);
+  }
 
   private assignClosestLights(
     anchors: LightAnchor[],

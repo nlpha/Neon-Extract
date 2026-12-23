@@ -1,4 +1,5 @@
-import { obbsStrictOverlap, type OBB2D } from '../../geometry.js';
+import { paddedObbOverlap, type OBB2D } from '../../geometry.js';
+export { paddedObbOverlap };
 import {
   STORY_HEIGHT_M,
   type CardinalSide,
@@ -143,14 +144,6 @@ export interface FrameFace {
   tx: number;
   tz: number;
   span: number;
-}
-
-export function paddedObbOverlap(a: OBB2D, b: OBB2D, pad: number): boolean {
-  return obbsStrictOverlap(
-    { ...a, halfW: a.halfW + pad * 0.5, halfD: a.halfD + pad * 0.5 },
-    { ...b, halfW: b.halfW + pad * 0.5, halfD: b.halfD + pad * 0.5 },
-    1e-3
-  );
 }
 
 /** Extracts the 4 cardinal faces of a LocalFrame footprint (local +U = (cos, -sin), +V = (sin, cos)). */

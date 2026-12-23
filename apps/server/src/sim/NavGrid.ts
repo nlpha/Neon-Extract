@@ -4,6 +4,7 @@ import {
   clampInt,
   collectMapFloors,
   doorToColliderBlock,
+  findNearestWalkableCell,
   getBlockAABB,
   getBlockOBB,
   gridToWorld,
@@ -18,6 +19,13 @@ import {
 
 const NAV_CLEARANCE_R = 0.52;
 const SERVER_NAV_CELL_M = 1.0;
+const OCTILE_K = Math.SQRT2 - 2;
+
+function octileDistance(dx: number, dz: number): number {
+  const adx = Math.abs(dx);
+  const adz = Math.abs(dz);
+  return adx + adz + OCTILE_K * (adx < adz ? adx : adz);
+}
 
 interface NavDoorEntry {
   door: MapDoor;
@@ -321,26 +329,6 @@ export class NavGrid {
     return g.blocked[row * g.cols + col] === 0;
   }
 
-  private findNearestWalkableIdx(g: RasterizedGrid, wx: number, wz: number): number | null {
-    const start = worldToGrid(wx, wz, g);
-    const sIdx = start.row * g.cols + start.col;
-    if (g.blocked[sIdx] === 0) return sIdx;
-
-    for (let r = 1; r <= 4; r++) {
-      for (let dr = -r; dr <= r; dr++) {
-        for (let dc = -r; dc <= r; dc++) {
-          const nc = start.col + dc;
-          const nr = start.row + dr;
-          if (nc >= 0 && nc < g.cols && nr >= 0 && nr < g.rows) {
-            const idx = nr * g.cols + nc;
-            if (g.blocked[idx] === 0) return idx;
-          }
-        }
-      }
-    }
-    return null;
-  }
-
   public findPath(
     startX: number,
     startZ: number,
@@ -349,9 +337,13 @@ export class NavGrid {
     floor = 0
   ): Array<{ x: number; z: number }> {
     const g = this.getPlane(floor).walkableGrid;
-    const startIdx = this.findNearestWalkableIdx(g, startX, startZ);
-    const goalIdx = this.findNearestWalkableIdx(g, goalX, goalZ);
-    if (startIdx === null || goalIdx === null) return [];
+    const rawStart = worldToGrid(startX, startZ, g);
+    const rawGoal = worldToGrid(goalX, goalZ, g);
+    const startCell = findNearestWalkableCell(g.blocked, g.cols, rawStart.col, rawStart.row, 4);
+    const goalCell = findNearestWalkableCell(g.blocked, g.cols, rawGoal.col, rawGoal.row, 4);
+    if (!startCell || !goalCell) return [];
+    const startIdx = startCell.gz * g.cols + startCell.gx;
+    const goalIdx = goalCell.gz * g.cols + goalCell.gx;
     if (startIdx === goalIdx) return [{ x: goalX, z: goalZ }];
 
     const gScore = this.gScore;
@@ -366,15 +358,9 @@ export class NavGrid {
     }
     const sid = this.searchId;
 
-    const goalCol = goalIdx % g.cols;
-    const goalRow = (goalIdx - goalCol) / g.cols;
-    const octileK = Math.SQRT2 - 2;
-
-    const startCol = startIdx % g.cols;
-    const startRow = (startIdx - startCol) / g.cols;
-    const sdx = Math.abs(goalCol - startCol);
-    const sdy = Math.abs(goalRow - startRow);
-    const startH = sdx + sdy + octileK * (sdx < sdy ? sdx : sdy);
+    const goalCol = goalCell.gx;
+    const goalRow = goalCell.gz;
+    const startH = octileDistance(goalCol - startCell.gx, goalRow - startCell.gz);
 
     seenVersion[startIdx] = sid;
     gScore[startIdx] = 0;
@@ -401,9 +387,7 @@ export class NavGrid {
 
       const col = currentIdx % g.cols;
       const row = (currentIdx - col) / g.cols;
-      const cdx = Math.abs(goalCol - col);
-      const cdy = Math.abs(goalRow - row);
-      const curH = cdx + cdy + octileK * (cdx < cdy ? cdx : cdy);
+      const curH = octileDistance(goalCol - col, goalRow - row);
       if (curH < bestH) {
         bestH = curH;
         bestNodeIdx = currentIdx;
@@ -436,9 +420,7 @@ export class NavGrid {
           closed[nIdx] = 0;
           cameFrom[nIdx] = currentIdx;
           gScore[nIdx] = tentativeG;
-          const ndx = Math.abs(goalCol - nc);
-          const ndy = Math.abs(goalRow - nr);
-          const nH = ndx + ndy + octileK * (ndx < ndy ? ndx : ndy);
+          const nH = octileDistance(goalCol - nc, goalRow - nr);
           this.heapPush(nIdx, tentativeG + nH * 1.25);
         }
       }

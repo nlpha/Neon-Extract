@@ -5,21 +5,27 @@ import {
   BACKPACK_GRID_ROWS,
   BASE_PLAYER_HP,
   COMBAT_LOG_LINGER_SEC,
+  DOOR_REACH_PAD,
   DRONE_RADIUS_M,
   PLAYER_RADIUS_M,
   SECTOR_CYCLE_SEC,
   SHIELD_REGEN_DELAY_SEC,
   SIM_TICK_MS,
   SPAWN_PROTECT_SEC,
+  TRANSIT_OCCUPANCY_PAD,
   VAULT_RESTOCK_AT_SEC,
   buildRapierDoorColliders,
   buildRapierMapColliders,
-  circleIntersectsOBB,
   collectMapFloors,
   doorToColliderBlock,
   encodeDoorBits,
+  findNearestInteractableDoor,
+  findTransitAtPoint,
   getBlockOBB,
+  isPlayerBlockingDoorClose,
+  isPointInsideTransit,
   normalizeGridBackpack,
+  resolveTransitDestination,
   type ClientActionPacket,
   type ClientInputPacket,
   type CombatEventPacket,
@@ -112,9 +118,9 @@ export class SimulationWorld {
 
   private readonly doorHandles: RapierDoorHandle[];
   private readonly doorObbs: OBB2D[];
-  private readonly doorIndexById = new Map<string, number>();
   private doorBits: number[];
-  private readonly transitEntries: Array<{ shaft: EnterableTransitShaft; obb: OBB2D }> = [];
+  private readonly transitShafts: EnterableTransitShaft[] = [];
+  private readonly transitObbs: OBB2D[] = [];
   private readonly transitById = new Map<string, { shaft: EnterableTransitShaft; obb: OBB2D }>();
   private readonly pendingActionSounds: SoundEventPacket[] = [];
 
@@ -160,9 +166,10 @@ export class SimulationWorld {
       map.transits ??
       (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
     for (const shaft of allTransits) {
-      const entry = { shaft, obb: getBlockOBB(shaft) };
-      this.transitEntries.push(entry);
-      this.transitById.set(shaft.id, entry);
+      const obb = getBlockOBB(shaft);
+      this.transitShafts.push(shaft);
+      this.transitObbs.push(obb);
+      this.transitById.set(shaft.id, { shaft, obb });
     }
 
     this.simState = {
@@ -196,7 +203,6 @@ export class SimulationWorld {
       this.map.doors
     );
     this.doorObbs = (this.map.doors ?? []).map((d) => getBlockOBB(doorToColliderBlock(d)));
-    this.doorHandles.forEach((h, idx) => this.doorIndexById.set(h.door.id, idx));
     this.doorBits = encodeDoorBits(this.doorHandles.map((h) => h.isOpen));
     this.stepAllPhysicsWorlds();
 
@@ -566,17 +572,7 @@ export class SimulationWorld {
     const entry = this.transitById.get(transitId);
     if (!entry) return false;
     if (!entry.shaft.floors.includes(player.floor)) return false;
-    return circleIntersectsOBB(player.x, player.z, 0.35, entry.obb);
-  }
-
-  private resolveDefaultTransitDestination(shaft: EnterableTransitShaft, currentFloor: number): number | null {
-    const others = shaft.floors.filter((f) => f !== currentFloor);
-    if (others.length === 0) return null;
-    if (shaft.kind === 'ELEVATOR') {
-      const top = Math.max(...shaft.floors);
-      return currentFloor !== top ? top : shaft.floors[0];
-    }
-    return others[0];
+    return isPointInsideTransit(entry.shaft, player.x, player.z, TRANSIT_OCCUPANCY_PAD, entry.obb);
   }
 
   private startTransitForPlayer(
@@ -586,45 +582,41 @@ export class SimulationWorld {
   ): boolean {
     if (!player.alive || player.channelType !== 'NONE') return false;
 
-    let entry: { shaft: EnterableTransitShaft; obb: OBB2D } | undefined;
+    let shaft: EnterableTransitShaft | null = null;
     if (targetTransitId) {
       const cand = this.transitById.get(targetTransitId);
       if (
         cand &&
         cand.shaft.floors.includes(player.floor) &&
-        circleIntersectsOBB(player.x, player.z, 0.35, cand.obb)
+        isPointInsideTransit(cand.shaft, player.x, player.z, TRANSIT_OCCUPANCY_PAD, cand.obb)
       ) {
-        entry = cand;
+        shaft = cand.shaft;
       }
     } else {
-      for (const cand of this.transitEntries) {
-        if (!cand.shaft.floors.includes(player.floor)) continue;
-        if (circleIntersectsOBB(player.x, player.z, 0.35, cand.obb)) {
-          entry = cand;
-          break;
-        }
-      }
+      shaft = findTransitAtPoint(
+        { transits: this.transitShafts },
+        player.x,
+        player.z,
+        player.floor,
+        TRANSIT_OCCUPANCY_PAD,
+        this.transitObbs
+      );
     }
-    if (!entry) return false;
+    if (!shaft) return false;
 
-    const destFloor =
-      requestedFloor !== undefined &&
-      entry.shaft.floors.includes(requestedFloor) &&
-      requestedFloor !== player.floor
-        ? requestedFloor
-        : this.resolveDefaultTransitDestination(entry.shaft, player.floor);
+    const destFloor = resolveTransitDestination(shaft, player.floor, requestedFloor);
     if (destFloor === null) return false;
 
     player.channelType = 'FLOOR_TRANSIT';
     player.channelTotalMs = FLOOR_TRANSIT_MS;
     player.channelRemainingMs = FLOOR_TRANSIT_MS;
-    player.pendingTransitId = entry.shaft.id;
+    player.pendingTransitId = shaft.id;
     player.pendingTransitFloor = destFloor;
     player.openContainerId = null;
 
     this.pendingActionSounds.push({
-      x: entry.shaft.x,
-      z: entry.shaft.z,
+      x: shaft.x,
+      z: shaft.z,
       floor: player.floor,
       type: 'FLOOR_TRANSIT',
     });
@@ -657,7 +649,7 @@ export class SimulationWorld {
     const entry = this.transitById.get(player.pendingTransitId);
     const destFloor = player.pendingTransitFloor;
     if (!entry || !entry.shaft.floors.includes(destFloor)) return;
-    if (!circleIntersectsOBB(player.x, player.z, 0.4, entry.obb)) return;
+    if (!isPointInsideTransit(entry.shaft, player.x, player.z, 0.4, entry.obb)) return;
 
     this.setPlayerFloor(player, destFloor);
     this.pendingActionSounds.push({
@@ -670,47 +662,30 @@ export class SimulationWorld {
 
   private toggleDoorForPlayer(player: PlayerSession, targetDoorId?: string): boolean {
     if (!player.alive || this.doorHandles.length === 0) return false;
-    const reachPad = 2.65;
 
-    let chosenIdx = -1;
-    if (targetDoorId) {
-      const idx = this.doorIndexById.get(targetDoorId);
-      if (idx === undefined) return false;
-      if (this.doorHandles[idx].door.floor !== player.floor) return false;
-      if (!circleIntersectsOBB(player.x, player.z, reachPad, this.doorObbs[idx])) {
-        return false;
-      }
-      chosenIdx = idx;
-    } else {
-      let bestDist = Infinity;
-      for (let i = 0; i < this.doorHandles.length; i++) {
-        if (this.doorHandles[i].door.floor !== player.floor) continue;
-        if (!circleIntersectsOBB(player.x, player.z, reachPad, this.doorObbs[i])) continue;
-        const d = Math.hypot(this.doorHandles[i].door.x - player.x, this.doorHandles[i].door.z - player.z);
-        if (d < bestDist) {
-          bestDist = d;
-          chosenIdx = i;
-        }
-      }
-    }
+    const match = findNearestInteractableDoor(this.map, player.x, player.z, player.floor, {
+      reachPad: DOOR_REACH_PAD,
+      targetDoorId,
+      doorObbs: this.doorObbs,
+    });
+    if (!match) return false;
 
-    if (chosenIdx === -1) return false;
-    const handle = this.doorHandles[chosenIdx];
+    const handle = this.doorHandles[match.index];
     if (handle.door.lockKind !== 'NONE') return false;
 
     const nextOpen = !handle.isOpen;
     if (!nextOpen) {
-      const doorObb = this.doorObbs[chosenIdx];
+      const doorObb = this.doorObbs[match.index];
       const doorFloor = handle.door.floor;
       for (const p of this.players.values()) {
         if (!p.alive || p.floor !== doorFloor) continue;
-        if (circleIntersectsOBB(p.x, p.z, PLAYER_RADIUS_M + 0.08, doorObb)) {
+        if (isPlayerBlockingDoorClose(handle.door, p.x, p.z, PLAYER_RADIUS_M, doorObb)) {
           return false;
         }
       }
       for (const d of this.drones.values()) {
         if (!d.alive || d.floor !== doorFloor) continue;
-        if (circleIntersectsOBB(d.x, d.z, DRONE_RADIUS_M + 0.08, doorObb)) {
+        if (isPlayerBlockingDoorClose(handle.door, d.x, d.z, DRONE_RADIUS_M, doorObb)) {
           return false;
         }
       }
