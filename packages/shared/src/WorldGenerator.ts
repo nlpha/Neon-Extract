@@ -48,7 +48,7 @@ export interface WorldGenOptions {
 }
 
 /**
- * Generates a deterministic 800m x 800m Outer Layer organic city layout (Phase 4A v3 / HK scale).
+ * Generates a deterministic 800m x 800m Outer Layer organic city layout.
  * - Always generated in canonical world orientation (Bulkhead on North -Z when present);
  *   `orientationDeg` is preserved as metadata for initial spawn camera yaw / future minimap HUD.
  * - Open at-grade ruined Highway & Freight Rail with intermittent wrecks/medians & natural intersections (NO overpasses).

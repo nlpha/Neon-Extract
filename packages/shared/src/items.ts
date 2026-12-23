@@ -468,7 +468,7 @@ export function getScaledWeaponStats(weaponId: string, tier: ItemTier = 1): Scal
 }
 
 /**
- * Locked v1.5 Damage Falloff Rule:
+ * Damage Falloff Rule:
  * 100% damage up to effRange, linear drop to 50% at 1.5x effRange, 0 beyond 1.5x effRange.
  */
 export function computeFalloffDamage(baseDamage: number, distance: number, effRange: number): number {

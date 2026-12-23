@@ -145,7 +145,6 @@ export class GameSession {
         void this.lobby.refresh();
       }
     );
-    this.hud.setMap(opts.mapDef);
 
     this.lobby = new LobbyUI(
       this.appEl,
@@ -433,7 +432,6 @@ export class GameSession {
     this.aimIndicator = new AimIndicator(nextMap);
     this.pipeline.scene.add(this.mapRenderer.group, this.aimIndicator.group);
     this.prediction = await PredictionEngine.create(nextMap);
-    this.hud.setMap(nextMap);
     this.devTools?.setMap(nextMap, isLocalSandbox);
   }
 

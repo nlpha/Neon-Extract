@@ -733,7 +733,7 @@ export function buildEnterableBuildings(
         appendTransitChamberVisuals(tr, baseY, unitBox, frameParts);
       }
 
-      // Legacy solid-core fallback (e.g. single-floor ShowcaseMap fixture without hollow core walls)
+      // Solid-core fallback for enterables without walk-in transit shafts
       if (eb.core && (!eb.transits || eb.transits.length === 0) && fl.floor === 0) {
         const c = eb.core;
         const coreBlk = blockById.get(c.id);

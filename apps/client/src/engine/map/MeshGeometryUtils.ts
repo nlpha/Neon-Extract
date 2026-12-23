@@ -6,7 +6,6 @@ import {
   obbsStrictOverlap,
   type AABB2D,
   type MapColliderBlock,
-  type MapDefinition,
 } from '@neon-extract/shared';
 import type { AssetLoader } from '../AssetLoader.js';
 
@@ -19,7 +18,6 @@ export interface MapResourceTracker {
 
 export const METERS_PER_TILE_128 = 6.4; // 128px / 6.4m = 20 px/m uniform texel density
 export const METERS_PER_TILE_64 = 3.2; // 64px / 3.2m = 20 px/m uniform texel density
-export const SIDEWALK_HEIGHT_M = 0.15;
 
 export interface ExtractVisual {
   zoneId: string;
@@ -191,30 +189,6 @@ export interface PartSpec {
 
 export const BUILDING_SHADE_PALETTE = [0xdbe2ea, 0xe4e9ef, 0xedf1f5, 0xf7f8fa, 0xe8eaed] as const;
 
-export const RESERVED_PHASE45_PADS: ReadonlyArray<{ x: number; z: number; w: number; d: number }> = [
-  { x: 0, z: 0, w: 20, d: 16 },
-  { x: -62, z: -58, w: 18, d: 14 },
-  { x: 62, z: 58, w: 18, d: 14 },
-];
-
-export const SHOWCASE_RESERVED_PADS: ReadonlyArray<{ x: number; z: number; w: number; d: number }> = [
-  { x: 0, z: 24, w: 16, d: 12 },
-];
-
-export function getReservedPadsForMap(
-  map: MapDefinition
-): ReadonlyArray<{ x: number; z: number; w: number; d: number }> {
-  if (map.reservedMegaBuildings !== undefined) {
-    return map.reservedMegaBuildings.map((p) => ({
-      x: p.x,
-      z: p.z,
-      w: p.width,
-      d: p.depth,
-    }));
-  }
-  return map.id === 'showcase_v1' ? SHOWCASE_RESERVED_PADS : RESERVED_PHASE45_PADS;
-}
-
 export function hashBlockId(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) {
@@ -379,32 +353,6 @@ export function applyCylinderWorldUVs(
   uv.needsUpdate = true;
 }
 
-export function subtractIntervals(
-  baseStart: number,
-  baseEnd: number,
-  cuts: Array<[number, number]>
-): Array<[number, number]> {
-  if (baseEnd - baseStart <= 0.05) return [];
-  let segments: Array<[number, number]> = [[baseStart, baseEnd]];
-  for (let c = 0; c < cuts.length; c++) {
-    const [cs, ce] = cuts[c];
-    if (ce <= cs) continue;
-    const next: Array<[number, number]> = [];
-    for (let s = 0; s < segments.length; s++) {
-      const [ss, se] = segments[s];
-      if (ce <= ss || cs >= se) {
-        next.push([ss, se]);
-      } else {
-        if (cs - ss > 0.05) next.push([ss, cs]);
-        if (se - ce > 0.05) next.push([ce, se]);
-      }
-    }
-    segments = next;
-    if (segments.length === 0) break;
-  }
-  return segments;
-}
-
 export function segmentIntersectsAABB3D(
   p0: THREE.Vector3,
   p1: THREE.Vector3,
@@ -537,58 +485,6 @@ export function mapGlbMaterialToPool(matName: string, isVehicle: boolean): numbe
   if (n.includes('trim') || n === 'metal') return POOL_ALLOY;
   if (n.includes('metaldark')) return POOL_DARK_STEEL;
   return isVehicle ? POOL_DARK_STEEL : POOL_ALLOY;
-}
-
-export function isClearOfBlocks(
-  blockAABBs: readonly AABB2D[],
-  x: number,
-  z: number,
-  padRadius: number
-): boolean {
-  for (let i = 0; i < blockAABBs.length; i++) {
-    const b = blockAABBs[i];
-    if (
-      x + padRadius > b.minX &&
-      x - padRadius < b.maxX &&
-      z + padRadius > b.minZ &&
-      z - padRadius < b.maxZ
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-export function isClearOfZones(
-  map: MapDefinition,
-  x: number,
-  z: number,
-  padRadius: number
-): boolean {
-  for (const zZone of map.zones) {
-    const d = Math.hypot(x - zZone.x, z - zZone.z);
-    if (d < zZone.radius + padRadius) return false;
-  }
-  return true;
-}
-
-export function isClearOfReservedPads(
-  map: MapDefinition,
-  minX: number,
-  maxX: number,
-  minZ: number,
-  maxZ: number
-): boolean {
-  for (const pad of getReservedPadsForMap(map)) {
-    const pMinX = pad.x - pad.w * 0.5;
-    const pMaxX = pad.x + pad.w * 0.5;
-    const pMinZ = pad.z - pad.d * 0.5;
-    const pMaxZ = pad.z + pad.d * 0.5;
-    if (maxX > pMinX && minX < pMaxX && maxZ > pMinZ && minZ < pMaxZ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**

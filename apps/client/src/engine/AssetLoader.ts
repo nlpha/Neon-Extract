@@ -13,8 +13,8 @@ export interface AssetManifestEntry {
 
 /**
  * Active `.glb` asset manifest preloaded at client boot.
- * Legacy Kenney CC0 placeholders were removed; add Phase 5 custom `.glb` entries here
- * keyed by their cityscape `meshId` (see `CITYSCAPE_ASSET_SLOTS` in `AssetCatalog.ts`).
+ * Add custom `.glb` entries here keyed by their cityscape `meshId`
+ * (see `CITYSCAPE_ASSET_SLOTS` in `AssetCatalog.ts`).
  */
 export const CLIENT_ASSET_MANIFEST: AssetManifestEntry[] = [];
 

@@ -58,8 +58,6 @@ import {
 } from './MeshGeometryUtils.js';
 import type { OcclusionCutawaySystem } from './OcclusionCutawaySystem.js';
 
-export { pushRooftopGLB };
-
 export interface BuildingMaterialFactory {
   getOpaqueMat: (poolIdx: number, shadeIdx: number) => THREE.Material;
   makeGhostMat: (poolIdx: number, shadeIdx: number) => THREE.Material;
@@ -428,48 +426,6 @@ export function buildFullWallBuildings(
     receiveShadow: false,
   });
 
-  // Group flush-touching compound FULL_WALL wings via union-find (legacy axis-aligned maps only;
-  // organic 540m rotated OBB maps keep per-block cutaway granularity so rotated AABBs don't falsely merge).
-  const nItems = perBuildingParts.length;
-  const parent = new Int32Array(nItems);
-  for (let i = 0; i < nItems; i++) parent[i] = i;
-  const findRoot = (x: number): number => {
-    while (parent[x] !== x) {
-      parent[x] = parent[parent[x]];
-      x = parent[x];
-    }
-    return x;
-  };
-  if (!map.layout) {
-    for (let i = 0; i < nItems; i++) {
-      const a = perBuildingParts[i].aabb;
-      for (let j = i + 1; j < nItems; j++) {
-        const b = perBuildingParts[j].aabb;
-        if (
-          a.minX <= b.maxX + 0.15 &&
-          a.maxX >= b.minX - 0.15 &&
-          a.minZ <= b.maxZ + 0.15 &&
-          a.maxZ >= b.minZ - 0.15
-        ) {
-          const ri = findRoot(i);
-          const rj = findRoot(j);
-          if (ri !== rj) parent[rj] = ri;
-        }
-      }
-    }
-  }
-
-  const groupedItems = new Map<number, BuildingBuildItem[]>();
-  for (let i = 0; i < nItems; i++) {
-    const r = findRoot(i);
-    let list = groupedItems.get(r);
-    if (!list) {
-      list = [];
-      groupedItems.set(r, list);
-    }
-    list.push(perBuildingParts[i]);
-  }
-
   const isCylinderPool = (poolIdx: number): boolean =>
     poolIdx === POOL_PIPE ||
     poolIdx === POOL_CONCRETE_CYL ||
@@ -507,7 +463,8 @@ export function buildFullWallBuildings(
     return poolIdx;
   };
 
-  for (const groupWings of groupedItems.values()) {
+  for (const wing of perBuildingParts) {
+    const groupWings = [wing];
     const buckets = new Map<
       string,
       { poolIdx: number; shadeIdx: number; geos: THREE.BufferGeometry[] }

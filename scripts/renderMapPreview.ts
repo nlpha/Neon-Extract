@@ -626,7 +626,7 @@ function renderMapToSvg(
     const corpCol = CORP_ACCENT[layout.corpTheme].stroke;
 
     lines.push(
-      { text: 'PHASE 4B // ORGANIC CITY QA', color: corpCol, size: 16, bold: true },
+      { text: 'ORGANIC CITY QA', color: corpCol, size: 16, bold: true },
       { text: `Seed: ${layout.seed}`, color: '#e2e8f0', size: 13, bold: true },
       { text: `Corp Theme: ${layout.corpTheme}`, color: corpCol, size: 13, bold: true },
       { text: `Skeleton: ${layout.skeletonStyle}`, color: '#38bdf8', size: 12, bold: true },
@@ -780,8 +780,15 @@ function main(): void {
     return;
   }
 
-  const inputRel = args[0] ?? 'assets/maps/sector09_v1.json';
-  const outputRel = args[1] ?? 'docs/preview/sector09_blueprint.svg';
+  const inputRel = args[0];
+  if (!inputRel) {
+    const map = generateOuterLayerMap({ seed: 'alpha-1', corpTheme: 'KUROGANE', orientationDeg: 0 });
+    const outputPath = path.resolve(process.cwd(), 'docs/preview/organic_alpha-1_kurogane_0.svg');
+    const res = renderMapToSvg(map, outputPath);
+    console.log(`[map:preview] Generated default seed='alpha-1' -> ${outputPath} | ${res.valid ? 'PASS' : 'FAIL'} (${res.validateMs.toFixed(1)}ms)`);
+    return;
+  }
+  const outputRel = args[1] ?? 'docs/preview/map_blueprint.svg';
   const inputPath = path.resolve(process.cwd(), inputRel);
   const outputPath = path.resolve(process.cwd(), outputRel);
 

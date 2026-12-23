@@ -20,8 +20,6 @@ import {
   OUTER_LAYER_MAP_SIZE_M,
   SKELETON_STYLES,
   doorToColliderBlock,
-  isAxisAlignedRotation,
-  isOctantRotation,
   type MapDefinition,
   type MapValidationResult,
   type MapZone,
@@ -153,7 +151,6 @@ function isAabbOutsideBounds(aabb: AABB2D, halfW: number, halfD: number, tol = 1
   );
 }
 
-const VALID_ENTRY_SIDES = new Set<string>(['N', 'S', 'E', 'W']);
 const VALID_CORP_THEMES = new Set<string>(CORP_THEMES);
 const VALID_ARCHETYPES = new Set<string>(['STREET', 'COMPOUND']);
 const VALID_ARTERY_KINDS = new Set<string>(['HIGHWAY', 'FREIGHT_RAIL']);
@@ -172,7 +169,6 @@ function validateBlockOverlaps(
   map: MapDefinition,
   halfW: number,
   halfD: number,
-  isOrganicLayout: boolean,
   errors: string[]
 ): FullWallEntry[] {
   const fullWalls: FullWallEntry[] = [];
@@ -185,18 +181,6 @@ function validateBlockOverlaps(
 
     if (!Number.isFinite(block.rotationY)) {
       errors.push(`Block '${block.id}' has non-finite rotationY`);
-    } else if (!isOrganicLayout) {
-      if (block.coverType === 'FULL_WALL') {
-        if (!isAxisAlignedRotation(block.rotationY)) {
-          errors.push(
-            `FULL_WALL block '${block.id}' rotationY=${block.rotationY} must be axis-aligned (0 or Math.PI/2)`
-          );
-        }
-      } else if (!isOctantRotation(block.rotationY)) {
-        errors.push(
-          `Block '${block.id}' rotationY=${block.rotationY} must align to 8 octant directions (k * Math.PI/4)`
-        );
-      }
     }
 
     if (block.coverType === 'FULL_WALL' && block.visualHeight < 3.0) {
@@ -223,7 +207,7 @@ function validateBlockOverlaps(
     for (let j = i + 1; j < fullWalls.length; j++) {
       if (fullWalls[i].floor !== fullWalls[j].floor) continue;
       if (!aabbStrictOverlap(fullWalls[i].aabb, fullWalls[j].aabb)) continue;
-      if (!isOrganicLayout || obbsStrictOverlap(fullWalls[i].obb, fullWalls[j].obb, 1e-2)) {
+      if (obbsStrictOverlap(fullWalls[i].obb, fullWalls[j].obb, 1e-2)) {
         errors.push(`FULL_WALL blocks '${fullWalls[i].id}' and '${fullWalls[j].id}' overlap`);
       }
     }
@@ -433,52 +417,6 @@ function validateSchemaAndBounds(
   errors: string[]
 ): { spawns: MapZone[]; extracts: MapZone[] } {
   validateOrganicLayout(map, halfW, halfD, errors);
-
-  const districtIds = new Set<string>();
-  if (map.districts) {
-    for (const dist of map.districts) {
-      if (districtIds.has(dist.id)) errors.push(`Duplicate district id '${dist.id}'`);
-      districtIds.add(dist.id);
-      if (dist.dangerTier !== 1 && dist.dangerTier !== 2 && dist.dangerTier !== 3 && dist.dangerTier !== 4) {
-        errors.push(`District '${dist.id}' has invalid dangerTier ${dist.dangerTier}`);
-      }
-      const { minX, maxX, minZ, maxZ } = dist.bounds;
-      if (!(minX < maxX && minZ < maxZ)) errors.push(`District '${dist.id}' has degenerate bounds`);
-      if (isAabbOutsideBounds(dist.bounds, halfW, halfD, 1e-4)) {
-        errors.push(`District '${dist.id}' lies outside map bounds`);
-      }
-    }
-  }
-
-  if (map.reservedMegaBuildings) {
-    const padIds = new Set<string>();
-    for (const pad of map.reservedMegaBuildings) {
-      if (padIds.has(pad.buildingId)) {
-        errors.push(`Duplicate reservedMegaBuildings id '${pad.buildingId}'`);
-      }
-      padIds.add(pad.buildingId);
-      if (!(pad.width > 0 && pad.depth > 0)) {
-        errors.push(`Reserved pad '${pad.buildingId}' must have positive width and depth`);
-      }
-      const padBounds: AABB2D = {
-        minX: pad.x - pad.width * 0.5,
-        maxX: pad.x + pad.width * 0.5,
-        minZ: pad.z - pad.depth * 0.5,
-        maxZ: pad.z + pad.depth * 0.5,
-      };
-      if (isAabbOutsideBounds(padBounds, halfW, halfD, 1e-4)) {
-        errors.push(`Reserved pad '${pad.buildingId}' lies outside map bounds`);
-      }
-      if (map.districts && map.districts.length > 0 && !districtIds.has(pad.districtId)) {
-        errors.push(`Reserved pad '${pad.buildingId}' references unknown districtId '${pad.districtId}'`);
-      }
-      for (const side of pad.entrySides) {
-        if (!VALID_ENTRY_SIDES.has(side)) {
-          errors.push(`Reserved pad '${pad.buildingId}' has invalid entrySide '${side}'`);
-        }
-      }
-    }
-  }
 
   const spawns = map.zones.filter((z) => z.type === 'SPAWN_AIRLOCK');
   const extracts = map.zones.filter((z) => z.type === 'EXTRACTION_PAD');
@@ -816,9 +754,8 @@ export function validateMap(map: MapDefinition): MapValidationResult {
   const errors: string[] = [];
   const halfW = map.bounds.width * 0.5;
   const halfD = map.bounds.depth * 0.5;
-  const isOrganicLayout = Boolean(map.layout);
 
-  const fullWalls = validateBlockOverlaps(map, halfW, halfD, isOrganicLayout, errors);
+  const fullWalls = validateBlockOverlaps(map, halfW, halfD, errors);
   const { spawns, extracts } = validateSchemaAndBounds(map, halfW, halfD, errors);
   validateEnterablesAndDoors(map, halfW, halfD, fullWalls, errors);
   validateConnectivity(map, spawns, extracts, errors);

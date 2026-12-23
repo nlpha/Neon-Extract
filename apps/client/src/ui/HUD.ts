@@ -2,12 +2,10 @@ import {
   NEURAL_OS_CHIPS,
   SUBDERMALS,
   WEAPONS,
-  findDistrictAt,
   formatFloorLabel,
   type ClientActionPacket,
   type ContainerSyncPacket,
   type InventorySyncPacket,
-  type MapDefinition,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 import { RaidModals } from './RaidModals.js';
@@ -100,7 +98,6 @@ export class HUD {
 
   private threatPips: HTMLDivElement[] = [];
   private readonly dom = new DomWriter();
-  private activeMap: MapDefinition | null = null;
 
   public get inventoryOpen(): boolean {
     return this.modals.inventoryOpen;
@@ -228,14 +225,6 @@ export class HUD {
     });
   }
 
-  public setMap(map: MapDefinition | null): void {
-    this.activeMap = map;
-    if (!map?.districts || map.districts.length === 0) {
-      this.dom.setClassName(this.districtPillEl, 'district-pill hidden');
-      this.dom.setText(this.districtPillEl, '');
-    }
-  }
-
   public showRaidHud(): void {
     this.postRaidEl.classList.add('hidden');
     this.hudEl.classList.remove('hidden');
@@ -311,14 +300,7 @@ export class HUD {
       `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
     );
 
-    const dist = this.activeMap ? findDistrictAt(this.activeMap, snap.self.x, snap.self.z) : null;
-    if (dist) {
-      this.dom.setClassName(this.districtPillEl, `district-pill tier-${dist.dangerTier}`);
-      this.dom.setText(
-        this.districtPillEl,
-        curFloor > 0 ? `${dist.name} • ${floorTag}` : `${dist.name} • T${dist.dangerTier}`
-      );
-    } else if (curFloor > 0) {
+    if (curFloor > 0) {
       this.dom.setClassName(
         this.districtPillEl,
         `district-pill tier-${curFloor > 1 ? 3 : 2}`

@@ -51,7 +51,7 @@ function clampInt(v: number, min: number, max: number): number {
  * Exact CPU 2D Visibility Polygon rendered into a 384x384 offscreen CanvasTexture
  * centered on the player. FULL_WALL and MID_COVER blocks cast FOV shadows; LOW_COVER does not.
  * Uses 8-dir OBB segments for rotated MID_COVER and 16m spatial bucketing (~45m query radius)
- * so extraction stays fast on 400m x 400m maps.
+ * so extraction stays fast on 800m x 800m maps.
  */
 export class VisibilitySystem {
   public readonly maskHalfSize = 38;

@@ -7,7 +7,6 @@ export const PING_INTERVAL_MS = 2000;
 export const SECTOR_CYCLE_SEC = 900; // 15 minutes
 export const VAULT_RESTOCK_AT_SEC = 450; // 7:30 midpoint restock
 export const LATE_JOIN_LOCK_SEC = 120; // Final 2 minutes route to fresh instance
-export const TARGET_ACTIVE_THREATS = 16; // Balanced for 160m x 160m Sector 09
 
 export const DEFAULT_FOV_DEG = 115;
 export const DEFAULT_FOV_RANGE_M = 30;
@@ -25,9 +24,8 @@ export const COMBAT_LOG_LINGER_SEC = 10;
 export const SPAWN_PROTECT_SEC = 3;
 export const NEURAL_CACHE_CHANNEL_SEC = 2;
 
-// Phase 2 inventory, consumables, market & anti-camp constants
+// Inventory, consumables & market constants
 export const STASH_SIZE = 32;
-export const BACKPACK_SIZE = 8;
 export const BACKPACK_GRID_COLS = 6;
 export const BACKPACK_GRID_ROWS = 5;
 export const CONSUMABLE_MAX_STACK = 3;
@@ -36,9 +34,6 @@ export const MED_STIM_CHANNEL_SEC = 2.0;
 export const SHIELD_CELL_RESTORE = 50;
 export const SHIELD_CELL_CHANNEL_SEC = 1.5;
 export const MARKET_ROTATION_SEC = 900;
-export const AIRLOCK_CAMP_RADIUS_M = 12;
-export const AIRLOCK_CAMP_GRACE_SEC = 4;
-export const AIRLOCK_SPAWN_GRACE_SEC = 10;
 
 // Gameplay physics & entity baseline constants
 export const BASE_PLAYER_SPEED_MPS = 5.6;

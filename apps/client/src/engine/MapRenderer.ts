@@ -1,10 +1,5 @@
 import * as THREE from 'three';
-import {
-  getBlockAABB,
-  type AABB2D,
-  type ExtractionZoneState,
-  type MapDefinition,
-} from '@neon-extract/shared';
+import type { ExtractionZoneState, MapDefinition } from '@neon-extract/shared';
 import type { AssetLoader } from './AssetLoader.js';
 import type { SharedShaderUniforms } from './Shaders.js';
 import { AtmosphereController } from './map/AtmosphereController.js';
@@ -20,10 +15,6 @@ import { OcclusionCutawaySystem } from './map/OcclusionCutawaySystem.js';
 import { buildOrganicLayoutLayer } from './map/OrganicLayoutBuilder.js';
 import {
   buildGround,
-  buildReservedPads,
-  buildSidewalkPlinths,
-  buildStreetFurnitureAndLights,
-  buildStreetMarkings,
   buildZones,
   type StreetLayerBuilderContext,
 } from './map/StreetLayerBuilder.js';
@@ -45,7 +36,6 @@ export class MapRenderer {
   private readonly ownedTextures: THREE.Texture[] = [];
   private readonly ownedInstancedMeshes: THREE.InstancedMesh[] = [];
 
-  private readonly blockAABBs: AABB2D[] = [];
   private disposed = false;
 
   private readonly tracker: MapResourceTracker = {
@@ -68,12 +58,6 @@ export class MapRenderer {
   };
 
   constructor(map: MapDefinition, sharedUniforms: SharedShaderUniforms, assetLoader?: AssetLoader) {
-    for (const b of map.blocks) {
-      if (b.coverType !== 'DECOR_ONLY') {
-        this.blockAABBs.push(getBlockAABB(b));
-      }
-    }
-
     const textures = createMapTextureSet(this.tracker);
 
     const shadowProxyMat = this.tracker.trackMat(
@@ -102,7 +86,6 @@ export class MapRenderer {
       group: this.group,
       tracker: this.tracker,
       assetLoader,
-      blockAABBs: this.blockAABBs,
       cutaway: this.cutaway,
       atmosphere: this.atmosphere,
       extractVisuals: this.extractVisuals,
@@ -114,8 +97,6 @@ export class MapRenderer {
     buildGround(ctx, map, sharedUniforms, shadowProxyMat, textures);
     if (map.layout) {
       buildOrganicLayoutLayer(ctx, map, sharedUniforms, textures);
-    } else {
-      buildSidewalkPlinths(ctx, map, sharedUniforms, textures);
     }
     buildFullWallBuildings(
       ctx,
@@ -127,15 +108,8 @@ export class MapRenderer {
       unitPlane
     );
     buildEnterableBuildings(ctx, map, sharedUniforms, shadowProxyMat, unitBox, textures);
-    buildCovers(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);
-    if (!map.layout) {
-      buildReservedPads(ctx, map, sharedUniforms);
-      buildStreetMarkings(ctx, map, sharedUniforms);
-    }
+    buildCovers(ctx, map, sharedUniforms, unitBox);
     buildZones(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);
-    if (!map.layout) {
-      buildStreetFurnitureAndLights(ctx, map, sharedUniforms, unitBox, unitCylinder, textures);
-    }
     this.atmosphere.buildDustWisps(this.group, this.tracker);
     this.atmosphere.updatePooledLights(0, 0);
   }

@@ -84,75 +84,7 @@ export type CompoundEntryKind = 'GATE' | 'BREACH';
 export type CompoundTier = 'STANDARD' | 'LARGE' | 'GIANT';
 export type ObjectiveAnchorKind = 'COMPOUND_CORE' | 'UTILITY_HUB' | 'CHECKPOINT' | 'TRANSIT';
 
-/** Locked to axis-aligned rotations for legacy FULL_WALL blocks. */
-export type AxisRotationY = 0 | 1.5707963267948966; // 0 or Math.PI / 2
-
-export const OCTANT_ROTATIONS = [
-  0,
-  0.7853981633974483,
-  1.5707963267948966,
-  2.356194490192345,
-  3.141592653589793,
-  3.9269908169872414,
-  4.71238898038469,
-  5.497787143782138,
-] as const;
-
-export type OctantRotationY = (typeof OCTANT_ROTATIONS)[number];
-
-const TWO_PI = Math.PI * 2;
-
-function normalizePositiveAngle(rad: number): number {
-  if (!Number.isFinite(rad)) return Number.NaN;
-  const mod = ((rad % TWO_PI) + TWO_PI) % TWO_PI;
-  return Math.abs(mod - TWO_PI) < 1e-4 ? 0 : mod;
-}
-
-/** True if rotation matches 0 or Math.PI / 2 (strict legacy FULL_WALL axis alignment). */
-export function isAxisAlignedRotation(rad: number): boolean {
-  const norm = normalizePositiveAngle(rad);
-  if (!Number.isFinite(norm)) return false;
-  return Math.abs(norm) < 1e-4 || Math.abs(norm - Math.PI / 2) < 1e-4;
-}
-
-/** True if rotation matches one of the 8 octant directions k * Math.PI / 4. */
-export function isOctantRotation(rad: number): boolean {
-  const norm = normalizePositiveAngle(rad);
-  if (!Number.isFinite(norm)) return false;
-  const step = Math.PI / 4;
-  const k = Math.round(norm / step) % 8;
-  return Math.abs(norm - k * step) < 1e-4;
-}
-
-/** Snaps any angle (rad) to the nearest 8-direction octant rotation. */
-export function snapToOctantRotation(rad: number): OctantRotationY {
-  const norm = normalizePositiveAngle(rad);
-  if (!Number.isFinite(norm)) return 0;
-  const idx = Math.round(norm / (Math.PI / 4)) % 8;
-  return OCTANT_ROTATIONS[idx < 0 ? idx + 8 : idx];
-}
-
 export type CardinalSide = 'N' | 'S' | 'E' | 'W';
-
-export interface MapDistrict {
-  id: string;
-  name: string;
-  dangerTier: 1 | 2 | 3 | 4;
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  lootTierWeights: { tier1: number; tier2: number; tier3: number; tier4: number };
-}
-
-export interface ReservedBuildingPad {
-  buildingId: string;
-  districtId: string;
-  x: number;
-  z: number;
-  width: number;
-  depth: number;
-  entrySides: CardinalSide[];
-  stories?: number;
-  visualHeight?: number;
-}
 
 export interface MapArtery {
   id: string;
@@ -450,8 +382,6 @@ export interface MapDefinition {
   bounds: { width: number; depth: number };
   navGridCellSize: number;
   layout?: MapLayoutMetadata;
-  districts?: MapDistrict[];
-  reservedMegaBuildings?: ReservedBuildingPad[];
   enterableBuildings?: EnterableBuilding[];
   doors?: MapDoor[];
   transits?: EnterableTransitShaft[];
@@ -498,26 +428,6 @@ export function decodeDoorBits(
     if (word === undefined) return d.initiallyOpen;
     return ((word >>> (i & 31)) & 1) === 1;
   });
-}
-
-export function findDistrictAt(map: MapDefinition, x: number, z: number): MapDistrict | null {
-  if (!map.districts || map.districts.length === 0) return null;
-  let best: MapDistrict | null = null;
-  let bestArea = Infinity;
-  for (const d of map.districts) {
-    const { minX, maxX, minZ, maxZ } = d.bounds;
-    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
-      const area = Math.max(0, maxX - minX) * Math.max(0, maxZ - minZ);
-      if (
-        area < bestArea - 1e-6 ||
-        (Math.abs(area - bestArea) <= 1e-6 && (!best || d.dangerTier > best.dangerTier))
-      ) {
-        best = d;
-        bestArea = area;
-      }
-    }
-  }
-  return best;
 }
 
 export interface MapValidationResult {

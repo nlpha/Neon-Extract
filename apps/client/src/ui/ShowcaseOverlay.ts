@@ -164,7 +164,7 @@ export class ShowcaseOverlay {
     header.style.cssText =
       'font-size:11px;color:#94a3b8;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(100,116,139,0.35);';
     header.innerHTML =
-      '<strong style="color:#e2e8f0;">PHASE 5 ASSET SLOT REGISTRY</strong><br/>Click any slot to inspect in 3D (Shift+Click to walk). Drop <code>&lt;id&gt;.glb</code> into <code>public/assets/models/</code> &amp; register in <code>CLIENT_ASSET_MANIFEST</code>.';
+      '<strong style="color:#e2e8f0;">ASSET SLOT REGISTRY</strong><br/>Click any slot to inspect in 3D (Shift+Click to walk). Drop <code>&lt;id&gt;.glb</code> into <code>public/assets/models/</code> &amp; register in <code>CLIENT_ASSET_MANIFEST</code>.';
     this.catalogDrawerEl.appendChild(header);
 
     for (const cat of CATEGORY_ORDER) {

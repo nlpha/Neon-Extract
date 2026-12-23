@@ -15,7 +15,7 @@ TypeScript ESM monorepo (`"type": "module"`, use `.js` extensions in relative TS
   * Shared: `npm --workspace=@neon-extract/shared exec -- node --import tsx --test src/__tests__/<file>.test.ts`
   * Server: `npm --workspace=@neon-extract/server exec -- node --import tsx --test src/__tests__/<file>.test.ts`
 * **Client typecheck only:** `npm --workspace=@neon-extract/client exec -- tsc --noEmit`
-* **Dev servers:** `npm run dev:server` (HTTP/WS on `:3001`, SQLite at `apps/server/data/neon-extract.sqlite`), `npm run dev:client` (Vite; query params: `?editor=1`, `?dev=1`, `?showcase=1`, `?seed=...&corp=...&rot=...`)
+* **Dev servers:** `npm run dev:server` (HTTP/WS on `:3001`, SQLite at `apps/server/data/neon-extract.sqlite`), `npm run dev:client` (Vite; query params: `?dev=1`, `?showcase=1`, `?seed=...&corp=...&rot=...`)
 * **Map preview SVGs:** `npm run map:preview` (`scripts/renderMapPreview.ts`)
 
 ## Workspace Map
@@ -41,10 +41,10 @@ TypeScript ESM monorepo (`"type": "module"`, use `.js` extensions in relative TS
 * **Procedural textures (`engine/textures/`):** `groundTextures.ts`, `wallTextures.ts`, `propTextures.ts`, `padTextures.ts`, `textureUtils.ts`
 * **Net & audio:** `net/NetClient.ts`, `net/ApiClient.ts`, `net/Prediction.ts`, `audio/SpatialAudio.ts`
 * **UI (`ui/`):** `HUD.ts`, `LobbyUI.ts`, `RaidModals.ts`, `GridBackpackWidget.ts`, `EquipmentDollWidget.ts`, `ShowcaseOverlay.ts`
-* **Editor & dev:** `editor/` (`MapEditor.ts`, `EditorUI.ts`, `BlueprintRenderer.ts`, `EditorPrefabs.ts`), `dev/` (`DevTools.ts`, `DevMinimap.ts`, `ScaleInspector.ts`)
+* **Dev:** `dev/` (`DevTools.ts`, `DevMinimap.ts`, `ScaleInspector.ts`)
 
 ## Navigation & Context Hygiene
 
 * **Docs:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md) hold high-level pillars and plans; treat `packages/` and `apps/` as the source of truth for implementation details.
-* **Avoid full reads of large files:** Use targeted symbol/regex search (or Serena MCP if enabled) and read only the needed line ranges, especially for 1,000+ line files (`enterableBuildings.ts`, `BuildingMeshBuilder.ts`, `MapEditor.ts`, `OrganicLayoutBuilder.ts`, `VfxManager.ts`, `EnterableBuildingBuilder.ts`).
+* **Avoid full reads of large files:** Use targeted symbol/regex search (or Serena MCP if enabled) and read only the needed line ranges, especially for 1,000+ line files (`enterableBuildings.ts`, `BuildingMeshBuilder.ts`, `OrganicLayoutBuilder.ts`, `VfxManager.ts`, `EnterableBuildingBuilder.ts`).
 * **Shared package builds:** Server and client import `@neon-extract/shared` from `packages/shared/dist`. Rebuild `shared` before testing changes that cross package boundaries.

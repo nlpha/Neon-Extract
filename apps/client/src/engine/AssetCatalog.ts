@@ -21,7 +21,7 @@ export interface CityscapeAssetSlot {
   role: CoverType | 'SET_PIECE' | 'ENTITY' | 'ZONE';
   /** Typical real cityscape footprint/height (W × D × H in meters). */
   typicalSize: string;
-  /** True when this slot is intended to receive a future `.glb` model in Phase 5. */
+  /** True when this slot is intended to receive a `.glb` model. */
   glbTarget: boolean;
   /** Short architectural / gameplay note for artists & level designers. */
   notes: string;
@@ -38,8 +38,8 @@ export const ASSET_CATEGORY_LABELS: Record<AssetCategory, string> = {
 };
 
 /**
- * Single source of truth for every real asset slot present in the 800m HK-scale cityscape.
- * Future Phase 5 `.glb` assets registered in `CLIENT_ASSET_MANIFEST` with `id === slot.id`
+ * Single source of truth for every real asset slot present in the 800m cityscape.
+ * Custom `.glb` assets registered in `CLIENT_ASSET_MANIFEST` with `id === slot.id`
  * will automatically transition from GRAY-BOX to GLB READY in both the live city and Showcase.
  */
 export const CITYSCAPE_ASSET_SLOTS: readonly CityscapeAssetSlot[] = [

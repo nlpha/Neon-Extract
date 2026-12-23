@@ -83,56 +83,6 @@ export function createExtractionPadTexture(): THREE.CanvasTexture {
   return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
 }
 
-export function createAirlockPadTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const { canvas, ctx } = createCanvas2D(size, size);
-  const c = size * 0.5;
-
-  ctx.clearRect(0, 0, size, size);
-
-  ctx.save();
-  drawPolygonPath(ctx, c, c, 112, 6);
-  ctx.clip();
-
-  ctx.fillStyle = '#252d37';
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.fillStyle = '#151a22';
-  ctx.fillRect(c - 2, 0, 4, size);
-  ctx.fillRect(0, c - 2, size, 4);
-  for (let y = 36; y < size - 36; y += 36) {
-    ctx.fillRect(24, y, size - 48, 2);
-  }
-
-  ctx.fillStyle = '#636f7d';
-  for (let y = 44; y <= size - 44; y += 36) {
-    for (let x = 44; x <= size - 44; x += 36) {
-      ctx.fillRect(x, y, 3, 3);
-    }
-  }
-  ctx.restore();
-
-  ctx.strokeStyle = 'rgba(184, 196, 208, 0.55)';
-  ctx.lineWidth = 4;
-  drawPolygonPath(ctx, c, c, 108, 6);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#636f7d';
-  ctx.lineWidth = 2;
-  drawPolygonPath(ctx, c, c, 86, 6);
-  ctx.stroke();
-
-  drawCornerBrackets(ctx, size, 'rgba(184, 196, 208, 0.45)', 18, 16, 3);
-
-  ctx.fillStyle = 'rgba(184, 196, 208, 0.48)';
-  ctx.font = 'bold 16px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('AL-09', c, c + 48);
-
-  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
-}
-
 export function createVaultPadTexture(): THREE.CanvasTexture {
   const size = 256;
   const { canvas, ctx } = createCanvas2D(size, size);
@@ -173,40 +123,6 @@ export function createVaultPadTexture(): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('VLT-09', c, c + 58);
-
-  return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
-}
-
-export function createReservedPadTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const { canvas, ctx } = createCanvas2D(size, size);
-  const rng = createSeededRng(0x0945b1d0);
-
-  ctx.clearRect(0, 0, size, size);
-
-  ctx.fillStyle = 'rgba(46, 54, 65, 0.52)';
-  ctx.fillRect(6, 6, size - 12, size - 12);
-
-  for (let i = 0; i < 480; i++) {
-    const px = 8 + Math.floor(rng() * (size - 16));
-    const py = 8 + Math.floor(rng() * (size - 16));
-    ctx.fillStyle = rng() < 0.5 ? 'rgba(66, 77, 92, 0.35)' : 'rgba(34, 40, 49, 0.35)';
-    ctx.fillRect(px, py, 2, 2);
-  }
-
-  ctx.strokeStyle = 'rgba(130, 145, 162, 0.48)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([12, 8]);
-  ctx.strokeRect(12, 12, size - 24, size - 24);
-  ctx.setLineDash([]);
-
-  drawCornerBrackets(ctx, size, 'rgba(210, 218, 226, 0.52)', 6, 26, 3);
-
-  ctx.fillStyle = 'rgba(210, 218, 226, 0.36)';
-  ctx.font = 'bold 14px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('SEC-09 // ARCOLOGY PAD', size * 0.5, size * 0.5);
 
   return finalizePixelTexture(canvas, THREE.ClampToEdgeWrapping);
 }

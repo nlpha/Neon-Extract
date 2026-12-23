@@ -42,8 +42,6 @@ export interface CyberpunkMaterialOptions {
   sharedUniforms: SharedShaderUniforms;
 }
 
-export type NoirWorldMaterialOptions = CyberpunkMaterialOptions;
-
 const GROUND_NOISE_GLSL = `
 float neHash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -224,8 +222,6 @@ export function createCyberpunkWorldMaterial(
     `ne-noir-v8-${topSideContrast ? 'tsc' : 'notsc'}-${groundVariation ? 'gv' : 'nogv'}-${contactAO ? 'ao' : 'noao'}-${dimFactor}`;
   return mat;
 }
-
-export const createNoirWorldMaterial = createCyberpunkWorldMaterial;
 
 /**
  * Lit transparent floor decal/pad material that sits flush on asphalt, receives

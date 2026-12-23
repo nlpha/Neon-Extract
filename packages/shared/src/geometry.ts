@@ -176,10 +176,6 @@ export function dirToYaw(dx: number, dz: number): number {
   return Math.atan2(dz, dx);
 }
 
-export function yawToDir(yaw: number): Vec2 {
-  return { x: Math.cos(yaw), z: Math.sin(yaw) };
-}
-
 export function normalizeAngle(a: number): number {
   if (!Number.isFinite(a)) return 0;
   const twoPi = Math.PI * 2;
@@ -228,16 +224,6 @@ export function rotatePoint90(x: number, z: number, deg: MapOrientationDeg): Vec
   if (deg === 180) return { x: -x, z: -z };
   if (deg === 270) return { x: z, z: -x };
   return { x, z };
-}
-
-/**
- * Returns the Three.js +Y rotationY delta corresponding to rotatePoint90(x, z, deg).
- */
-export function orientationDeltaRotationY(deg: MapOrientationDeg): number {
-  if (deg === 90) return -Math.PI / 2;
-  if (deg === 180) return Math.PI;
-  if (deg === 270) return Math.PI / 2;
-  return 0;
 }
 
 /** Signed polygon area in XZ plane (positive for positive orientation). */

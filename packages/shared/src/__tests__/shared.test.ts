@@ -14,7 +14,6 @@ import {
   computeFalloffDamage,
   createEmptyLoadout,
   createStarterKit,
-  findDistrictAt,
   findNearestInteractableDoor,
   findTransitAtPoint,
   generateOuterLayerMap,
@@ -515,39 +514,12 @@ test('45-deg and 135-deg OBB cover raycasts, LOS, pointInOBB & SpatialRaycastGri
   }
 });
 
-test('validateMap enforces FULL_WALL axis alignment, districts/pads, and validates 400x400 < 2s', () => {
+test('validateMap rejects out-of-bounds/non-finite blocks and validates 400x400 < 2s', () => {
   const baseMap: MapDefinition = {
     id: 'test_400',
     version: 1,
     bounds: { width: 400, depth: 400 },
     navGridCellSize: 1,
-    districts: [
-      {
-        id: 'outer_ring',
-        name: 'OUTER RING',
-        dangerTier: 1,
-        bounds: { minX: -200, maxX: 200, minZ: -200, maxZ: 200 },
-        lootTierWeights: { tier1: 70, tier2: 25, tier3: 5, tier4: 0 },
-      },
-      {
-        id: 'core',
-        name: 'ARCOLOGY CORE',
-        dangerTier: 4,
-        bounds: { minX: -40, maxX: 40, minZ: -40, maxZ: 40 },
-        lootTierWeights: { tier1: 5, tier2: 25, tier3: 45, tier4: 25 },
-      },
-    ],
-    reservedMegaBuildings: [
-      {
-        buildingId: 'mega_core',
-        districtId: 'core',
-        x: 0,
-        z: 0,
-        width: 24,
-        depth: 24,
-        entrySides: ['N', 'S', 'E', 'W'],
-      },
-    ],
     blocks: [
       {
         id: 'wall_a',
@@ -568,7 +540,7 @@ test('validateMap enforces FULL_WALL axis alignment, districts/pads, and validat
         width: 4.4,
         depth: 2.0,
         visualHeight: 1.6,
-        rotationY: Math.PI / 4 as MapColliderBlock['rotationY'],
+        rotationY: Math.PI / 4,
         coverType: 'MID_COVER',
       },
     ],
@@ -587,31 +559,24 @@ test('validateMap enforces FULL_WALL axis alignment, districts/pads, and validat
   assert.equal(okRes.valid, true, okRes.errors.join('; '));
   assert.ok(elapsedMs < 2000, `400x400 validateMap took ${elapsedMs.toFixed(1)}ms`);
 
-  // Nested district resolution prefers smaller inner district
-  assert.equal(findDistrictAt(baseMap, 0, 0)?.id, 'core');
-  assert.equal(findDistrictAt(baseMap, 120, 120)?.id, 'outer_ring');
-  assert.equal(findDistrictAt(baseMap, 250, 0), null);
-
-  // Reject 45-deg FULL_WALL & unknown reserved pad districtId
+  // Reject non-finite rotationY & out-of-bounds block
   const badMap: MapDefinition = {
     ...baseMap,
     blocks: [
       {
         ...baseMap.blocks[0],
-        rotationY: Math.PI / 4 as MapColliderBlock['rotationY'],
+        x: 250,
       },
-    ],
-    reservedMegaBuildings: [
       {
-        ...baseMap.reservedMegaBuildings![0],
-        districtId: 'nonexistent',
+        ...baseMap.blocks[1],
+        rotationY: Number.NaN,
       },
     ],
   };
   const badRes = validateMap(badMap);
   assert.equal(badRes.valid, false);
-  assert.ok(badRes.errors.some((e) => e.includes('axis-aligned')));
-  assert.ok(badRes.errors.some((e) => e.includes('nonexistent')));
+  assert.ok(badRes.errors.some((e) => e.includes('outside map bounds')));
+  assert.ok(badRes.errors.some((e) => e.includes('non-finite rotationY')));
 });
 
 test('interactionHelpers door, transit, and snapPointToWalkable behave consistently', () => {
