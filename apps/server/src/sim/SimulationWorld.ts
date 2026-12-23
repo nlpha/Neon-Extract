@@ -116,7 +116,12 @@ export class SimulationWorld {
   private spawnZones: MapZone[];
   private extractPads: MapZone[];
   private vaultZones: MapZone[];
-  private patrolWaypointsByFloor = new Map<number, Array<{ x: number; z: number }>>();
+  private groundPatrolWaypoints: Array<{ x: number; z: number }> = [];
+  private upperFloorPatrolZones: Array<{
+    buildingId: string;
+    floor: number;
+    waypoints: Array<{ x: number; z: number }>;
+  }> = [];
 
   private nextEntityCounter = 1;
   private droneRespawnQueue: Array<{ respawnAtMs: number }> = [];
@@ -157,19 +162,22 @@ export class SimulationWorld {
       ...(map.layout?.objectiveAnchors ?? []).map((a) => ({ x: a.x, z: a.z })),
       ...this.extractPads.map((e) => ({ x: e.x, z: e.z })),
     ];
-    this.patrolWaypointsByFloor.set(0, groundWps.length > 0 ? groundWps : [{ x: 0, z: -28 }]);
+    this.groundPatrolWaypoints = groundWps.length > 0 ? groundWps : [{ x: 0, z: -28 }];
 
     for (const eb of map.enterableBuildings ?? []) {
       for (const fl of eb.floors) {
         if (fl.floor === 0) continue;
-        const list = this.patrolWaypointsByFloor.get(fl.floor) ?? [];
+        const waypoints: Array<{ x: number; z: number }> = [];
         for (const rm of fl.rooms) {
           if (rm.kind === 'ELEVATOR_CAB' || rm.kind === 'STAIR_LANDING') continue;
-          list.push({ x: rm.x, z: rm.z });
+          waypoints.push({ x: rm.x, z: rm.z });
         }
-        if (list.length > 0) this.patrolWaypointsByFloor.set(fl.floor, list);
+        if (waypoints.length >= 2) {
+          this.upperFloorPatrolZones.push({ buildingId: eb.id, floor: fl.floor, waypoints });
+        }
       }
     }
+    this.upperFloorPatrolZones.sort((a, b) => b.floor - a.floor);
 
     const allTransits =
       map.transits ??
@@ -374,12 +382,8 @@ export class SimulationWorld {
     for (let i = 0; i < 4; i++) {
       this.spawnDrone(0);
     }
-    const upperFloors = [...this.patrolWaypointsByFloor.keys()].filter(
-      (fl) => fl > 0 && (this.patrolWaypointsByFloor.get(fl)?.length ?? 0) >= 2
-    );
-    upperFloors.sort((a, b) => b - a);
-    for (const fl of upperFloors.slice(0, 2)) {
-      this.spawnDrone(fl);
+    for (const zone of this.upperFloorPatrolZones.slice(0, 2)) {
+      this.spawnDrone(zone.floor, zone.waypoints);
     }
   }
 
@@ -411,13 +415,39 @@ export class SimulationWorld {
     return chosen;
   }
 
-  private spawnDrone(targetFloor = 0): void {
+  private selectLocalGroundWaypoints(
+    originX: number,
+    originZ: number,
+    maxRadiusM = 140
+  ): Array<{ x: number; z: number }> {
+    const nearby = this.groundPatrolWaypoints.filter(
+      (wp) => Math.hypot(wp.x - originX, wp.z - originZ) <= maxRadiusM
+    );
+    if (nearby.length >= 3) return nearby;
+    return [...this.groundPatrolWaypoints]
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - originX, a.z - originZ) - Math.hypot(b.x - originX, b.z - originZ)
+      )
+      .slice(0, Math.min(6, this.groundPatrolWaypoints.length));
+  }
+
+  private spawnDrone(
+    targetFloor = 0,
+    explicitWaypoints?: Array<{ x: number; z: number }>
+  ): void {
     const id = this.simState.nextEntityId('drone');
-    const floorLootCands = this.map.lootSpawns.filter((l) => (l.floor ?? 0) === targetFloor);
-    const floorWaypoints =
-      this.patrolWaypointsByFloor.get(targetFloor) ?? [{ x: 0, z: -28 }];
-    const candidates =
-      floorLootCands.length > 0 ? floorLootCands : floorWaypoints;
+    let candidates: Array<{ x: number; z: number }>;
+    if (targetFloor > 0) {
+      const zoneWps =
+        explicitWaypoints ??
+        this.upperFloorPatrolZones.find((z) => z.floor === targetFloor)?.waypoints ??
+        [{ x: 0, z: -28 }];
+      candidates = zoneWps;
+    } else {
+      const groundLootCands = this.map.lootSpawns.filter((l) => (l.floor ?? 0) === 0);
+      candidates = groundLootCands.length > 0 ? groundLootCands : this.groundPatrolWaypoints;
+    }
     const randomCandidate = candidates[Math.floor(Math.random() * candidates.length)];
     const chosen =
       this.players.size > 0
@@ -427,13 +457,16 @@ export class SimulationWorld {
     const jitter = targetFloor === 0 ? 1.6 : 0.4;
     const x = chosen.x + (Math.random() - 0.5) * jitter;
     const z = chosen.z + (Math.random() - 0.5) * jitter;
+    const patrolWaypoints =
+      targetFloor > 0 ? candidates : this.selectLocalGroundWaypoints(x, z);
+
     const plane = this.getPlane(targetFloor);
     const body = plane.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, z)
     );
     const collider = plane.world.createCollider(RAPIER.ColliderDesc.ball(DRONE_RADIUS_M), body);
 
-    const drone = new AIDrone(id, x, z, floorWaypoints, body, collider, targetFloor);
+    const drone = new AIDrone(id, x, z, patrolWaypoints, body, collider, targetFloor);
     this.drones.set(id, drone);
   }
 
@@ -652,6 +685,7 @@ export class SimulationWorld {
       const nextOpen = this.elevatorSim.isDoorOpenOnFloor(h.shaftId, h.floor);
       if (h.isOpen !== nextOpen) {
         h.setOpen(nextOpen);
+        this.navGrid.setElevatorDoorOpen(h.shaftId, h.floor, nextOpen);
         dirtyFloors.add(h.floor);
       }
     }

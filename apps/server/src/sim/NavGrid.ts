@@ -7,12 +7,14 @@ import {
   findNearestWalkableCell,
   getBlockAABB,
   getBlockOBB,
+  getElevatorDoorId,
+  getMapElevatorDoors,
   gridToWorld,
   rasterizeNavGrid,
   worldToGrid,
   type AABB2D,
+  type MapColliderBlock,
   type MapDefinition,
-  type MapDoor,
   type OBB2D,
   type RasterizedGrid,
 } from '@neon-extract/shared';
@@ -28,7 +30,8 @@ function octileDistance(dx: number, dz: number): number {
 }
 
 interface NavDoorEntry {
-  door: MapDoor;
+  id: string;
+  floor: number;
   aabb: AABB2D;
   obb: OBB2D;
   isOpen: boolean;
@@ -117,10 +120,25 @@ export class NavGrid {
       }
     }
 
-    const floorDoors = (map.doors ?? []).filter((d) => d.floor === floor);
-    for (const door of floorDoors) {
-      const asBlk = doorToColliderBlock(door);
-      const aabb = getBlockAABB(asBlk);
+    const dynamicDoorSpecs: Array<{
+      id: string;
+      floor: number;
+      initiallyOpen: boolean;
+      block: MapColliderBlock;
+    }> = [
+      ...(map.doors ?? [])
+        .filter((d) => d.floor === floor)
+        .map((d) => ({
+          id: d.id,
+          floor: d.floor,
+          initiallyOpen: d.initiallyOpen,
+          block: doorToColliderBlock(d),
+        })),
+      ...getMapElevatorDoors(map).filter((ed) => ed.floor === floor),
+    ];
+
+    for (const spec of dynamicDoorSpecs) {
+      const aabb = getBlockAABB(spec.block);
       allSolidAABBs.push(aabb);
       losAABBs.push(aabb);
     }
@@ -132,10 +150,9 @@ export class NavGrid {
     const doorEntries: NavDoorEntry[] = [];
 
     const invCell = 1 / walkableGrid.cellSize;
-    for (const door of floorDoors) {
-      const asBlk = doorToColliderBlock(door);
-      const aabb = getBlockAABB(asBlk);
-      const obb = getBlockOBB(asBlk);
+    for (const spec of dynamicDoorSpecs) {
+      const aabb = getBlockAABB(spec.block);
+      const obb = getBlockOBB(spec.block);
       const c0 = clampInt(
         Math.floor((aabb.minX - NAV_CLEARANCE_R + walkableGrid.halfW) * invCell - 0.5),
         0,
@@ -157,18 +174,19 @@ export class NavGrid {
         walkableGrid.rows - 1
       );
       const entry: NavDoorEntry = {
-        door,
+        id: spec.id,
+        floor: spec.floor,
         aabb,
         obb,
-        isOpen: door.initiallyOpen,
+        isOpen: spec.initiallyOpen,
         c0,
         c1,
         r0,
         r1,
       };
       doorEntries.push(entry);
-      losGrid.setItemEnabled(door.id, !door.initiallyOpen);
-      solidGrid.setItemEnabled(door.id, !door.initiallyOpen);
+      losGrid.setItemEnabled(spec.id, !spec.initiallyOpen);
+      solidGrid.setItemEnabled(spec.id, !spec.initiallyOpen);
     }
 
     const plane: FloorNavPlane = {
@@ -181,7 +199,7 @@ export class NavGrid {
     };
 
     for (const entry of doorEntries) {
-      this.doorById.set(entry.door.id, { plane, entry });
+      this.doorById.set(entry.id, { plane, entry });
       if (!entry.isOpen) {
         this.stampClosedDoor(plane, entry);
       }
@@ -226,6 +244,10 @@ export class NavGrid {
         }
       }
     }
+  }
+
+  public setElevatorDoorOpen(shaftId: string, floor: number, isOpen: boolean): void {
+    this.setDoorOpen(getElevatorDoorId(shaftId, floor), isOpen);
   }
 
   public setDoorOpen(doorId: string, isOpen: boolean): void {

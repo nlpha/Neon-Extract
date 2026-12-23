@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   WEAPON_MUZZLE_OFFSET_M,
   floorToElevationY,
+  type ElevatorSnapshot,
   type MapDefinition,
 } from '@neon-extract/shared';
 import { AIM_PLANE_Y } from './CameraController.js';
@@ -159,6 +160,10 @@ export class AimIndicator {
 
   public syncDoorStates(openStates: readonly boolean[]): void {
     this.solidGrids.syncDoorStates(openStates);
+  }
+
+  public syncElevators(elevators: readonly ElevatorSnapshot[]): void {
+    this.solidGrids.syncElevators(elevators);
   }
 
   public dispose(): void {

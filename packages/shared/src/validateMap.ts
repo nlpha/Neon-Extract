@@ -746,6 +746,32 @@ function validateConnectivity(
           errors.push(`Walkable Skybridge '${sb.id}' on floor ${uFloor} is not reachable from transit shafts`);
         }
       }
+
+      // Verify upper-floor flood-fill never leaks outside sealed building/skybridge perimeters into the outer void
+      const borderRing = Math.max(1, Math.ceil(1.0 / uNav.cellSize));
+      if (uNav.cols > borderRing * 2 + 1 && uNav.rows > borderRing * 2 + 1) {
+        let leakedToVoid = false;
+        const topRowOff = borderRing * uNav.cols;
+        const botRowOff = (uNav.rows - 1 - borderRing) * uNav.cols;
+        for (let c = borderRing; c < uNav.cols - borderRing; c++) {
+          if (uReach[topRowOff + c] === 1 || uReach[botRowOff + c] === 1) {
+            leakedToVoid = true;
+            break;
+          }
+        }
+        const rightCol = uNav.cols - 1 - borderRing;
+        for (let r = borderRing; r < uNav.rows - borderRing && !leakedToVoid; r++) {
+          const rowOff = r * uNav.cols;
+          if (uReach[rowOff + borderRing] === 1 || uReach[rowOff + rightCol] === 1) {
+            leakedToVoid = true;
+          }
+        }
+        if (leakedToVoid) {
+          errors.push(
+            `Upper floor ${uFloor} walkable area leaks outside sealed building/skybridge perimeter`
+          );
+        }
+      }
     }
   }
 }

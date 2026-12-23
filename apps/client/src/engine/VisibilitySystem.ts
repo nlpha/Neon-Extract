@@ -6,9 +6,13 @@ import {
   doorToColliderBlock,
   getBlockAABB,
   getBlockCorners2D,
+  getMapElevatorDoors,
   isAngleWithinFov,
+  isElevatorDoorOpen,
   normalizeAngle,
   type AABB2D,
+  type ElevatorDoorColliderSpec,
+  type ElevatorSnapshot,
   type MapDefinition,
   type MapDoor,
 } from '@neon-extract/shared';
@@ -64,6 +68,7 @@ export class VisibilitySystem {
   private readonly wallSegments: Segment2D[] = [];
   private readonly wallCorners: Corner2D[] = [];
   private readonly doors: readonly MapDoor[];
+  private readonly elevatorDoors: readonly ElevatorDoorColliderSpec[];
   private readonly doorOpenStates: boolean[];
   private activeFloor = 0;
 
@@ -169,11 +174,17 @@ export class VisibilitySystem {
     }
 
     this.doors = map.doors ?? [];
-    this.doorOpenStates = this.doors.map((d) => d.initiallyOpen);
-    for (let dIdx = 0; dIdx < this.doors.length; dIdx++) {
-      const door = this.doors[dIdx];
-      const asBlk = doorToColliderBlock(door);
-      const corners = getBlockCorners2D(asBlk);
+    this.elevatorDoors = getMapElevatorDoors(map);
+    this.doorOpenStates = [
+      ...this.doors.map((d) => d.initiallyOpen),
+      ...this.elevatorDoors.map((ed) => ed.initiallyOpen),
+    ];
+
+    const pushDoorPoly = (
+      corners: ReadonlyArray<{ x: number; z: number }>,
+      doorIndex: number,
+      floor: number
+    ): void => {
       for (let k = 0; k < 4; k++) {
         const p0 = corners[k];
         const p1 = corners[(k + 1) % 4];
@@ -186,11 +197,22 @@ export class VisibilitySystem {
           maxX: Math.max(p0.x, p1.x),
           minZ: Math.min(p0.z, p1.z),
           maxZ: Math.max(p0.z, p1.z),
-          doorIndex: dIdx,
-          floor: door.floor,
+          doorIndex,
+          floor,
         });
-        this.wallCorners.push({ x: p0.x, z: p0.z, doorIndex: dIdx, floor: door.floor });
+        this.wallCorners.push({ x: p0.x, z: p0.z, doorIndex, floor });
       }
+    };
+
+    for (let dIdx = 0; dIdx < this.doors.length; dIdx++) {
+      const door = this.doors[dIdx];
+      pushDoorPoly(getBlockCorners2D(doorToColliderBlock(door)), dIdx, door.floor);
+    }
+
+    const elevBaseIdx = this.doors.length;
+    for (let eIdx = 0; eIdx < this.elevatorDoors.length; eIdx++) {
+      const ed = this.elevatorDoors[eIdx];
+      pushDoorPoly(getBlockCorners2D(ed.block), elevBaseIdx + eIdx, ed.floor);
     }
 
     const invCell = 1 / this.cellSize;
@@ -260,6 +282,26 @@ export class VisibilitySystem {
       }
     }
     this.fullWallGrids.syncDoorStates(openStates);
+    if (changed) {
+      this.hasRendered = false;
+    }
+  }
+
+  public syncElevators(elevators: readonly ElevatorSnapshot[]): void {
+    if (this.elevatorDoors.length === 0) return;
+    let changed = false;
+    const baseIdx = this.doors.length;
+    for (let i = 0; i < this.elevatorDoors.length; i++) {
+      const ed = this.elevatorDoors[i];
+      const snap = elevators.find((e) => e.id === ed.shaftId);
+      if (!snap) continue;
+      const next = isElevatorDoorOpen(snap, ed.floor);
+      if (this.doorOpenStates[baseIdx + i] !== next) {
+        this.doorOpenStates[baseIdx + i] = next;
+        if (ed.floor === this.activeFloor) changed = true;
+      }
+    }
+    this.fullWallGrids.syncElevators(elevators);
     if (changed) {
       this.hasRendered = false;
     }

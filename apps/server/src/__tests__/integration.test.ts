@@ -454,6 +454,18 @@ test('Multi-floor USE_TRANSIT rides physical walk-in elevator cab to high-altitu
     pB.z = ringZ;
     await sleep(120);
 
+    // Closed elevator doors on upper floors must block LOS/bullets while open 0F doors allow them
+    assert.equal(
+      sim.navGrid.hasWallLOS(lift.x, lift.z, ringX, ringZ, 0),
+      true,
+      'Open 0F elevator door should allow LOS between cab and landing'
+    );
+    assert.equal(
+      sim.navGrid.hasWallLOS(lift.x, lift.z, ringX, ringZ, highFloor),
+      false,
+      'Closed upper-floor elevator door must block LOS/bullets'
+    );
+
     // 1. Dispatch physical elevator from 0F to highFloor -> doors close, cab physically moves up, rider arrives at highFloor
     clientA.ws.send(
       encode({
@@ -466,6 +478,11 @@ test('Multi-floor USE_TRANSIT rides physical walk-in elevator cab to high-altitu
     await sleep(160);
     assert.equal(clientA.latestSnap?.self.ridingElevatorId, lift.id, 'Player A should be bound as rider inside closing cab');
     assert.equal(clientA.latestSnap?.self.transitTargetFloor, highFloor);
+    assert.equal(
+      sim.navGrid.hasWallLOS(lift.x, lift.z, ringX, ringZ, 0),
+      false,
+      'Closing/closed 0F elevator door must immediately block LOS/bullets'
+    );
 
     // Wait mid-ride and verify the cab is physically moving upward (y > 0)
     await sleep(900);
@@ -488,6 +505,16 @@ test('Multi-floor USE_TRANSIT rides physical walk-in elevator cab to high-altitu
 
     assert.equal(clientA.latestSnap?.self.floor, highFloor, 'Player A should arrive on highFloor');
     assert.equal(clientA.latestSnap?.self.ridingElevatorId, undefined, 'Player A should be released once doors open');
+    assert.equal(
+      sim.navGrid.hasWallLOS(lift.x, lift.z, ringX, ringZ, highFloor),
+      true,
+      'Opened highFloor elevator door should restore LOS between cab and landing'
+    );
+    assert.equal(
+      sim.navGrid.hasWallLOS(lift.x, lift.z, ringX, ringZ, 0),
+      false,
+      'Departed 0F elevator shaft door must remain closed to LOS/bullets'
+    );
 
     // 2. Verify walkable physical staircase (walking up without any USE_TRANSIT teleport)
     const stairs = (map.transits ?? []).find((t) => t.kind === 'STAIRS' && t.stairSpec);

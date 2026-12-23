@@ -778,7 +778,7 @@ export class GameSession {
     const hasWideLens = this.currentInv?.loadout.implants.optics?.itemId === 'wide_angle_lens';
     const elevators = snap.elevators ?? [];
     if (elevators.length > 0) {
-      this.mapRenderer.syncElevators(elevators);
+      this.applyActiveElevators(elevators);
     }
     const ridingElevatorId = snap.self.ridingElevatorId ?? null;
     const ridingSnap = ridingElevatorId
@@ -926,7 +926,7 @@ export class GameSession {
     const localElevators = this.localElevatorSim.getSnapshots();
     if (localElevators.length > 0) {
       this.prediction.syncElevators(localElevators);
-      this.mapRenderer.syncElevators(localElevators);
+      this.applyActiveElevators(localElevators);
     }
     const ridingSnap = this.localRidingElevatorId
       ? (localElevators.find((e) => e.id === this.localRidingElevatorId) ?? null)
@@ -1185,6 +1185,13 @@ export class GameSession {
     this.aimIndicator.syncDoorStates(openStates);
     this.vfx.syncDoorStates(openStates);
     this.devTools?.syncDoorStates(openStates);
+  }
+
+  private applyActiveElevators(elevators: readonly ElevatorSnapshot[]): void {
+    this.mapRenderer.syncElevators(elevators);
+    this.visibility.syncElevators(elevators);
+    this.aimIndicator.syncElevators(elevators);
+    this.vfx.syncElevators(elevators);
   }
 
   private handleDoorOrTransitKey(secondary: boolean): boolean {

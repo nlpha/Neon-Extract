@@ -5,6 +5,7 @@ import {
   formatFloorLabel,
   type EnterableBuilding,
   type EnterableTransitShaft,
+  type MapColliderBlock,
   type MapDefinition,
 } from './mapSchema.js';
 import type { ElevatorPhase, ElevatorSnapshot } from './protocol.js';
@@ -26,6 +27,60 @@ export interface ElevatorDoorGeometry {
   outwardNz: number;
   callZoneX: number;
   callZoneZ: number;
+}
+
+export interface ElevatorDoorColliderSpec {
+  id: string;
+  shaftId: string;
+  floor: number;
+  initiallyOpen: boolean;
+  block: MapColliderBlock;
+}
+
+export function getElevatorDoorId(shaftId: string, floor: number): string {
+  return `${shaftId}_edoor_f${floor}`;
+}
+
+export function isElevatorDoorOpen(snap: ElevatorSnapshot, floor: number): boolean {
+  return snap.phase === 'IDLE_OPEN' && snap.currentFloor === floor;
+}
+
+/**
+ * Collects synthetic FULL_WALL collider blocks for every elevator shaft landing door across
+ * all floors served by each elevator shaft. Used by NavGrid, FloorRaycastGridSet, and
+ * VisibilitySystem so closed elevator doors block bullets, FOV, and AI LOS/pathing.
+ */
+export function getMapElevatorDoors(map: Pick<MapDefinition, 'transits' | 'enterableBuildings'>): ElevatorDoorColliderSpec[] {
+  const transits =
+    map.transits ?? (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
+  const out: ElevatorDoorColliderSpec[] = [];
+  for (const shaft of transits) {
+    if (shaft.kind !== 'ELEVATOR' || shaft.floors.length < 2) continue;
+    const geom = getElevatorDoorGeometry(shaft);
+    const startFloor = shaft.floors[0];
+    for (const floor of shaft.floors) {
+      const id = getElevatorDoorId(shaft.id, floor);
+      out.push({
+        id,
+        shaftId: shaft.id,
+        floor,
+        initiallyOpen: floor === startFloor,
+        block: {
+          id,
+          meshId: 'elevator_door',
+          x: geom.x,
+          z: geom.z,
+          width: geom.width,
+          depth: geom.depth,
+          visualHeight: STORY_HEIGHT_M,
+          rotationY: geom.rotationY,
+          coverType: 'FULL_WALL',
+          floor,
+        },
+      });
+    }
+  }
+  return out;
 }
 
 export interface StairwellEvalResult {

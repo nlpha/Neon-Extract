@@ -515,3 +515,25 @@ test('Multi-floor enterable buildings generate 0F Grand Lobby variants, 1F podiu
   assert.ok(sawStairShaft, 'Expected physical walk-in STAIRS landings across seeds');
   assert.ok(sawWalkableSkybridge, 'Expected walkable high-altitude skybridges across seeds');
 });
+
+test('validateMap rejects upper-floor perimeter leaks into the outer void', () => {
+  const map = generateOuterLayerMap({ seed: 'mf-leak-check', corpTheme: 'KUROGANE' });
+  assert.equal(validateMap(map).valid, true);
+
+  const upperBlock = map.blocks.find(
+    (b) => (b.floor ?? 0) > 0 && b.coverType === 'FULL_WALL' && b.meshId === 'enterable_wall'
+  );
+  assert.ok(upperBlock, 'Expected an upper-floor enterable perimeter/partition wall');
+  const targetFloor = upperBlock.floor!;
+
+  const breached: MapDefinition = structuredClone(map);
+  breached.blocks = breached.blocks.filter(
+    (b) => !((b.floor ?? 0) === targetFloor && b.coverType === 'FULL_WALL' && b.meshId === 'enterable_wall')
+  );
+  const res = validateMap(breached);
+  assert.equal(res.valid, false);
+  assert.ok(
+    res.errors.some((e) => e.includes(`Upper floor ${targetFloor}`) && e.includes('leaks')),
+    `Expected upper-floor leak error, got: ${res.errors.join('; ')}`
+  );
+});

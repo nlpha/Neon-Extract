@@ -3,6 +3,7 @@ import {
   SpatialRaycastGrid,
   floorToElevationY,
   type CombatEventPacket,
+  type ElevatorSnapshot,
   type IntelPingPacket,
   type MapDefinition,
 } from '@neon-extract/shared';
@@ -231,6 +232,10 @@ export class VfxManager {
 
   public syncDoorStates(openStates: readonly boolean[]): void {
     this.gridSet?.syncDoorStates(openStates);
+  }
+
+  public syncElevators(elevators: readonly ElevatorSnapshot[]): void {
+    this.gridSet?.syncElevators(elevators);
   }
 
   private initPools(): void {
