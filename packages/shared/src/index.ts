@@ -9,3 +9,4 @@ export * from './validateMap.js';
 export * from './WorldGenerator.js';
 export * from './physicsHelpers.js';
 export * from './interactionHelpers.js';
+export * from './elevatorController.js';

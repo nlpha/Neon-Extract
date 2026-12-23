@@ -183,7 +183,7 @@ export class InputController {
       }
       if (!this.ctx.isActiveRaid()) return;
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('.raid-modal')) return;
+      if (target && (target.closest('.raid-modal') || target.closest('.elevator-panel'))) return;
 
       if (e.button === 0) {
         net.latched.firingHeld = true;

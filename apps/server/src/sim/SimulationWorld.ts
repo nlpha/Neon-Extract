@@ -7,6 +7,7 @@ import {
   COMBAT_LOG_LINGER_SEC,
   DOOR_REACH_PAD,
   DRONE_RADIUS_M,
+  ElevatorSimulation,
   PLAYER_RADIUS_M,
   SECTOR_CYCLE_SEC,
   SHIELD_REGEN_DELAY_SEC,
@@ -15,14 +16,19 @@ import {
   TRANSIT_OCCUPANCY_PAD,
   VAULT_RESTOCK_AT_SEC,
   buildRapierDoorColliders,
+  buildRapierElevatorDoorColliders,
   buildRapierMapColliders,
   collectMapFloors,
   doorToColliderBlock,
   encodeDoorBits,
+  evaluateStairwellMotion,
+  findElevatorCabAt,
+  findElevatorCallZoneAt,
   findNearestInteractableDoor,
-  findTransitAtPoint,
+  floorToElevationY,
   getBlockOBB,
   isPlayerBlockingDoorClose,
+  isPointInsideElevatorCab,
   isPointInsideTransit,
   normalizeGridBackpack,
   resolveTransitDestination,
@@ -30,6 +36,7 @@ import {
   type ClientInputPacket,
   type CombatEventPacket,
   type ContainerSyncPacket,
+  type ElevatorTransitionCallbacks,
   type EnterableTransitShaft,
   type EquippedLoadout,
   type InventoryItemInstance,
@@ -39,6 +46,7 @@ import {
   type OBB2D,
   type RaidLifecyclePacket,
   type RapierDoorHandle,
+  type RapierElevatorDoorHandle,
   type ServerSnapshotPacket,
   type SoundEventPacket,
 } from '@neon-extract/shared';
@@ -73,8 +81,6 @@ export type {
   PlayerSession,
   SimulationStepOutput,
 } from './SimTypes.js';
-
-const FLOOR_TRANSIT_MS = 1200;
 
 interface FloorPhysicsPlane {
   floor: number;
@@ -122,6 +128,9 @@ export class SimulationWorld {
   private readonly transitShafts: EnterableTransitShaft[] = [];
   private readonly transitObbs: OBB2D[] = [];
   private readonly transitById = new Map<string, { shaft: EnterableTransitShaft; obb: OBB2D }>();
+  private readonly elevatorSim: ElevatorSimulation;
+  private readonly elevatorDoorHandles: RapierElevatorDoorHandle[];
+  private readonly elevatorCallbacks: ElevatorTransitionCallbacks;
   private readonly pendingActionSounds: SoundEventPacket[] = [];
 
   private readonly simState: SimState;
@@ -172,9 +181,59 @@ export class SimulationWorld {
       this.transitById.set(shaft.id, { shaft, obb });
     }
 
+    this.elevatorSim = new ElevatorSimulation(this.transitShafts);
+    this.elevatorCallbacks = {
+      onDoorsClosing: (shaft, state) => {
+        for (const p of this.players.values()) {
+          if (!p.alive || p.floor !== state.fromFloor) continue;
+          const nudge = this.elevatorSim.resolveDoorwayNudge(shaft.id, p.x, p.z, PLAYER_RADIUS_M);
+          if (!nudge) continue;
+          if (Math.hypot(nudge.x - p.x, nudge.z - p.z) > 1e-4) {
+            p.x = nudge.x;
+            p.z = nudge.z;
+            p.body.setTranslation({ x: p.x, y: p.z }, true);
+          }
+          if (nudge.insideCab) {
+            p.ridingElevatorId = shaft.id;
+            p.openContainerId = null;
+          }
+        }
+        this.syncElevatorDoorColliders();
+        this.pendingActionSounds.push({
+          x: shaft.x,
+          z: shaft.z,
+          floor: state.fromFloor,
+          type: 'FLOOR_TRANSIT',
+        });
+      },
+      onArrived: (shaft, state) => {
+        for (const p of this.players.values()) {
+          if (!p.alive || p.ridingElevatorId !== shaft.id) continue;
+          this.setPlayerFloor(p, state.targetFloor);
+          p.elevationY = state.y;
+        }
+        this.pendingActionSounds.push({
+          x: shaft.x,
+          z: shaft.z,
+          floor: state.targetFloor,
+          type: 'FLOOR_TRANSIT',
+        });
+      },
+      onDoorsOpened: (shaft) => {
+        for (const p of this.players.values()) {
+          if (p.ridingElevatorId === shaft.id) {
+            p.ridingElevatorId = null;
+            p.elevationY = floorToElevationY(p.floor);
+          }
+        }
+        this.syncElevatorDoorColliders();
+      },
+    };
+
     this.simState = {
       map: this.map,
       navGrid: this.navGrid,
+      transitShafts: this.transitShafts,
       players: this.players,
       drones: this.drones,
       loots: this.loots,
@@ -186,6 +245,9 @@ export class SimulationWorld {
       getTick: () => this.tick,
       getServerTime: () => this.serverTime,
       getDoorBits: () => this.doorBits,
+      getElevatorSnapshots: () => this.elevatorSim.getSnapshots(),
+      getElevatorState: (shaftId) => this.elevatorSim.getState(shaftId),
+      setPlayerFloor: (player, nextFloor) => this.setPlayerFloor(player, nextFloor),
       toggleDoor: (player, targetDoorId) => this.toggleDoorForPlayer(player, targetDoorId),
       startTransit: (player, targetTransitId, requestedFloor) =>
         this.startTransitForPlayer(player, targetTransitId, requestedFloor),
@@ -202,6 +264,12 @@ export class SimulationWorld {
       (fl) => this.getPlane(fl).world,
       this.map.doors
     );
+    this.elevatorDoorHandles = buildRapierElevatorDoorColliders(
+      RAPIER,
+      (fl) => this.getPlane(fl).world,
+      this.transitShafts
+    );
+    this.syncElevatorDoorColliders();
     this.doorObbs = (this.map.doors ?? []).map((d) => getBlockOBB(doorToColliderBlock(d)));
     this.doorBits = encodeDoorBits(this.doorHandles.map((h) => h.isOpen));
     this.stepAllPhysicsWorlds();
@@ -407,6 +475,8 @@ export class SimulationWorld {
       x,
       z,
       floor: 0,
+      elevationY: 0,
+      ridingElevatorId: null,
       vx: 0,
       vz: 0,
       aimYaw: Math.atan2(-z, -x),
@@ -575,52 +645,75 @@ export class SimulationWorld {
     return isPointInsideTransit(entry.shaft, player.x, player.z, TRANSIT_OCCUPANCY_PAD, entry.obb);
   }
 
+  private syncElevatorDoorColliders(): void {
+    const dirtyFloors = new Set<number>();
+    for (let i = 0; i < this.elevatorDoorHandles.length; i++) {
+      const h = this.elevatorDoorHandles[i];
+      const nextOpen = this.elevatorSim.isDoorOpenOnFloor(h.shaftId, h.floor);
+      if (h.isOpen !== nextOpen) {
+        h.setOpen(nextOpen);
+        dirtyFloors.add(h.floor);
+      }
+    }
+    for (const fl of dirtyFloors) {
+      this.getPlane(fl).world.step();
+    }
+  }
+
   private startTransitForPlayer(
     player: PlayerSession,
     targetTransitId?: string,
     requestedFloor?: number
   ): boolean {
-    if (!player.alive || player.channelType !== 'NONE') return false;
+    if (!player.alive || player.ridingElevatorId) return false;
 
-    let shaft: EnterableTransitShaft | null = null;
+    // 1. Check if player is standing inside an open elevator cab (dispatch to requested floor)
+    let cabShaft: EnterableTransitShaft | null = null;
     if (targetTransitId) {
-      const cand = this.transitById.get(targetTransitId);
+      const cand = this.transitById.get(targetTransitId)?.shaft;
       if (
         cand &&
-        cand.shaft.floors.includes(player.floor) &&
-        isPointInsideTransit(cand.shaft, player.x, player.z, TRANSIT_OCCUPANCY_PAD, cand.obb)
+        cand.kind === 'ELEVATOR' &&
+        cand.floors.includes(player.floor) &&
+        isPointInsideElevatorCab(cand, player.x, player.z, -0.15)
       ) {
-        shaft = cand.shaft;
+        cabShaft = cand;
       }
     } else {
-      shaft = findTransitAtPoint(
-        { transits: this.transitShafts },
-        player.x,
-        player.z,
-        player.floor,
-        TRANSIT_OCCUPANCY_PAD,
-        this.transitObbs
-      );
+      cabShaft = findElevatorCabAt(this.transitShafts, player.x, player.z, player.floor);
     }
-    if (!shaft) return false;
 
-    const destFloor = resolveTransitDestination(shaft, player.floor, requestedFloor);
-    if (destFloor === null) return false;
+    if (cabShaft) {
+      const state = this.elevatorSim.getState(cabShaft.id);
+      if (!state || state.phase !== 'IDLE_OPEN' || state.currentFloor !== player.floor) {
+        return false;
+      }
+      const destFloor = resolveTransitDestination(cabShaft, player.floor, requestedFloor);
+      if (destFloor === null) return false;
+      const res = this.elevatorSim.requestFloor(cabShaft.id, destFloor, this.elevatorCallbacks);
+      return res === 'STARTED' || res === 'QUEUED';
+    }
 
-    player.channelType = 'FLOOR_TRANSIT';
-    player.channelTotalMs = FLOOR_TRANSIT_MS;
-    player.channelRemainingMs = FLOOR_TRANSIT_MS;
-    player.pendingTransitId = shaft.id;
-    player.pendingTransitFloor = destFloor;
-    player.openContainerId = null;
+    // 2. Check if player is standing outside closed elevator doors at the landing call panel
+    let callShaft: EnterableTransitShaft | null = null;
+    if (targetTransitId) {
+      const cand = this.transitById.get(targetTransitId)?.shaft;
+      if (cand && cand.kind === 'ELEVATOR' && cand.floors.includes(player.floor)) {
+        const g = this.elevatorSim.getDoorGeometry(cand.id);
+        if (g && Math.hypot(player.x - g.callZoneX, player.z - g.callZoneZ) <= 2.25) {
+          callShaft = cand;
+        }
+      }
+    } else {
+      callShaft = findElevatorCallZoneAt(this.transitShafts, player.x, player.z, player.floor, 2.25);
+    }
 
-    this.pendingActionSounds.push({
-      x: shaft.x,
-      z: shaft.z,
-      floor: player.floor,
-      type: 'FLOOR_TRANSIT',
-    });
-    return true;
+    if (callShaft) {
+      const res = this.elevatorSim.requestFloor(callShaft.id, player.floor, this.elevatorCallbacks);
+      return res === 'STARTED' || res === 'QUEUED';
+    }
+
+    return false;
   }
 
   public setPlayerFloor(player: PlayerSession, nextFloor: number): void {
@@ -890,6 +983,7 @@ export class SimulationWorld {
       despawnedPlayerIds,
     };
 
+    this.elevatorSim.step(dtSec, this.elevatorCallbacks);
     stepPlayers(tickCtx);
 
     this.stepAllPhysicsWorlds();
@@ -898,6 +992,19 @@ export class SimulationWorld {
       const tr = p.body.translation();
       p.x = tr.x;
       p.z = tr.y;
+      if (p.ridingElevatorId) {
+        p.elevationY = this.elevatorSim.getState(p.ridingElevatorId)?.y ?? floorToElevationY(p.floor);
+      } else {
+        const stairEval = evaluateStairwellMotion(this.transitShafts, p.x, p.z, p.floor);
+        if (stairEval) {
+          if (stairEval.nextFloor !== p.floor) {
+            this.setPlayerFloor(p, stairEval.nextFloor);
+          }
+          p.elevationY = stairEval.elevationY;
+        } else {
+          p.elevationY = floorToElevationY(p.floor);
+        }
+      }
     }
 
     this.stepDronesAndAlerts(tickCtx, dtSec);

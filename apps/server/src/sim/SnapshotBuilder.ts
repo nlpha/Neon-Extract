@@ -3,6 +3,7 @@ import {
   SERVER_CULL_RANGE_M,
   SERVER_PROXIMITY_BUBBLE_M,
   computeMoveSpeedMultiplier,
+  floorToElevationY,
   getPlayerFovBonusDeg,
   getScaledWeaponStats,
   isAngleWithinFov,
@@ -63,12 +64,14 @@ export function buildPlayerSnapshot(
     if (!other.alive || other.id === p.id) continue;
     if (!isEntityWithinPaddedCull(sim, p, other.x, other.z, other.floor)) continue;
     const statuses = buildPlayerStatuses(other);
+    const otherBaseY = floorToElevationY(other.floor);
     visibleEntities.push({
       id: other.id,
       kind: 'PLAYER',
       x: other.x,
       z: other.z,
       ...(other.floor !== 0 ? { floor: other.floor } : {}),
+      ...(Math.abs(other.elevationY - otherBaseY) > 0.02 ? { elevationY: other.elevationY } : {}),
       vx: other.vx,
       vz: other.vz,
       yaw: other.aimYaw,
@@ -182,6 +185,15 @@ export function buildPlayerSnapshot(
       ? 0
       : Math.max(0, Math.min(1, 1 - p.channelRemainingMs / p.channelTotalMs));
 
+  const ridingElev = p.ridingElevatorId ? sim.getElevatorState(p.ridingElevatorId) : null;
+  const selfBaseY = floorToElevationY(p.floor);
+  const transitTargetFloor =
+    ridingElev !== null
+      ? ridingElev.targetFloor
+      : p.channelType === 'FLOOR_TRANSIT' && p.pendingTransitFloor !== null
+        ? p.pendingTransitFloor
+        : undefined;
+
   return {
     type: 'SNAPSHOT',
     tick: sim.getTick(),
@@ -192,9 +204,9 @@ export function buildPlayerSnapshot(
       x: p.x,
       z: p.z,
       floor: p.floor,
-      ...(p.channelType === 'FLOOR_TRANSIT' && p.pendingTransitFloor !== null
-        ? { transitTargetFloor: p.pendingTransitFloor }
-        : {}),
+      ...(Math.abs(p.elevationY - selfBaseY) > 0.02 ? { elevationY: p.elevationY } : {}),
+      ...(p.ridingElevatorId ? { ridingElevatorId: p.ridingElevatorId } : {}),
+      ...(transitTargetFloor !== undefined ? { transitTargetFloor } : {}),
       vx: p.vx,
       vz: p.vz,
       moveSpeedMultiplier,
@@ -221,5 +233,6 @@ export function buildPlayerSnapshot(
     intelPings,
     extractionZones: extractionStates,
     doorBits: sim.getDoorBits(),
+    elevators: sim.getElevatorSnapshots(),
   };
 }

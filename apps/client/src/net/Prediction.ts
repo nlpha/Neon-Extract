@@ -6,20 +6,25 @@ import {
   SIM_TICK_MS,
   TRANSIT_OCCUPANCY_PAD,
   buildRapierDoorColliders,
+  buildRapierElevatorDoorColliders,
   buildRapierMapColliders,
   clampMoveInput,
   collectMapFloors,
   decodeDoorBits,
   doorToColliderBlock,
+  evaluateStairwellMotion,
   findNearestInteractableDoor,
   findTransitAtPoint,
+  floorToElevationY,
   getBlockOBB,
   isPlayerBlockingDoorClose,
+  type ElevatorSnapshot,
   type EnterableTransitShaft,
   type MapDefinition,
   type MapDoor,
   type OBB2D,
   type RapierDoorHandle,
+  type RapierElevatorDoorHandle,
   type ServerSnapshotPacket,
 } from '@neon-extract/shared';
 
@@ -40,12 +45,14 @@ export class PredictionEngine {
   private readonly map: MapDefinition;
   private readonly floorPlanes = new Map<number, ClientFloorPlane>();
   private currentFloor = 0;
+  private currentElevationY = 0;
   private playerBody: RAPIER.RigidBody;
   private playerCollider: RAPIER.Collider;
   private readonly doors: readonly MapDoor[];
   private readonly doorHandles: RapierDoorHandle[];
   private readonly doorObbs: OBB2D[];
   private readonly doorOpenStates: boolean[];
+  private readonly elevatorDoorHandles: RapierElevatorDoorHandle[];
   private readonly transitShafts: EnterableTransitShaft[];
   private readonly transitObbs: OBB2D[];
 
@@ -80,6 +87,11 @@ export class PredictionEngine {
       map.transits ?? (map.enterableBuildings ?? []).flatMap((eb) => eb.transits ?? []);
     this.transitShafts = allTransits;
     this.transitObbs = allTransits.map((shaft) => getBlockOBB(shaft));
+    this.elevatorDoorHandles = buildRapierElevatorDoorColliders(
+      RAPIER,
+      (fl) => this.getPlane(fl).world,
+      this.transitShafts
+    );
 
     const plane0 = this.getPlane(0);
     this.playerBody = plane0.world.createRigidBody(
@@ -108,6 +120,59 @@ export class PredictionEngine {
     return this.currentFloor;
   }
 
+  public getElevationY(): number {
+    return this.currentElevationY;
+  }
+
+  public getTransits(): readonly EnterableTransitShaft[] {
+    return this.transitShafts;
+  }
+
+  public setLocalPosition(x: number, z: number): void {
+    this.playerBody.setTranslation({ x, y: z }, true);
+    this.getPlane(this.currentFloor).world.step();
+    this.prevPos = { x, z };
+    this.currPos = { x, z };
+    this.visualOffsetX = 0;
+    this.visualOffsetZ = 0;
+  }
+
+  public switchFloorSeamless(nextFloor: number, x?: number, z?: number): void {
+    const nx = x ?? this.currPos.x;
+    const nz = z ?? this.currPos.z;
+    if (this.currentFloor === nextFloor) return;
+    const oldPlane = this.getPlane(this.currentFloor);
+    oldPlane.world.removeRigidBody(this.playerBody);
+
+    const newPlane = this.getPlane(nextFloor);
+    this.playerBody = newPlane.world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(nx, nz)
+    );
+    this.playerCollider = newPlane.world.createCollider(
+      RAPIER.ColliderDesc.ball(PLAYER_RADIUS_M),
+      this.playerBody
+    );
+    newPlane.world.step();
+    this.currentFloor = nextFloor;
+  }
+
+  public syncElevators(elevators: readonly ElevatorSnapshot[]): void {
+    const dirtyFloors = new Set<number>();
+    for (let i = 0; i < this.elevatorDoorHandles.length; i++) {
+      const h = this.elevatorDoorHandles[i];
+      const snap = elevators.find((e) => e.id === h.shaftId);
+      if (!snap) continue;
+      const nextOpen = snap.phase === 'IDLE_OPEN' && snap.currentFloor === h.floor;
+      if (h.isOpen !== nextOpen) {
+        h.setOpen(nextOpen);
+        dirtyFloors.add(h.floor);
+      }
+    }
+    for (const fl of dirtyFloors) {
+      this.getPlane(fl).world.step();
+    }
+  }
+
   public setFloor(nextFloor: number, x?: number, z?: number): void {
     const nx = x ?? this.currPos.x;
     const nz = z ?? this.currPos.z;
@@ -129,6 +194,7 @@ export class PredictionEngine {
       this.playerBody.setTranslation({ x: nx, y: nz }, true);
       this.getPlane(this.currentFloor).world.step();
     }
+    this.currentElevationY = floorToElevationY(nextFloor);
     this.prevPos = { x: nx, z: nz };
     this.currPos = { x: nx, z: nz };
     this.visualOffsetX = 0;
@@ -227,6 +293,20 @@ export class PredictionEngine {
       plane.world.step();
     }
     const after = this.playerBody.translation();
+    const stairEval = evaluateStairwellMotion(
+      this.transitShafts,
+      after.x,
+      after.y,
+      this.currentFloor
+    );
+    if (stairEval) {
+      if (stairEval.nextFloor !== this.currentFloor) {
+        this.switchFloorSeamless(stairEval.nextFloor, after.x, after.y);
+      }
+      this.currentElevationY = stairEval.elevationY;
+    } else {
+      this.currentElevationY = floorToElevationY(this.currentFloor);
+    }
     return { x: after.x, z: after.y };
   }
 
@@ -266,10 +346,30 @@ export class PredictionEngine {
     if (snapshot.doorBits && this.doors.length > 0) {
       this.syncDoorStates(decodeDoorBits(snapshot.doorBits, this.doors));
     }
+    if (snapshot.elevators && snapshot.elevators.length > 0) {
+      this.syncElevators(snapshot.elevators);
+    }
     const srvFloor = snapshot.self.floor ?? 0;
     if (srvFloor !== this.currentFloor) {
       this.setFloor(srvFloor, snapshot.self.x, snapshot.self.z);
+      if (snapshot.self.elevationY !== undefined) {
+        this.currentElevationY = snapshot.self.elevationY;
+      }
       return;
+    }
+    if (snapshot.self.ridingElevatorId) {
+      const riding = snapshot.elevators?.find((e) => e.id === snapshot.self.ridingElevatorId);
+      this.currentElevationY = riding?.y ?? snapshot.self.elevationY ?? floorToElevationY(srvFloor);
+    } else if (snapshot.self.elevationY !== undefined) {
+      this.currentElevationY = snapshot.self.elevationY;
+    } else {
+      const stairEval = evaluateStairwellMotion(
+        this.transitShafts,
+        this.currPos.x,
+        this.currPos.z,
+        this.currentFloor
+      );
+      this.currentElevationY = stairEval ? stairEval.elevationY : floorToElevationY(this.currentFloor);
     }
     this.currentMoveSpeedMult = snapshot.self.moveSpeedMultiplier;
     const ackSeq = snapshot.lastProcessedInputSeq;

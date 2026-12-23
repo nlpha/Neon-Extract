@@ -1,5 +1,6 @@
 import { DEFAULT_FOV_DEG } from './constants.js';
-import type { MapDefinition, MapDoor } from './mapSchema.js';
+import { getElevatorDoorGeometry } from './elevatorController.js';
+import type { EnterableTransitShaft, MapDefinition, MapDoor } from './mapSchema.js';
 import type { EquippedLoadout } from './protocol.js';
 
 export const WIDE_ANGLE_FOV_BONUS_DEG = 25;
@@ -165,4 +166,67 @@ export function buildRapierDoorColliders(
     };
     return handle;
   });
+}
+
+export interface RapierElevatorDoorHandle {
+  shaftId: string;
+  floor: number;
+  body: RapierRigidBodyLike;
+  collider: RapierColliderLike;
+  isOpen: boolean;
+  setOpen(open: boolean): void;
+}
+
+/**
+ * Creates toggleable Rapier2D OBB colliders for elevator shaft landing doorways across
+ * all floors served by each elevator shaft. Initially open on the cab's starting floor
+ * (`shaft.floors[0]`) and closed (blocking entry into the empty shaft) on all other floors.
+ */
+export function buildRapierElevatorDoorColliders(
+  rapier: RapierModuleLike,
+  worldOrResolver: RapierWorldLike | ((floor: number) => RapierWorldLike),
+  transits: readonly EnterableTransitShaft[] = []
+): RapierElevatorDoorHandle[] {
+  const resolveWorld =
+    typeof worldOrResolver === 'function' ? worldOrResolver : () => worldOrResolver;
+  const handles: RapierElevatorDoorHandle[] = [];
+
+  for (const shaft of transits) {
+    if (shaft.kind !== 'ELEVATOR' || shaft.floors.length < 2) continue;
+    const geom = getElevatorDoorGeometry(shaft);
+    const startFloor = shaft.floors[0];
+
+    for (const floor of shaft.floors) {
+      const world = resolveWorld(floor);
+      const initiallyOpen = floor === startFloor;
+      const enabled = !initiallyOpen;
+      const body = world.createRigidBody(
+        rapier.RigidBodyDesc.fixed()
+          .setTranslation(geom.x, geom.z)
+          .setRotation(-geom.rotationY)
+          .setEnabled(enabled)
+      );
+      const collider = world.createCollider(
+        rapier.ColliderDesc.cuboid(geom.width * 0.5, geom.depth * 0.5).setEnabled(enabled),
+        body
+      );
+      const handle: RapierElevatorDoorHandle = {
+        shaftId: shaft.id,
+        floor,
+        body,
+        collider,
+        isOpen: initiallyOpen,
+        setOpen(open: boolean): void {
+          if (handle.isOpen === open) return;
+          handle.isOpen = open;
+          const active = !open;
+          body.setEnabled(active);
+          collider.setEnabled(active);
+        },
+      };
+      handles.push(handle);
+    }
+  }
+
+  return handles;
 }

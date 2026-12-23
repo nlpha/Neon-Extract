@@ -87,6 +87,8 @@ export function buildCovers(
   const covers = map.blocks.filter(
     (b) =>
       (b.floor ?? 0) === 0 &&
+      b.meshId !== 'enterable_stair_rail' &&
+      b.meshId !== 'enterable_stair_underside' &&
       (b.coverType === 'LOW_COVER' ||
         b.coverType === 'LOW_OBSTACLE' ||
         b.coverType === 'MID_COVER' ||

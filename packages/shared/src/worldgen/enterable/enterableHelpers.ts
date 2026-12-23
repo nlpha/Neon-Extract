@@ -173,3 +173,171 @@ export function computeCoreChamberMetrics(
     chamberOffsetV: dualShaftCore ? round2((HALF_WALL + (cHD - WALL_T)) * 0.5) : 0,
   };
 }
+
+export const STAIR_RAIL_T = 0.24;
+
+export interface CirculationBoxLocal {
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+  cx: number;
+  cz: number;
+  w: number;
+  d: number;
+}
+
+export interface CoreCirculationLayout {
+  elevator?: {
+    outer: CirculationBoxLocal;
+    clear: CirculationBoxLocal;
+    doorSide: 'N' | 'S';
+    doorWidth: number;
+  };
+  stairs?: {
+    bay: CirculationBoxLocal;
+    walkCenterU: number;
+    walkCenterV: number;
+    walkWidth: number;
+    runLength: number;
+    climbDirV: 1 | -1;
+    blockedUpper?: CirculationBoxLocal;
+  };
+  /** Auxiliary support/riser box behind elevator on 0F (underneath the 1F blocked upper stair). */
+  utilityCore?: CirculationBoxLocal;
+  /** Open foyer strip replacing the stair bay on high express floors where stairs don't reach. */
+  highFloorFoyer?: CirculationBoxLocal;
+}
+
+function makeBox(u0: number, u1: number, v0: number, v1: number): CirculationBoxLocal {
+  const ru0 = round2(u0);
+  const ru1 = round2(u1);
+  const rv0 = round2(v0);
+  const rv1 = round2(v1);
+  return {
+    u0: ru0,
+    u1: ru1,
+    v0: rv0,
+    v1: rv1,
+    cx: round2((ru0 + ru1) * 0.5),
+    cz: round2((rv0 + rv1) * 0.5),
+    w: round2(ru1 - ru0),
+    d: round2(rv1 - rv0),
+  };
+}
+
+/**
+ * Computes deterministic non-overlapping local geometry inside the building's central
+ * circulation core for the physical Elevator Shaft, Open Grand Stairwell (G/F <-> 1F),
+ * and Sealed 1F -> 2F Upper Continuation Barricade.
+ */
+export function computeCirculationLayout(
+  core: CoreLocalPlacement,
+  hasElevator: boolean,
+  hasStairs: boolean,
+  hasBlockedUpperAbove1F: boolean
+): CoreCirculationLayout {
+  const cU0 = round2(core.u - core.w * 0.5);
+  const cU1 = round2(core.u + core.w * 0.5);
+  const cV0 = round2(core.v - core.d * 0.5);
+  const cV1 = round2(core.v + core.d * 0.5);
+  const gap = 0.14;
+
+  // Climb from stairSide toward expressSide so stepping off 1F lands beside the elevator lobby
+  const climbDirV: 1 | -1 = core.stairSide === 'N' ? 1 : -1;
+
+  if (hasElevator && hasStairs) {
+    const elevOuterW = round2(Math.min(5.1, Math.max(4.65, core.w * 0.48)));
+    const elevOuterD = round2(Math.min(5.4, Math.max(4.5, core.d * 0.6)));
+    const elevU0 = cU0;
+    const elevU1 = round2(cU0 + elevOuterW);
+    const elevV0 = core.expressSide === 'S' ? round2(cV1 - elevOuterD) : cV0;
+    const elevV1 = core.expressSide === 'S' ? cV1 : round2(cV0 + elevOuterD);
+
+    const elevOuter = makeBox(elevU0, elevU1, elevV0, elevV1);
+    const elevClear = makeBox(
+      elevU0 + WALL_T,
+      elevU1 - WALL_T,
+      elevV0 + WALL_T,
+      elevV1 - WALL_T
+    );
+    const doorWidth = round2(Math.min(3.45, Math.max(3.25, elevClear.w - 0.06)));
+
+    const stairU0 = round2(elevU1 + gap);
+    const stairU1 = cU1;
+    const stairBay = makeBox(stairU0, stairU1, cV0, cV1);
+    const walkWidth = round2(Math.min(3.4, Math.max(2.95, stairBay.w - STAIR_RAIL_T * 2 - 0.06)));
+    const runLength = round2(Math.min(6.6, Math.max(5.4, core.d - 1.1)));
+
+    // Space behind the elevator shaft inside [elevU0..elevU1] hosts the blocked 1F->2F continuation
+    const backV0 = core.expressSide === 'S' ? cV0 : round2(elevV1 + gap);
+    const backV1 = core.expressSide === 'S' ? round2(elevV0 - gap) : cV1;
+    const backSpan = round2(backV1 - backV0);
+    const backBox = backSpan >= 1.55 ? makeBox(elevU0 + 0.12, elevU1 - 0.12, backV0 + 0.08, backV1 - 0.08) : undefined;
+
+    return {
+      elevator: {
+        outer: elevOuter,
+        clear: elevClear,
+        doorSide: core.expressSide,
+        doorWidth,
+      },
+      stairs: {
+        bay: stairBay,
+        walkCenterU: stairBay.cx,
+        walkCenterV: stairBay.cz,
+        walkWidth,
+        runLength,
+        climbDirV,
+        ...(hasBlockedUpperAbove1F && backBox ? { blockedUpper: backBox } : {}),
+      },
+      ...(backBox ? { utilityCore: backBox } : {}),
+      highFloorFoyer: makeBox(elevU1, cU1, cV0, cV1),
+    };
+  }
+
+  if (hasStairs) {
+    const blockedStripW = hasBlockedUpperAbove1F && core.w >= 6.8 ? round2(Math.min(2.5, core.w * 0.34)) : 0;
+    const stairU0 = blockedStripW > 0 ? round2(cU0 + blockedStripW + gap) : cU0;
+    const stairU1 = cU1;
+    const stairBay = makeBox(stairU0, stairU1, cV0, cV1);
+    const walkWidth = round2(Math.min(3.6, Math.max(2.8, stairBay.w - STAIR_RAIL_T * 2 - 0.12)));
+    const runLength = round2(Math.min(6.6, Math.max(5.4, core.d - 1.1)));
+    const blockedBox =
+      blockedStripW > 0
+        ? makeBox(cU0 + 0.12, cU0 + blockedStripW - 0.1, cV0 + 0.6, cV1 - 0.6)
+        : undefined;
+
+    return {
+      stairs: {
+        bay: stairBay,
+        walkCenterU: stairBay.cx,
+        walkCenterV: stairBay.cz,
+        walkWidth,
+        runLength,
+        climbDirV,
+        ...(blockedBox ? { blockedUpper: blockedBox } : {}),
+      },
+      ...(blockedBox ? { utilityCore: blockedBox } : {}),
+    };
+  }
+
+  // Elevator only
+  const elevOuterW = round2(Math.min(5.4, Math.max(4.7, core.w)));
+  const elevOuterD = round2(Math.min(5.6, Math.max(4.5, core.d)));
+  const elevU0 = round2(core.u - elevOuterW * 0.5);
+  const elevU1 = round2(core.u + elevOuterW * 0.5);
+  const elevV0 = round2(core.v - elevOuterD * 0.5);
+  const elevV1 = round2(core.v + elevOuterD * 0.5);
+  const elevOuter = makeBox(elevU0, elevU1, elevV0, elevV1);
+  const elevClear = makeBox(elevU0 + WALL_T, elevU1 - WALL_T, elevV0 + WALL_T, elevV1 - WALL_T);
+
+  return {
+    elevator: {
+      outer: elevOuter,
+      clear: elevClear,
+      doorSide: core.expressSide,
+      doorWidth: round2(Math.min(3.5, Math.max(3.25, elevClear.w - 0.06))),
+    },
+  };
+}

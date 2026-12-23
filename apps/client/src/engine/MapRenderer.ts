@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ExtractionZoneState, MapDefinition } from '@neon-extract/shared';
+import type { ElevatorSnapshot, ExtractionZoneState, MapDefinition } from '@neon-extract/shared';
 import type { AssetLoader } from './AssetLoader.js';
 import type { SharedShaderUniforms } from './Shaders.js';
 import { AtmosphereController } from './map/AtmosphereController.js';
@@ -122,15 +122,30 @@ export class MapRenderer {
     this.cutaway.syncDoorStates(openStates);
   }
 
+  public syncElevators(snapshots: readonly ElevatorSnapshot[]): void {
+    this.cutaway.syncElevators(snapshots);
+  }
+
   public updateCutaway(
     dtSec: number,
     cameraPos: THREE.Vector3,
     playerPos: THREE.Vector3,
     aimTargetPos?: THREE.Vector3,
     hasWallLOS?: (x1: number, z1: number, x2: number, z2: number) => boolean,
-    playerFloor = 0
+    playerFloor = 0,
+    playerElevY?: number,
+    ridingElevatorId?: string | null
   ): void {
-    this.cutaway.updateCutaway(dtSec, cameraPos, playerPos, aimTargetPos, hasWallLOS, playerFloor);
+    this.cutaway.updateCutaway(
+      dtSec,
+      cameraPos,
+      playerPos,
+      aimTargetPos,
+      hasWallLOS,
+      playerFloor,
+      playerElevY,
+      ridingElevatorId
+    );
   }
 
   public updateExtractionZones(zones: ExtractionZoneState[], timeSec: number): void {

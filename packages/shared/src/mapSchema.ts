@@ -318,6 +318,14 @@ export interface EnterableRoom {
   rotationY: number;
 }
 
+export interface FloorCutoutRect {
+  /** Center in floor-local U/V coordinates (relative to EnterableFloorPlan center & rotationY). */
+  u: number;
+  v: number;
+  width: number;
+  depth: number;
+}
+
 export interface EnterableFloorPlan {
   floor: number;
   elevationY: number;
@@ -328,7 +336,30 @@ export interface EnterableFloorPlan {
   width?: number;
   depth?: number;
   rotationY?: number;
+  cutouts?: FloorCutoutRect[];
   rooms: EnterableRoom[];
+}
+
+export interface StairwellBlockedFlight {
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  blockedFromFloor: number;
+  blockedToFloor: number;
+}
+
+export interface StairwellSpec {
+  fromFloor: number;
+  toFloor: number;
+  /** Local climb direction along shaft V: +1 climbs toward +V, -1 climbs toward -V. */
+  climbDirV: 1 | -1;
+  /** Horizontal run length (m) along local V over which elevation ramps from fromFloor to toFloor. */
+  runLength: number;
+  /** Clear walkable tread width (m) along local U. */
+  walkWidth: number;
+  /** Optional physically barricaded continuation flight above toFloor (e.g. 1F -> 2F sealed). */
+  blockedUpperFlight?: StairwellBlockedFlight;
 }
 
 export interface EnterableTransitShaft {
@@ -342,6 +373,9 @@ export interface EnterableTransitShaft {
   rotationY: number;
   doorSide: CardinalSide;
   floors: number[]; // Sorted ascending floors connected by this physical cab / stairwell
+  maxBuildingFloor?: number; // Architectural top floor of tower (for restricted floor directory entries)
+  doorWidth?: number; // Clear doorway opening width for elevator shafts
+  stairSpec?: StairwellSpec; // Walkable physical staircase ramp specification
 }
 
 export interface EnterableCore {

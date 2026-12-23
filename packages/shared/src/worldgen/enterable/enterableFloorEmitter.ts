@@ -5,6 +5,7 @@ import {
   type EnterableBuildingRole,
   type EnterableFloorPlan,
   type EnterableRoom,
+  type FloorCutoutRect,
   type MapColliderBlock,
   type MapDoor,
 } from '../../mapSchema.js';
@@ -21,7 +22,6 @@ import {
   ATRIUM_COVER_TEMPLATES,
   BLAST_DOOR_W,
   CEILING_H,
-  CORE_PORTAL_W,
   CORNER_GAP,
   DOOR_DEPTH,
   DOOR_HEIGHT,
@@ -29,9 +29,10 @@ import {
   HALF_WALL,
   INDOOR_COVER_TEMPLATES,
   INTERIOR_DOOR_W,
+  STAIR_RAIL_T,
   WALL_T,
   WAREHOUSE_INDOOR_TEMPLATES,
-  computeCoreChamberMetrics,
+  computeCirculationLayout,
   paddedObbOverlap,
   type ExteriorEntranceSpec,
   type SharedPartitionEdge,
@@ -309,11 +310,15 @@ function emitCoreForFloor(
   coreMeshId: string,
   hasElevHere: boolean,
   hasStairsHere: boolean,
-  dualShaftCore: boolean,
-  doorLocals: Array<{ u: number; v: number; clearR: number }>
-): EnterableRoom[] {
+  hasElevatorInBuilding: boolean,
+  hasStairsInBuilding: boolean,
+  hasBlockedUpperAbove1F: boolean,
+  doorLocals: Array<{ u: number; v: number; clearR: number }>,
+  commitCoverBlock: (blk: MapColliderBlock) => void
+): { rooms: EnterableRoom[]; cutouts: FloorCutoutRect[] } {
   const { frame, bldgId, floor, nextWallId, commitWall } = emitter;
   const extraCoreRooms: EnterableRoom[] = [];
+  const cutouts: FloorCutoutRect[] = [];
 
   if (!hasElevHere && !hasStairsHere) {
     const coreWp = toWorld(frame, flCore.u, flCore.v);
@@ -329,92 +334,234 @@ function emitCoreForFloor(
       coverType: 'FULL_WALL',
       ...(floor !== 0 ? { floor } : {}),
     });
-    return extraCoreRooms;
+    return { rooms: extraCoreRooms, cutouts };
   }
 
-  const cHW = flCore.w * 0.5;
-  const cHD = flCore.d * 0.5;
-  const cNorthV = round2(flCore.v - cHD + HALF_WALL);
-  const cSouthV = round2(flCore.v + cHD - HALF_WALL);
-  const cWestU = round2(flCore.u - cHW + HALF_WALL);
-  const cEastU = round2(flCore.u + cHW - HALF_WALL);
-
-  const isSideOpen = (side: 'N' | 'S'): boolean =>
-    (flCore.expressSide === side && hasElevHere) || (flCore.stairSide === side && hasStairsHere);
-
-  const makePortalOps = (open: boolean): WallOpening[] =>
-    open
-      ? [
-          {
-            center: flCore.u,
-            width: CORE_PORTAL_W,
-            hasDoor: false,
-            doorKind: 'BLAST_DOOR',
-            isExterior: false,
-            initiallyOpen: true,
-            slideDir: 1,
-          },
-        ]
-      : [];
-
-  const northOpen = isSideOpen('N');
-  const southOpen = isSideOpen('S');
-
-  emitSegmentedWall(emitter, 'H', cNorthV, flCore.u - cHW, flCore.u + cHW, makePortalOps(northOpen), coreMeshId);
-  emitSegmentedWall(emitter, 'H', cSouthV, flCore.u - cHW, flCore.u + cHW, makePortalOps(southOpen), coreMeshId);
-  emitSegmentedWall(
-    emitter,
-    'V',
-    cWestU,
-    flCore.v - cHD + WALL_T + CORNER_GAP,
-    flCore.v + cHD - WALL_T - CORNER_GAP,
-    [],
-    coreMeshId
+  const circ = computeCirculationLayout(
+    flCore,
+    hasElevatorInBuilding,
+    hasStairsInBuilding,
+    hasBlockedUpperAbove1F
   );
-  emitSegmentedWall(
-    emitter,
-    'V',
-    cEastU,
-    flCore.v - cHD + WALL_T + CORNER_GAP,
-    flCore.v + cHD - WALL_T - CORNER_GAP,
-    [],
-    coreMeshId
-  );
-  if (dualShaftCore) {
+
+  // 1. Physical Elevator Shaft walls (3 solid walls + open doorway on expressSide;
+  // dynamic sliding elevator shaft door collider is driven by ElevatorSimulation)
+  if (hasElevHere && circ.elevator) {
+    const eo = circ.elevator.outer;
+    const ec = circ.elevator.clear;
+    const eNorthV = round2(eo.v0 + HALF_WALL);
+    const eSouthV = round2(eo.v1 - HALF_WALL);
+    const eWestU = round2(eo.u0 + HALF_WALL);
+    const eEastU = round2(eo.u1 - HALF_WALL);
+
+    const makeElevPortal = (open: boolean): WallOpening[] =>
+      open
+        ? [
+            {
+              center: eo.cx,
+              width: circ.elevator!.doorWidth,
+              hasDoor: false,
+              doorKind: 'BLAST_DOOR',
+              isExterior: false,
+              initiallyOpen: true,
+              slideDir: 1,
+            },
+          ]
+        : [];
+
+    const northOpen = circ.elevator.doorSide === 'N';
+    const southOpen = circ.elevator.doorSide === 'S';
+
+    emitSegmentedWall(emitter, 'H', eNorthV, eo.u0, eo.u1, makeElevPortal(northOpen), coreMeshId);
+    emitSegmentedWall(emitter, 'H', eSouthV, eo.u0, eo.u1, makeElevPortal(southOpen), coreMeshId);
     emitSegmentedWall(
       emitter,
-      'H',
-      flCore.v,
-      flCore.u - cHW + WALL_T + CORNER_GAP,
-      flCore.u + cHW - WALL_T - CORNER_GAP,
+      'V',
+      eWestU,
+      eo.v0 + WALL_T + CORNER_GAP,
+      eo.v1 - WALL_T - CORNER_GAP,
       [],
       coreMeshId
     );
-  }
+    emitSegmentedWall(
+      emitter,
+      'V',
+      eEastU,
+      eo.v0 + WALL_T + CORNER_GAP,
+      eo.v1 - WALL_T - CORNER_GAP,
+      [],
+      coreMeshId
+    );
 
-  const { chamberClearW, chamberClearD, chamberOffsetV } = computeCoreChamberMetrics(flCore, dualShaftCore);
-  const portalSpecs: ReadonlyArray<{ side: 'N' | 'S'; open: boolean; wallV: number; sign: -1 | 1 }> = [
-    { side: 'N', open: northOpen, wallV: cNorthV, sign: -1 },
-    { side: 'S', open: southOpen, wallV: cSouthV, sign: 1 },
-  ];
-
-  for (const spec of portalSpecs) {
-    if (!spec.open) continue;
-    doorLocals.push({ u: flCore.u, v: spec.wallV, clearR: 3.1 });
-    const wp = toWorld(frame, flCore.u, flCore.v + spec.sign * chamberOffsetV);
-    const isExpress = flCore.expressSide === spec.side;
+    const doorV = northOpen ? eNorthV : eSouthV;
+    doorLocals.push({ u: eo.cx, v: doorV, clearR: 3.0 });
+    const cabWp = toWorld(frame, ec.cx, ec.cz);
     extraCoreRooms.push({
-      id: `${bldgId}_f${floor}_${isExpress ? 'cab' : 'stair'}`,
-      kind: isExpress ? 'ELEVATOR_CAB' : 'STAIR_LANDING',
-      x: wp.x,
-      z: wp.z,
-      width: chamberClearW,
-      depth: chamberClearD,
+      id: `${bldgId}_f${floor}_cab`,
+      kind: 'ELEVATOR_CAB',
+      x: cabWp.x,
+      z: cabWp.z,
+      width: ec.w,
+      depth: ec.d,
       rotationY: frame.rotY,
     });
   }
 
-  return extraCoreRooms;
+  // 2. Dedicated Open Grand Stairwell (walkable G/F <-> 1F ramp with low glass/alloy balustrades
+  // + floor-specific end barriers + real 0F ceiling / 1F floor cutout + sealed 1F->2F upper barricade)
+  if (hasStairsHere && circ.stairs) {
+    const st = circ.stairs;
+    const halfW = st.walkWidth * 0.5;
+    const halfRun = st.runLength * 0.5;
+    const leftRailU = round2(st.walkCenterU - halfW - STAIR_RAIL_T * 0.5);
+    const rightRailU = round2(st.walkCenterU + halfW + STAIR_RAIL_T * 0.5);
+
+    // Side balustrades on both G/F and 1F (LOW_COVER -> blocks falling sideways, open sightlines!)
+    for (const railU of [leftRailU, rightRailU]) {
+      const wp = toWorld(frame, railU, st.walkCenterV);
+      commitCoverBlock({
+        id: nextWallId(),
+        meshId: 'enterable_stair_rail',
+        x: wp.x,
+        z: wp.z,
+        width: STAIR_RAIL_T,
+        depth: round2(st.runLength),
+        visualHeight: 1.05,
+        rotationY: frame.rotY,
+        coverType: 'LOW_COVER',
+        ...(floor !== 0 ? { floor } : {}),
+      });
+    }
+
+    // Floor-specific end barrier:
+    // - On G/F (floor 0): blocks walking into the solid underside of the staircase from the top end
+    // - On 1F (floor 1): guardrail at the bottom edge of the open stairwell cutout so you can't fall in
+    const barrierSign = floor === 0 ? st.climbDirV : -st.climbDirV;
+    const endBarV = round2(st.walkCenterV + barrierSign * (halfRun + STAIR_RAIL_T * 0.5 + CORNER_GAP));
+    const endBarWp = toWorld(frame, st.walkCenterU, endBarV);
+    commitCoverBlock({
+      id: nextWallId(),
+      meshId: floor === 0 ? 'enterable_stair_underside' : 'enterable_stair_rail',
+      x: endBarWp.x,
+      z: endBarWp.z,
+      width: round2(st.walkWidth + STAIR_RAIL_T * 2),
+      depth: STAIR_RAIL_T,
+      visualHeight: floor === 0 ? 1.25 : 1.05,
+      rotationY: frame.rotY,
+      coverType: 'LOW_COVER',
+      ...(floor !== 0 ? { floor } : {}),
+    });
+
+    // Clear entry/exit aprons at both ends of the staircase
+    const entryV = round2(st.walkCenterV - st.climbDirV * (halfRun + 1.0));
+    const exitV = round2(st.walkCenterV + st.climbDirV * (halfRun + 1.0));
+    doorLocals.push({ u: st.walkCenterU, v: entryV, clearR: 2.6 });
+    doorLocals.push({ u: st.walkCenterU, v: exitV, clearR: 2.6 });
+
+    // Record true stairwell cutout for 0F ceiling cap and 1F floor slab
+    cutouts.push({
+      u: st.walkCenterU,
+      v: st.walkCenterV,
+      width: round2(st.walkWidth + 0.08),
+      depth: round2(st.runLength + 0.08),
+    });
+
+    // Emit apron floor slab around the cutout inside the stair bay (only on G/F where the bay floor is solid)
+    if (floor === 0) {
+      const bayWp = toWorld(frame, st.bay.cx, st.bay.cz);
+      extraCoreRooms.push({
+        id: `${bldgId}_f${floor}_stair`,
+        kind: 'STAIR_LANDING',
+        x: bayWp.x,
+        z: bayWp.z,
+        width: st.bay.w,
+        depth: st.bay.d,
+        rotationY: frame.rotY,
+      });
+    } else {
+      // On 1F, emit solid landing apron at the top exit edge (leaving the stairwell hole completely open!)
+      const topApronStart = st.climbDirV > 0 ? st.walkCenterV + halfRun : st.bay.v0;
+      const topApronEnd = st.climbDirV > 0 ? st.bay.v1 : st.walkCenterV - halfRun;
+      if (topApronEnd - topApronStart >= 0.45) {
+        const apronWp = toWorld(frame, st.bay.cx, (topApronStart + topApronEnd) * 0.5);
+        extraCoreRooms.push({
+          id: `${bldgId}_f${floor}_stair`,
+          kind: 'STAIR_LANDING',
+          x: apronWp.x,
+          z: apronWp.z,
+          width: st.bay.w,
+          depth: round2(topApronEnd - topApronStart),
+          rotationY: frame.rotY,
+        });
+      }
+    }
+
+    // Physically blocked 1F -> 2F sealed continuation shutter (on 1F) / enclosed structural riser (on 0F)
+    if (floor === 1 && st.blockedUpper) {
+      const bu = st.blockedUpper;
+      const buWp = toWorld(frame, bu.cx, bu.cz);
+      commitWall({
+        id: nextWallId(),
+        meshId: 'enterable_stair_blocked',
+        x: buWp.x,
+        z: buWp.z,
+        width: bu.w,
+        depth: bu.d,
+        visualHeight: CEILING_H,
+        rotationY: frame.rotY,
+        coverType: 'FULL_WALL',
+        floor: 1,
+      });
+    } else if (floor === 0 && circ.utilityCore) {
+      const uc = circ.utilityCore;
+      const ucWp = toWorld(frame, uc.cx, uc.cz);
+      commitWall({
+        id: nextWallId(),
+        meshId: coreMeshId,
+        x: ucWp.x,
+        z: ucWp.z,
+        width: uc.w,
+        depth: uc.d,
+        visualHeight: CEILING_H,
+        rotationY: frame.rotY,
+        coverType: 'FULL_WALL',
+      });
+    }
+  } else if (hasElevHere && !hasStairsHere) {
+    // High express floor (14F-36F): fill the non-elevator portion of the central core cleanly
+    // with an open executive elevator foyer + enclosed structural riser behind the shaft
+    if (circ.highFloorFoyer) {
+      const fy = circ.highFloorFoyer;
+      const fyWp = toWorld(frame, fy.cx, fy.cz);
+      extraCoreRooms.push({
+        id: `${bldgId}_f${floor}_foyer`,
+        kind: 'LOBBY',
+        x: fyWp.x,
+        z: fyWp.z,
+        width: fy.w,
+        depth: fy.d,
+        rotationY: frame.rotY,
+      });
+    }
+    if (circ.utilityCore) {
+      const uc = circ.utilityCore;
+      const ucWp = toWorld(frame, uc.cx, uc.cz);
+      commitWall({
+        id: nextWallId(),
+        meshId: coreMeshId,
+        x: ucWp.x,
+        z: ucWp.z,
+        width: uc.w,
+        depth: uc.d,
+        visualHeight: CEILING_H,
+        rotationY: frame.rotY,
+        coverType: 'FULL_WALL',
+        ...(floor !== 0 ? { floor } : {}),
+      });
+    }
+  }
+
+  return { rooms: extraCoreRooms, cutouts };
 }
 
 function populateIndoorCoverAndLoot(
@@ -583,7 +730,9 @@ export interface EmitFloorParams {
   coreMeshId: string;
   hasElevHere: boolean;
   hasStairsHere: boolean;
-  dualShaftCore: boolean;
+  hasElevatorInBuilding: boolean;
+  hasStairsInBuilding: boolean;
+  hasBlockedUpperAbove1F: boolean;
   plan0F: FloorVariantPlan;
   entrances0F: readonly ExteriorEntranceSpec[];
   sbPortalsOnFloor: ReadonlyArray<SkybridgePortalSlot & { pairIdx: number; end: 'A' | 'B' }>;
@@ -610,7 +759,9 @@ export function emitEnterableFloor(params: EmitFloorParams): EnterableFloorPlan 
     coreMeshId,
     hasElevHere,
     hasStairsHere,
-    dualShaftCore,
+    hasElevatorInBuilding,
+    hasStairsInBuilding,
+    hasBlockedUpperAbove1F,
     plan0F,
     entrances0F,
     sbPortalsOnFloor,
@@ -739,9 +890,22 @@ export function emitEnterableFloor(params: EmitFloorParams): EnterableFloorPlan 
     }
   }
 
-  const extraCoreRooms = flCore
-    ? emitCoreForFloor(emitter, flCore, coreMeshId, hasElevHere, hasStairsHere, dualShaftCore, doorLocals)
-    : [];
+  const coreResult = flCore
+    ? emitCoreForFloor(
+        emitter,
+        flCore,
+        coreMeshId,
+        hasElevHere,
+        hasStairsHere,
+        hasElevatorInBuilding,
+        hasStairsInBuilding,
+        hasBlockedUpperAbove1F,
+        doorLocals,
+        commitCoverBlock
+      )
+    : { rooms: [], cutouts: [] };
+  const extraCoreRooms = coreResult.rooms;
+  const floorCutouts = coreResult.cutouts;
 
   const northCoord = round2(-fhd + HALF_WALL);
   const southCoord = round2(fhd - HALF_WALL);
@@ -921,6 +1085,7 @@ export function emitEnterableFloor(params: EmitFloorParams): EnterableFloorPlan 
     width: flW,
     depth: flD,
     rotationY: flFrame.rotY,
+    ...(floorCutouts.length > 0 ? { cutouts: floorCutouts } : {}),
     rooms,
   };
 }

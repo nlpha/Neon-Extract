@@ -5,6 +5,7 @@ import {
   getBlockOBB,
   obbsStrictOverlap,
   type AABB2D,
+  type ElevatorPhase,
   type MapColliderBlock,
 } from '@neon-extract/shared';
 import type { AssetLoader } from '../AssetLoader.js';
@@ -78,6 +79,39 @@ export interface SlidingDoorVisualEntry {
   openZ: number;
   progress: number;
   isOpen: boolean;
+}
+
+export interface ElevatorLandingVisual {
+  floor: number;
+  baseY: number;
+  leftLeaf: THREE.Mesh;
+  rightLeaf: THREE.Mesh;
+  leftClosedPos: THREE.Vector3;
+  rightClosedPos: THREE.Vector3;
+  slideAxis: THREE.Vector3;
+  slideDist: number;
+  openIndicator: THREE.Mesh;
+  busyIndicator: THREE.Mesh;
+  progress: number;
+}
+
+export interface ElevatorVisualEntry {
+  shaftId: string;
+  buildingId: string;
+  cabGroup: THREE.Group;
+  cabLeftLeaf: THREE.Mesh;
+  cabRightLeaf: THREE.Mesh;
+  cabLeftClosedPos: THREE.Vector3;
+  cabRightClosedPos: THREE.Vector3;
+  cabSlideAxis: THREE.Vector3;
+  cabSlideDist: number;
+  shaftInteriorGroup: THREE.Group;
+  landings: ElevatorLandingVisual[];
+  currentY: number;
+  targetY: number;
+  currentFloor: number;
+  doorOpen: number;
+  phase: ElevatorPhase;
 }
 
 export interface EnterableExteriorDoorProbe {

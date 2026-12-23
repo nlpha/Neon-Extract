@@ -149,6 +149,7 @@ export interface EntitySnapshot {
   x: number;
   z: number;
   floor?: number; // Default 0 (G/F)
+  elevationY?: number; // Exact live elevation when climbing stairs or riding an elevator
   vx?: number; // For walk/sprint animation state
   vz?: number;
   yaw: number;
@@ -212,6 +213,19 @@ export interface IntelPingPacket {
   expiresAtServerTime: number;
 }
 
+export type ElevatorPhase = 'IDLE_OPEN' | 'CLOSING' | 'MOVING' | 'OPENING';
+
+export interface ElevatorSnapshot {
+  id: string;
+  currentFloor: number;
+  fromFloor: number;
+  targetFloor: number;
+  y: number; // Live cab deck elevation in meters
+  phase: ElevatorPhase;
+  doorOpen: number; // 0 (closed) .. 1 (open) at docked floor
+  queuedFloor?: number;
+}
+
 /** Broadcast at 20Hz per player after server padded visibility culling. */
 export interface ServerSnapshotPacket {
   type: 'SNAPSHOT';
@@ -223,7 +237,9 @@ export interface ServerSnapshotPacket {
     x: number;
     z: number;
     floor?: number; // Authoritative active floor (0 = G/F)
-    transitTargetFloor?: number; // Destination floor while channelType === 'FLOOR_TRANSIT'
+    elevationY?: number; // Exact live Y when climbing stairs or riding an elevator
+    ridingElevatorId?: string; // Active elevator shaft ID when enclosed in a moving/closing cab
+    transitTargetFloor?: number; // Destination floor while riding an elevator or channeling transit
     vx: number; // Authoritative velocity for prediction reconciliation
     vz: number;
     moveSpeedMultiplier: number; // Weapon + Sandevistan + Legs modifier
@@ -250,6 +266,7 @@ export interface ServerSnapshotPacket {
   intelPings: IntelPingPacket[];
   extractionZones: ExtractionZoneState[];
   doorBits?: number[]; // Packed Uint32 open-state bitfield aligned to map.doors
+  elevators?: ElevatorSnapshot[]; // Live shared physical elevator cab states
 }
 
 /** Sent on raid join and whenever equipped gear, backpack, or neural cache changes. */

@@ -294,7 +294,7 @@ export class EntityRenderer {
       entry.mesh.visible = visible;
       if (!visible) continue;
 
-      const baseY = floorToElevationY(e.floor ?? 0);
+      const baseY = e.elevationY ?? floorToElevationY(e.floor ?? 0);
       entry.mesh.position.set(e.x, baseY, e.z);
       if (e.kind === 'LOOT') {
         entry.mesh.rotation.y = timeSec * 2.2;

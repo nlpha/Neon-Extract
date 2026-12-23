@@ -21,7 +21,7 @@ import {
   CEILING_H,
   SKYBRIDGE_CLEAR_W,
   SKYBRIDGE_PARAPET_T,
-  computeCoreChamberMetrics,
+  computeCirculationLayout,
   getLocalFrameFaces,
   type CarveEnterableResult,
   type ExteriorEntranceSpec,
@@ -159,7 +159,7 @@ export function carveEnterableBuildings(
       }
     }
 
-    const canFitDualCoreChambers = coreInBase !== null && coreInBase.d >= 9.4 && coreInBase.w >= 8.0;
+    const canFitDualCoreChambers = coreInBase !== null && coreInBase.w >= 8.0 && coreInBase.d >= 7.2;
     const allWingsSupport1F = cand.wings.every((w) => w.visualHeight >= 8.8);
     const towerSupports1F = primaryTower !== null && primaryTower.topY >= 12.0;
     const has1F =
@@ -175,7 +175,12 @@ export function carveEnterableBuildings(
 
     const hasElevator = highFloor !== null;
     const hasStairs = has1F;
-    const dualShaftCore = hasElevator && hasStairs;
+    const maxWingTopY = cand.wings.reduce((m, w) => Math.max(m, w.visualHeight), CEILING_H);
+    const maxBuildingFloor = Math.max(
+      highFloor ?? (has1F ? 1 : 0),
+      Math.floor((maxWingTopY - 1.0) / CEILING_H)
+    );
+    const hasBlockedUpperAbove1F = has1F && maxBuildingFloor >= 2;
     const elevatorFloors = hasElevator ? [...buildingFloorNums] : [];
     const stairFloors = hasStairs ? [0, 1] : [];
 
@@ -190,41 +195,64 @@ export function carveEnterableBuildings(
     let coreMeta: EnterableCore | undefined;
     if (coreInBase) {
       const coreWorld = toWorld(frame, coreInBase.u, coreInBase.v);
-      const { chamberClearW, chamberClearD, chamberOffsetV } = computeCoreChamberMetrics(coreInBase, dualShaftCore);
+      const circ = computeCirculationLayout(coreInBase, hasElevator, hasStairs, hasBlockedUpperAbove1F);
 
-      if (hasElevator) {
-        const elevSign = coreInBase.expressSide === 'S' ? 1 : -1;
-        const elevWorld = toWorld(frame, coreInBase.u, coreInBase.v + elevSign * chamberOffsetV);
+      if (hasElevator && circ.elevator) {
+        const elevWorld = toWorld(frame, circ.elevator.clear.cx, circ.elevator.clear.cz);
         const elevShaft: EnterableTransitShaft = {
           id: `${ebId}_lift`,
           buildingId: ebId,
           kind: 'ELEVATOR',
           x: elevWorld.x,
           z: elevWorld.z,
-          width: chamberClearW,
-          depth: chamberClearD,
+          width: circ.elevator.clear.w,
+          depth: circ.elevator.clear.d,
           rotationY: frame.rotY,
-          doorSide: coreInBase.expressSide,
+          doorSide: circ.elevator.doorSide,
           floors: elevatorFloors,
+          maxBuildingFloor,
+          doorWidth: circ.elevator.doorWidth,
         };
         buildingTransits.push(elevShaft);
         allTransits.push(elevShaft);
       }
 
-      if (hasStairs) {
-        const stairSign = coreInBase.stairSide === 'S' ? 1 : -1;
-        const stairWorld = toWorld(frame, coreInBase.u, coreInBase.v + stairSign * chamberOffsetV);
+      if (hasStairs && circ.stairs) {
+        const stairWorld = toWorld(frame, circ.stairs.walkCenterU, circ.stairs.walkCenterV);
+        const blockedWorld = circ.stairs.blockedUpper
+          ? toWorld(frame, circ.stairs.blockedUpper.cx, circ.stairs.blockedUpper.cz)
+          : null;
         const stairShaft: EnterableTransitShaft = {
           id: `${ebId}_stairs`,
           buildingId: ebId,
           kind: 'STAIRS',
           x: stairWorld.x,
           z: stairWorld.z,
-          width: chamberClearW,
-          depth: chamberClearD,
+          width: circ.stairs.walkWidth,
+          depth: circ.stairs.runLength,
           rotationY: frame.rotY,
           doorSide: coreInBase.stairSide,
           floors: stairFloors,
+          maxBuildingFloor,
+          stairSpec: {
+            fromFloor: 0,
+            toFloor: 1,
+            climbDirV: circ.stairs.climbDirV,
+            runLength: circ.stairs.runLength,
+            walkWidth: circ.stairs.walkWidth,
+            ...(blockedWorld && circ.stairs.blockedUpper
+              ? {
+                  blockedUpperFlight: {
+                    x: blockedWorld.x,
+                    z: blockedWorld.z,
+                    width: circ.stairs.blockedUpper.w,
+                    depth: circ.stairs.blockedUpper.d,
+                    blockedFromFloor: 1,
+                    blockedToFloor: 2,
+                  },
+                }
+              : {}),
+          },
         };
         buildingTransits.push(stairShaft);
         allTransits.push(stairShaft);
@@ -273,7 +301,9 @@ export function carveEnterableBuildings(
           coreMeshId,
           hasElevHere: hasElevator && elevatorFloors.includes(flNum),
           hasStairsHere: hasStairs && stairFloors.includes(flNum),
-          dualShaftCore,
+          hasElevatorInBuilding: hasElevator,
+          hasStairsInBuilding: hasStairs,
+          hasBlockedUpperAbove1F,
           plan0F: pre.plan0F,
           entrances0F: pre.entrances,
           sbPortalsOnFloor: flNum === highFloor ? (skybridgePortalsByIdx.get(bIdx) ?? []) : [],

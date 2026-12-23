@@ -4,6 +4,8 @@ import type {
   ClientInputPacket,
   CombatEventPacket,
   ContainerSyncPacket,
+  ElevatorSnapshot,
+  EnterableTransitShaft,
   EquippedLoadout,
   IntelPingPacket,
   InventoryItemInstance,
@@ -32,6 +34,8 @@ export interface PlayerSession {
   x: number;
   z: number;
   floor: number;
+  elevationY: number;
+  ridingElevatorId: string | null;
   vx: number;
   vz: number;
   aimYaw: number;
@@ -145,6 +149,7 @@ export interface SimulationStepOutput {
 export interface SimState {
   readonly map: MapDefinition;
   readonly navGrid: NavGrid;
+  readonly transitShafts: readonly EnterableTransitShaft[];
   readonly players: Map<string, PlayerSession>;
   readonly drones: Map<string, AIDrone>;
   readonly loots: Map<string, FloorLoot>;
@@ -156,6 +161,9 @@ export interface SimState {
   getTick(): number;
   getServerTime(): number;
   getDoorBits(): number[];
+  getElevatorSnapshots(): ElevatorSnapshot[];
+  getElevatorState(shaftId: string): ElevatorSnapshot | null;
+  setPlayerFloor(player: PlayerSession, nextFloor: number): void;
   toggleDoor(player: PlayerSession, targetDoorId?: string): boolean;
   startTransit(player: PlayerSession, targetTransitId?: string, requestedFloor?: number): boolean;
   completeTransit(player: PlayerSession): void;

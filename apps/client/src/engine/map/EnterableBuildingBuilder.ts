@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   floorToElevationY,
+  formatFloorLabel,
   getBlockAABB,
   type AABB2D,
   type EnterableFloorPlan,
@@ -38,6 +39,12 @@ import {
   type MergedBuildingEntry,
 } from './MeshGeometryUtils.js';
 import type { OcclusionCutawaySystem } from './OcclusionCutawaySystem.js';
+import {
+  FloorSignageFactory,
+  buildElevatorShaftVisuals,
+  buildWalkableStaircaseVisuals,
+  emitSlabRectsWithCutout,
+} from './TransitVisualBuilder.js';
 
 export interface EnterableBuilderContext {
   group: THREE.Group;
@@ -537,6 +544,8 @@ export function buildEnterableBuildings(
     const fl = b.floor ?? 0;
     if (
       fl > 0 &&
+      b.meshId !== 'enterable_stair_rail' &&
+      b.meshId !== 'enterable_stair_underside' &&
       (b.coverType === 'LOW_COVER' ||
         b.coverType === 'MID_COVER' ||
         b.coverType === 'LOW_OBSTACLE')
@@ -546,6 +555,8 @@ export function buildEnterableBuildings(
       upperCoversByFloor.set(fl, list);
     }
   }
+
+  const signage = new FloorSignageFactory(ctx.tracker);
 
   const doorIndexById = new Map<string, number>();
   doors.forEach((d, idx) => doorIndexById.set(d.id, idx));
@@ -674,11 +685,13 @@ export function buildEnterableBuildings(
     const wallShade = wallPool === POOL_CONCRETE ? shadeIdx : -1;
 
     const floorTiers: EnterableFloorTierCutaway[] = [];
+    const tierGroupByFloor = new Map<number, THREE.Group>();
     const sortedFloors = [...eb.floors].sort((a, b) => a.floor - b.floor);
 
     for (const fl of sortedFloors) {
       const tierGroup = new THREE.Group();
       const ceilingCapGroup = new THREE.Group();
+      tierGroupByFloor.set(fl.floor, tierGroup);
       ctx.group.add(tierGroup, ceilingCapGroup);
 
       const baseY = fl.elevationY;
@@ -699,18 +712,32 @@ export function buildEnterableBuildings(
       const frameParts: BucketedPart[] = [];
       const capGeos: THREE.BufferGeometry[] = [];
       const wallEntries: EnterableWallTrimEntry[] = [];
+      const primaryCutout = fl.cutouts?.[0];
 
-      // Structural under-slab deck on upper floors (y = baseY - 0.24 .. baseY + 0.01) so upper floors sit on a solid concrete plate
+      // Structural under-slab deck on upper floors (split cleanly around stairwell cutout!)
       if (fl.floor > 0) {
-        frameParts.push({
-          poolIdx: POOL_ALLOY,
-          shadeIdx: -1,
-          geo: makeTransformedBox(unitBox, flWorldMat, 0, baseY - 0.12, 0, flW + 0.06, 0.24, flD + 0.06, METERS_PER_TILE_64),
-        });
+        for (const rect of emitSlabRectsWithCutout(flW * 0.5 + 0.03, flD * 0.5 + 0.03, primaryCutout)) {
+          frameParts.push({
+            poolIdx: POOL_ALLOY,
+            shadeIdx: -1,
+            geo: makeTransformedBox(
+              unitBox,
+              flWorldMat,
+              rect.cx,
+              baseY - 0.12,
+              rect.cz,
+              rect.w,
+              0.24,
+              rect.d,
+              METERS_PER_TILE_64
+            ),
+          });
+        }
       }
 
       // 1. Indoor Room & Corridor Floor Slabs
       for (const rm of fl.rooms) {
+        if (rm.kind === 'ELEVATOR_CAB') continue; // Physical moving cab provides its own floor deck
         const rmMat = new THREE.Matrix4()
           .makeTranslation(rm.x, baseY, rm.z)
           .multiply(new THREE.Matrix4().makeRotationY(rm.rotationY));
@@ -727,8 +754,9 @@ export function buildEnterableBuildings(
         else rmGeos.push(fGeo);
       }
 
-      // 2. Physical Walk-In Elevator Cab & Stairwell Landing interior architectural details
+      // 2. Fallback chamber visuals ONLY for legacy transits without stairSpec
       for (const tr of eb.transits ?? []) {
+        if (tr.kind === 'ELEVATOR' || tr.stairSpec) continue;
         if (!tr.floors.includes(fl.floor)) continue;
         appendTransitChamberVisuals(tr, baseY, unitBox, frameParts);
       }
@@ -758,6 +786,7 @@ export function buildEnterableBuildings(
       for (const wallId of eb.wallBlockIds) {
         const wb = blockById.get(wallId);
         if (!wb || (wb.floor ?? 0) !== fl.floor) continue;
+        if (wb.meshId === 'enterable_stair_blocked') continue; // Rendered as custom corrugated shutter barricade
         if (eb.core && wallId === eb.core.id && (!eb.transits || eb.transits.length === 0)) continue;
         const entry = createTrimmedWallEntry(
           wb,
@@ -774,13 +803,30 @@ export function buildEnterableBuildings(
         if (entry) wallEntries.push(entry);
       }
 
-      // 4. Doors belonging to this building & floor
+      // 4. Doors belonging to this building & floor + subtle floor number signage inside exterior doors
       for (const dId of eb.doorIds) {
         const dIdx = doorIndexById.get(dId);
         if (dIdx === undefined) continue;
         const door = doors[dIdx];
         if (door.floor !== fl.floor) continue;
         buildDoorInGroup(door, dIdx, baseY, tierGroup, frameParts, capGeos);
+        if (door.isExterior) {
+          const dNx = Math.sin(door.rotationY);
+          const dNz = Math.cos(door.rotationY);
+          const sign = (flX - door.x) * dNx + (flZ - door.z) * dNz >= 0 ? 1 : -1;
+          signage.addFloorDecal(
+            tierGroup,
+            door.x + dNx * sign * 1.4,
+            baseY + 0.072,
+            door.z + dNz * sign * 1.4,
+            door.rotationY,
+            1.7,
+            0.85,
+            formatFloorLabel(fl.floor),
+            fl.floor === 0 ? 'LOBBY ENTRY' : 'SKYBRIDGE',
+            fl.floor === 0 ? '#22d3ee' : '#f59e0b'
+          );
+        }
       }
 
       // 5. Upper-floor indoor cover props inside this building floor footprint
@@ -829,21 +875,25 @@ export function buildEnterableBuildings(
       }
 
       const ceilSlabH = 0.24;
-      const ceilGeo = makeTransformedBox(
-        unitBox,
-        flWorldMat,
-        0,
-        baseY + fl.ceilingHeight + ceilSlabH * 0.5,
-        0,
-        flW + 0.02,
-        ceilSlabH,
-        flD + 0.02,
-        METERS_PER_TILE_64
-      );
-      ctx.tracker.trackGeo(ceilGeo);
-      const ceilMesh = new THREE.Mesh(ceilGeo, getOpaqueMat(POOL_ROOF, -1));
-      ceilMesh.receiveShadow = true;
-      ceilingCapGroup.add(ceilMesh);
+      const ceilGeos: THREE.BufferGeometry[] = [];
+      for (const rect of emitSlabRectsWithCutout(flW * 0.5 + 0.01, flD * 0.5 + 0.01, primaryCutout)) {
+        ceilGeos.push(
+          makeTransformedBox(
+            unitBox,
+            flWorldMat,
+            rect.cx,
+            baseY + fl.ceilingHeight + ceilSlabH * 0.5,
+            rect.cz,
+            rect.w,
+            ceilSlabH,
+            rect.d,
+            METERS_PER_TILE_64
+          )
+        );
+      }
+      mergeAndAdd(ceilGeos, getOpaqueMat(POOL_ROOF, -1), ceilingCapGroup, ctx.tracker, {
+        receiveShadow: true,
+      });
 
       floorTiers.push({
         floor: fl.floor,
@@ -859,6 +909,28 @@ export function buildEnterableBuildings(
         ceilingCapGroup,
         wallEntries,
       });
+    }
+
+    // 6. Build Dedicated Open 3D Staircases & Shared Physical Animated Elevator Cabs for this building
+    for (const tr of eb.transits ?? []) {
+      if (tr.kind === 'STAIRS' && tr.stairSpec) {
+        const t0 = tierGroupByFloor.get(tr.stairSpec.fromFloor);
+        const t1 = tierGroupByFloor.get(tr.stairSpec.toFloor) ?? null;
+        if (t0) {
+          buildWalkableStaircaseVisuals(tr, t0, t1, unitBox, getOpaqueMat, ctx.tracker, signage);
+        }
+      } else if (tr.kind === 'ELEVATOR' && tr.floors.length >= 2) {
+        const elevEntry = buildElevatorShaftVisuals(
+          tr,
+          ctx.group,
+          tierGroupByFloor,
+          unitBox,
+          getOpaqueMat,
+          ctx.tracker,
+          signage
+        );
+        ctx.cutaway.elevatorVisuals.push(elevEntry);
+      }
     }
 
     // 7. Group Stepped Upper Shaft Segments by baseY so Mid-Shafts stay visible below highFloor while Crowns slice off!

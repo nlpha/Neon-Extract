@@ -300,16 +300,9 @@ export class HUD {
       `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
     );
 
-    if (curFloor > 0) {
-      this.dom.setClassName(
-        this.districtPillEl,
-        `district-pill tier-${curFloor > 1 ? 3 : 2}`
-      );
-      this.dom.setText(this.districtPillEl, `TOWER INTERIOR • ${floorTag}`);
-    } else {
-      this.dom.setClassName(this.districtPillEl, 'district-pill hidden');
-      this.dom.setText(this.districtPillEl, '');
-    }
+    // Floor location badge is rendered universally by FloorTransitUI (works across Raid, Local Walk & Showcase)
+    this.dom.setClassName(this.districtPillEl, 'district-pill hidden');
+    this.dom.setText(this.districtPillEl, '');
 
     const anyBeacon = snap.extractionZones.some((z) => z.beaconActive);
     this.dom.toggleClass(this.beaconEl, 'hidden', !anyBeacon);

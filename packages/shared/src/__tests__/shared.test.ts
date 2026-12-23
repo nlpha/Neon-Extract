@@ -5,17 +5,22 @@ import {
   BACKPACK_GRID_ROWS,
   DOOR_CLOSE_CLEARANCE_PAD,
   DOOR_REACH_PAD,
+  ElevatorSimulation,
   OUTER_LAYER_MAP_SIZE_M,
+  STORY_HEIGHT_M,
   SpatialRaycastGrid,
   TRANSIT_OCCUPANCY_PAD,
+  buildElevatorDirectory,
   canPlaceInGrid,
   castBulletRay,
   circleIntersectsOBB,
   computeFalloffDamage,
   createEmptyLoadout,
   createStarterKit,
+  evaluateStairwellMotion,
   findNearestInteractableDoor,
   findTransitAtPoint,
+  floorToElevationY,
   generateOuterLayerMap,
   getBlockAABB,
   getBlockCorners2D,
@@ -678,4 +683,92 @@ test('interactionHelpers door, transit, and snapPointToWalkable behave consisten
   assert.deepEqual(openPt, { x: 10, z: 10 });
   const snapped = snapPointToWalkable(nav, 0, 0);
   assert.ok(Math.hypot(snapped.x, snapped.z) >= 3.0, 'Blocked center must snap outside wall');
+});
+
+test('Walkable stairs, shared physical ElevatorSimulation, and locked-floor directory behave deterministically', () => {
+  const stairShaft: EnterableTransitShaft = {
+    id: 'st_1',
+    buildingId: 'b1',
+    kind: 'STAIRS',
+    x: 0,
+    z: 0,
+    width: 3.2,
+    depth: 6.0,
+    rotationY: 0,
+    doorSide: 'N',
+    floors: [0, 1],
+    stairSpec: {
+      fromFloor: 0,
+      toFloor: 1,
+      climbDirV: 1,
+      runLength: 6.0,
+      walkWidth: 3.2,
+    },
+  };
+
+  // Bottom of ramp on 0F
+  const bot = evaluateStairwellMotion([stairShaft], 0, -2.4, 0);
+  assert.ok(bot && bot.insideRamp);
+  assert.equal(bot.nextFloor, 0);
+  assert.ok(bot.elevationY > 0.2 && bot.elevationY < 0.8);
+
+  // Crossing midpoint going up switches to 1F seamlessly
+  const upMid = evaluateStairwellMotion([stairShaft], 0, 0.4, 0);
+  assert.ok(upMid);
+  assert.equal(upMid.nextFloor, 1);
+  assert.ok(upMid.elevationY > STORY_HEIGHT_M * 0.5);
+
+  // Hysteresis: staying just past 0.5 while on 1F remains on 1F until <= 0.46
+  const hold1F = evaluateStairwellMotion([stairShaft], 0, 0.0, 1);
+  assert.equal(hold1F?.nextFloor, 1);
+  const downMid = evaluateStairwellMotion([stairShaft], 0, -0.4, 1);
+  assert.equal(downMid?.nextFloor, 0);
+
+  // ElevatorSimulation: shared cab starts IDLE_OPEN at 0F, blocks 1F & 24F doors
+  const elevShaft: EnterableTransitShaft = {
+    id: 'el_1',
+    buildingId: 'b1',
+    kind: 'ELEVATOR',
+    x: 10,
+    z: 10,
+    width: 3.4,
+    depth: 3.4,
+    rotationY: 0,
+    doorSide: 'S',
+    floors: [0, 1, 24],
+    maxBuildingFloor: 28,
+    doorWidth: 3.2,
+  };
+  const sim = new ElevatorSimulation([elevShaft]);
+  assert.equal(sim.isDoorOpenOnFloor('el_1', 0), true);
+  assert.equal(sim.isDoorOpenOnFloor('el_1', 1), false);
+  assert.equal(sim.isDoorOpenOnFloor('el_1', 24), false);
+
+  // Directory includes accessible floors AND restricted/locked floor ranges
+  const dir = buildElevatorDirectory(elevShaft, 0);
+  assert.ok(dir.some((e) => e.floor === 24 && e.accessible));
+  assert.ok(dir.some((e) => e.floor === 1 && e.accessible));
+  assert.ok(dir.some((e) => e.floor === 0 && e.isCurrent));
+  assert.ok(dir.some((e) => !e.accessible && e.label === '2F–23F'));
+  assert.ok(dir.some((e) => !e.accessible && e.label === '25F–28F'));
+
+  // Dispatch to 24F -> CLOSING -> MOVING (continuous Y rise) -> OPENING -> IDLE_OPEN at 24F
+  assert.equal(sim.requestFloor('el_1', 24), 'STARTED');
+  assert.equal(sim.isDoorOpenOnFloor('el_1', 0), false);
+  sim.step(0.5);
+  assert.equal(sim.getState('el_1')?.phase, 'MOVING');
+  sim.step(1.5);
+  const mid = sim.getState('el_1')!;
+  assert.ok(mid.y > 5 && mid.y < floorToElevationY(24), `Expected mid-flight Y, got ${mid.y}`);
+
+  // Queue call back to 1F while still moving to 24F
+  assert.equal(sim.requestFloor('el_1', 1), 'QUEUED');
+  for (let i = 0; i < 60; i++) sim.step(0.1);
+  // Should finish 24F, auto-dispatch queued 1F, and arrive IDLE_OPEN at 1F
+  for (let i = 0; i < 60; i++) sim.step(0.1);
+  const final = sim.getState('el_1')!;
+  assert.equal(final.currentFloor, 1);
+  assert.equal(final.phase, 'IDLE_OPEN');
+  assert.equal(sim.isDoorOpenOnFloor('el_1', 1), true);
+  assert.equal(sim.isDoorOpenOnFloor('el_1', 24), false);
 });

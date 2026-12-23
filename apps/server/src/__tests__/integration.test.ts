@@ -454,7 +454,7 @@ test('Multi-floor USE_TRANSIT rides physical walk-in elevator cab to high-altitu
     pB.z = ringZ;
     await sleep(120);
 
-    // 1. Stepping out of the cab mid-ride cancels FLOOR_TRANSIT
+    // 1. Dispatch physical elevator from 0F to highFloor -> doors close, cab physically moves up, rider arrives at highFloor
     clientA.ws.send(
       encode({
         type: 'ACTION',
@@ -463,34 +463,61 @@ test('Multi-floor USE_TRANSIT rides physical walk-in elevator cab to high-altitu
         toSlot: highFloor,
       } satisfies ClientActionPacket)
     );
-    await sleep(120);
-    assert.equal(clientA.latestSnap?.self.channelType, 'FLOOR_TRANSIT');
+    await sleep(160);
+    assert.equal(clientA.latestSnap?.self.ridingElevatorId, lift.id, 'Player A should be bound as rider inside closing cab');
     assert.equal(clientA.latestSnap?.self.transitTargetFloor, highFloor);
 
-    // Move Player A outside the cab before 1.2s completes -> channel cancels
-    pA.body.setTranslation({ x: ringX, y: ringZ }, true);
-    pA.x = ringX;
-    pA.z = ringZ;
-    await sleep(140);
-    assert.equal(clientA.latestSnap?.self.channelType, 'NONE');
-    assert.equal(clientA.latestSnap?.self.floor ?? 0, 0);
-
-    // 2. Step back inside the cab and complete the 1.2s ride to highFloor
-    pA.body.setTranslation({ x: lift.x, y: lift.z }, true);
-    pA.x = lift.x;
-    pA.z = lift.z;
-    await sleep(80);
-    clientA.ws.send(
-      encode({
-        type: 'ACTION',
-        action: 'USE_TRANSIT',
-        targetEntityId: lift.id,
-        toSlot: highFloor,
-      } satisfies ClientActionPacket)
+    // Wait mid-ride and verify the cab is physically moving upward (y > 0)
+    await sleep(900);
+    const midLift = clientA.latestSnap?.elevators?.find((e) => e.id === lift.id);
+    assert.ok(midLift, 'Snapshot should include live elevator states');
+    assert.ok(
+      midLift.phase === 'MOVING' || midLift.phase === 'OPENING' || midLift.phase === 'IDLE_OPEN',
+      `Expected elevator in motion or arriving, got ${midLift.phase}`
     );
-    await sleep(1450);
+    assert.ok(midLift.y > 0.5, `Expected elevator cab to physically rise, got y=${midLift.y}`);
+
+    // Wait for full trip + door opening to complete (up to 4.5s)
+    const deadline = Date.now() + 4500;
+    while (
+      Date.now() < deadline &&
+      (clientA.latestSnap?.self.floor !== highFloor || clientA.latestSnap?.self.ridingElevatorId)
+    ) {
+      await sleep(100);
+    }
 
     assert.equal(clientA.latestSnap?.self.floor, highFloor, 'Player A should arrive on highFloor');
+    assert.equal(clientA.latestSnap?.self.ridingElevatorId, undefined, 'Player A should be released once doors open');
+
+    // 2. Verify walkable physical staircase (walking up without any USE_TRANSIT teleport)
+    const stairs = (map.transits ?? []).find((t) => t.kind === 'STAIRS' && t.stairSpec);
+    if (stairs?.stairSpec) {
+      const spec = stairs.stairSpec;
+      const cos = Math.cos(stairs.rotationY);
+      const sin = Math.sin(stairs.rotationY);
+      const climbX = sin * spec.climbDirV;
+      const climbZ = cos * spec.climbDirV;
+      const startOffV = -spec.climbDirV * (spec.runLength * 0.42);
+      const sx = stairs.x + sin * startOffV;
+      const sz = stairs.z + cos * startOffV;
+      pB.body.setTranslation({ x: sx, y: sz }, true);
+      pB.x = sx;
+      pB.z = sz;
+      await sleep(80);
+
+      for (let i = 0; i < 16; i++) {
+        sendClientInput(clientB, { moveX: climbX, moveZ: climbZ });
+        await sleep(50);
+      }
+      await sleep(100);
+      assert.equal(
+        clientB.latestSnap?.self.floor,
+        1,
+        'Walking up physical stairs should smoothly transition Player B from 0F to 1F without teleporting'
+      );
+      // Move Player B back to 0F for the cross-floor isolation test
+      sim.setPlayerFloor(pB, 0);
+    }
 
     // 3. Cross-floor culling & hitscan isolation: Player B on 0F directly underneath cannot see or hit Player A on highFloor
     pB.body.setTranslation({ x: lift.x + 0.8, y: lift.z }, true);

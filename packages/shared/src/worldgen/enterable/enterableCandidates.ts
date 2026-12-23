@@ -130,12 +130,12 @@ function computePrimaryTowerAndCore(
   const refD = refV1 - refV0;
 
   const minClearRing = FLOOR_CORRIDOR_W;
-  if (refW < 7.6 + minClearRing * 2 || refD < 7.2 + minClearRing * 2) {
+  if (refW < 8.4 + minClearRing * 2 || refD < 7.2 + minClearRing * 2) {
     return { primaryTower: bestTower, coreInBase: null };
   }
 
-  const coreW = round2(clamp(refW * 0.28, 7.6, Math.min(10.2, refW - minClearRing * 2)));
-  const coreD = round2(clamp(refD * 0.3, 7.2, Math.min(10.0, refD - minClearRing * 2)));
+  const coreW = round2(clamp(refW * 0.35, 8.6, Math.min(11.6, refW - minClearRing * 2)));
+  const coreD = round2(clamp(refD * 0.34, 7.4, Math.min(10.0, refD - minClearRing * 2)));
   const coreU = round2(
     clamp(
       (refU0 + refU1) * 0.5,

@@ -141,11 +141,20 @@ export class CameraController {
     this.setAimElevationY(playerElevationY);
     this.targetPos.set(playerX + lookDx, playerElevationY, playerZ + lookDz);
     const alpha = 1 - Math.exp(-12 * dtSec);
-    // Snap/fast-track large Express Lift elevation jumps while gliding smoothly across 1F stair transitions
-    if (Math.abs(playerElevationY - this.currentAnchor.y) > 12.0) {
-      this.currentAnchor.y = playerElevationY;
+    const alphaY = 1 - Math.exp(-16 * dtSec);
+    this.currentAnchor.x += (this.targetPos.x - this.currentAnchor.x) * alpha;
+    this.currentAnchor.y += (this.targetPos.y - this.currentAnchor.y) * alphaY;
+    this.currentAnchor.z += (this.targetPos.z - this.currentAnchor.z) * alpha;
+
+    // Ensure far plane reaches the street level when viewing from high-altitude floors
+    const minFar = Math.max(
+      DEFAULT_CAMERA_FAR,
+      Math.round((DEFAULT_CAMERA_FAR + Math.max(0, playerElevationY) * 1.45) * this._devZoom)
+    );
+    if (Math.abs(this.camera.far - minFar) > 8) {
+      this.camera.far = minFar;
+      this.camera.updateProjectionMatrix();
     }
-    this.currentAnchor.lerp(this.targetPos, alpha);
 
     const kickDecay = Math.exp(-KICK_DECAY_RATE * dtSec);
     this.kickX *= kickDecay;

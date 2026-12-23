@@ -5,6 +5,8 @@ import {
   SHIELD_REGEN_PER_SEC,
   clampMoveInput,
   computeMoveSpeedMultiplier,
+  evaluateStairwellMotion,
+  floorToElevationY,
   getPlayerFovDegFromLoadout,
   getScaledWeaponStats,
   isAngleWithinFov,
@@ -196,6 +198,21 @@ function stepMovementAndChannels(
   p.z = nextPos.z;
   p.vx = (p.x - prevX) / dtSec;
   p.vz = (p.z - prevZ) / dtSec;
+
+  if (p.ridingElevatorId) {
+    const elevState = sim.getElevatorState(p.ridingElevatorId);
+    p.elevationY = elevState ? elevState.y : floorToElevationY(p.floor);
+  } else {
+    const stairEval = evaluateStairwellMotion(sim.transitShafts, p.x, p.z, p.floor);
+    if (stairEval) {
+      if (stairEval.nextFloor !== p.floor) {
+        sim.setPlayerFloor(p, stairEval.nextFloor);
+      }
+      p.elevationY = stairEval.elevationY;
+    } else {
+      p.elevationY = floorToElevationY(p.floor);
+    }
+  }
 
   const stepDist = Math.hypot(p.x - prevX, p.z - prevZ);
   p.footstepAccumM += stepDist;

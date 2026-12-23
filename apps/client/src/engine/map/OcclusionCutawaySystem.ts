@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { floorToElevationY, type AABB2D } from '@neon-extract/shared';
+import { floorToElevationY, type AABB2D, type ElevatorSnapshot } from '@neon-extract/shared';
 import {
   segmentIntersectsAABB3D,
   type BorderWallEntry,
+  type ElevatorVisualEntry,
   type EnterableBuildingCutawayEntry,
   type EnterableWallTrimEntry,
   type MergedBuildingEntry,
@@ -16,6 +17,7 @@ export class OcclusionCutawaySystem {
   public readonly enterableBuildings: EnterableBuildingCutawayEntry[] = [];
   public readonly walkableSkybridges: WalkableSkybridgeCutawayEntry[] = [];
   public readonly doorVisuals: SlidingDoorVisualEntry[] = [];
+  public readonly elevatorVisuals: ElevatorVisualEntry[] = [];
   public doorOpenStates: boolean[] = [];
   public getOpaqueMat: ((poolIdx: number, shadeIdx: number) => THREE.Material) | null = null;
   public sharedStencilMats: THREE.MeshStandardMaterial[] = [];
@@ -26,6 +28,18 @@ export class OcclusionCutawaySystem {
   private readonly tmpCursorPoint = new THREE.Vector3();
   private readonly scratchOccupiedBuildings = new Set<string>();
   private readonly scratchSkybridgeBuildings = new Set<string>();
+
+  public syncElevators(snapshots: readonly ElevatorSnapshot[]): void {
+    for (let i = 0; i < this.elevatorVisuals.length; i++) {
+      const ev = this.elevatorVisuals[i];
+      const snap = snapshots.find((s) => s.id === ev.shaftId);
+      if (!snap) continue;
+      ev.targetY = snap.y;
+      ev.currentFloor = snap.currentFloor;
+      ev.doorOpen = snap.doorOpen;
+      ev.phase = snap.phase;
+    }
+  }
 
   public syncDoorStates(openStates: readonly boolean[]): void {
     const len = openStates.length;
@@ -368,12 +382,58 @@ export class OcclusionCutawaySystem {
     playerPos: THREE.Vector3,
     aimTargetPos?: THREE.Vector3,
     hasWallLOS?: (x1: number, z1: number, x2: number, z2: number) => boolean,
-    playerFloor = 0
+    playerFloor = 0,
+    playerElevY?: number,
+    ridingElevatorId?: string | null
   ): void {
     const dampIn = 1 - Math.exp(-12.0 * dtSec);
     const dampOut = 1 - Math.exp(-22.0 * dtSec);
     const doorDamp = 1 - Math.exp(-16.0 * dtSec);
-    const playerElevY = floorToElevationY(playerFloor);
+    const elevYDamp = 1 - Math.exp(-20.0 * dtSec);
+    const effPlayerElevY = playerElevY ?? floorToElevationY(playerFloor);
+
+    // Animate physical elevator cabs, cab doors, and per-floor landing shaft doors
+    let ridingBuildingId: string | null = null;
+    for (let i = 0; i < this.elevatorVisuals.length; i++) {
+      const ev = this.elevatorVisuals[i];
+      if (ridingElevatorId && ev.shaftId === ridingElevatorId) {
+        ridingBuildingId = ev.buildingId;
+      }
+      if (Math.abs(ev.targetY - ev.currentY) > 1e-4) {
+        ev.currentY += (ev.targetY - ev.currentY) * elevYDamp;
+        if (Math.abs(ev.targetY - ev.currentY) < 0.005) ev.currentY = ev.targetY;
+      }
+      ev.cabGroup.position.y = ev.currentY;
+
+      const cabOpen = ev.doorOpen;
+      ev.cabLeftLeaf.position
+        .copy(ev.cabLeftClosedPos)
+        .addScaledVector(ev.cabSlideAxis, -ev.cabSlideDist * cabOpen);
+      ev.cabRightLeaf.position
+        .copy(ev.cabRightClosedPos)
+        .addScaledVector(ev.cabSlideAxis, ev.cabSlideDist * cabOpen);
+
+      for (let li = 0; li < ev.landings.length; li++) {
+        const ld = ev.landings[li];
+        const isDockedHere =
+          ev.currentFloor === ld.floor &&
+          (ev.phase === 'IDLE_OPEN' || ev.phase === 'OPENING' || ev.phase === 'CLOSING');
+        const targetOpen = isDockedHere ? ev.doorOpen : 0;
+        if (Math.abs(targetOpen - ld.progress) > 1e-4) {
+          ld.progress += (targetOpen - ld.progress) * doorDamp;
+          if (Math.abs(targetOpen - ld.progress) < 0.004) ld.progress = targetOpen;
+        }
+        ld.leftLeaf.position
+          .copy(ld.leftClosedPos)
+          .addScaledVector(ld.slideAxis, -ld.slideDist * ld.progress);
+        ld.rightLeaf.position
+          .copy(ld.rightClosedPos)
+          .addScaledVector(ld.slideAxis, ld.slideDist * ld.progress);
+        const showReady = ev.phase === 'IDLE_OPEN' && ev.currentFloor === ld.floor;
+        ld.openIndicator.visible = showReady;
+        ld.busyIndicator.visible = !showReady;
+      }
+    }
 
     for (let i = 0; i < this.doorVisuals.length; i++) {
       const dv = this.doorVisuals[i];
@@ -401,12 +461,12 @@ export class OcclusionCutawaySystem {
         const step = Math.min(dist, 6.0);
         this.tmpAimLook.set(
           playerPos.x + (dx / dist) * step,
-          playerElevY + 0.9,
+          effPlayerElevY + 0.9,
           playerPos.z + (dz / dist) * step
         );
         hasAimLook = true;
         if (dist <= 16.0) {
-          this.tmpCursorPoint.set(aimTargetPos.x, playerElevY + 0.9, aimTargetPos.z);
+          this.tmpCursorPoint.set(aimTargetPos.x, effPlayerElevY + 0.9, aimTargetPos.z);
           hasCursorTarget = true;
         }
       }
@@ -482,8 +542,11 @@ export class OcclusionCutawaySystem {
 
     for (let i = 0; i < this.enterableBuildings.length; i++) {
       const eb = this.enterableBuildings[i];
+      const isRidingThisBuilding = ridingBuildingId === eb.buildingId;
       let sliceFloor: number | null = null;
-      if (playerFloor === 0) {
+      if (isRidingThisBuilding) {
+        sliceFloor = Math.max(0, Math.floor((effPlayerElevY + 0.6) / 3.8));
+      } else if (playerFloor === 0) {
         if (this.shouldSliceEnterable0F(eb, playerPos, aimTargetPos, hasWallLOS)) {
           sliceFloor = 0;
         }
@@ -497,10 +560,18 @@ export class OcclusionCutawaySystem {
       }
 
       eb.slicedAtFloor = sliceFloor;
-      const sliceElevY = sliceFloor !== null ? floorToElevationY(sliceFloor) : null;
+      const sliceElevY = isRidingThisBuilding
+        ? effPlayerElevY
+        : sliceFloor !== null
+          ? floorToElevationY(sliceFloor)
+          : null;
 
       for (const tier of eb.floorTiers) {
-        if (sliceFloor !== null) {
+        if (isRidingThisBuilding) {
+          tier.tierGroup.visible = tier.elevationY <= effPlayerElevY + 1.8;
+          tier.ceilingCapGroup.visible = tier.ceilingY < effPlayerElevY - 0.6;
+          this.updateWallStubs(tier.wallEntries, false, cameraPos, playerPos);
+        } else if (sliceFloor !== null) {
           tier.tierGroup.visible = tier.floor <= sliceFloor;
           tier.ceilingCapGroup.visible = tier.floor < sliceFloor;
           const trimWalls =
@@ -525,7 +596,9 @@ export class OcclusionCutawaySystem {
       }
 
       for (const seg of eb.shaftSegments) {
-        const keepSupportingShaft = sliceElevY === null || seg.baseY < sliceElevY - 0.15;
+        const keepSupportingShaft = isRidingThisBuilding
+          ? seg.topY <= effPlayerElevY - 0.8
+          : sliceElevY === null || seg.baseY < sliceElevY - 0.15;
         if (!keepSupportingShaft) {
           seg.shell.solidMesh.visible = false;
           seg.shell.prepassMesh.visible = false;
@@ -547,6 +620,15 @@ export class OcclusionCutawaySystem {
             this.applyMergedBuildingFade(seg.shell, occludes, dtSec, dampIn, dampOut);
           }
         }
+      }
+
+      // Show moving cab & vertical shaft interior whenever the building is sliced or player is riding it
+      const showElevatorInterior = isRidingThisBuilding || sliceFloor !== null;
+      for (let ei = 0; ei < this.elevatorVisuals.length; ei++) {
+        const ev = this.elevatorVisuals[ei];
+        if (ev.buildingId !== eb.buildingId) continue;
+        ev.cabGroup.visible = showElevatorInterior;
+        ev.shaftInteriorGroup.visible = isRidingThisBuilding;
       }
     }
 
@@ -609,6 +691,7 @@ export class OcclusionCutawaySystem {
     this.enterableBuildings.length = 0;
     this.walkableSkybridges.length = 0;
     this.doorVisuals.length = 0;
+    this.elevatorVisuals.length = 0;
     this.doorOpenStates.length = 0;
     this.getOpaqueMat = null;
     this.sharedStencilMats.length = 0;
